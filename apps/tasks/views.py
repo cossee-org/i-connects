@@ -1679,9 +1679,17 @@ def _task_status_context(task, *, project_member, is_project_manager):
         # A part marked before the task was completed and left unreviewed
         # takes no review now; one marked after it does.
         closed_review = review_closed(task, log)
+        # The person the name stands for: the same user display_name reads
+        # (the first by name), whose public profile the name links to. None
+        # for a membership with no user.
+        profile_user = member.users.order_by("given_name", "family_name").first()
         assignee_states.append(
             {
                 "member": member,
+                "profile_url": (
+                    reverse("public_profile", kwargs={"pk": profile_user.pk})
+                    if profile_user is not None else ""
+                ),
                 "review_locked": locked_review,
                 "review_closed": closed_review,
                 # Whether *this viewer* may act on *this row's* review. Open

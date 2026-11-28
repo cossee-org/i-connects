@@ -459,7 +459,8 @@ def test_view_evidence_is_the_only_evidence_control_in_the_table(client, setup):
     row = _row_for(pane, s["bob"])
     # The paperclip, and the chevron that opens the person's details row.
     assert row.count("<button") == 2 and "data-details-toggle" in row
-    assert "<a " not in row and "<details" not in row
+    # The only link is the assignee's name, to their profile.
+    assert row.count("<a ") == 1 and "data-assignee-name>" in row and "<details" not in row
     assert "data-can-edit-attachments" in row
     # The dialog is where it is both read and edited.
     modal = _modal(pane)

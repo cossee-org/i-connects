@@ -465,7 +465,8 @@
                 {# The name wraps beside the avatar, never below it. #}
                 <div class="flex items-start gap-2 min-w-0">
                   <span class="w-6 h-6 rounded-full bg-brand-navy/80 text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0" aria-hidden="true">{{ s.member.display_name|slice:":1"|upper }}</span>
-                  <span class="text-sm font-medium text-brand-navy break-words min-w-0 pt-0.5" data-assignee-name>{{ s.member.display_name }}</span>
+                  {# The name opens the person's public profile. #}
+                  {% if s.profile_url %}<a href="{{ s.profile_url }}" class="text-sm font-medium text-brand-navy hover:text-brand-coral break-words min-w-0 pt-0.5" data-assignee-name>{{ s.member.display_name }}</a>{% else %}<span class="text-sm font-medium text-brand-navy break-words min-w-0 pt-0.5" data-assignee-name>{{ s.member.display_name }}</span>{% endif %}
                   {% if s.is_viewer %}<span class="text-xs text-brand-text/60 shrink-0 pt-1">(you)</span>{% endif %}
                 </div>
               </td>

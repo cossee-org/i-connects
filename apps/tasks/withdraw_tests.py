@@ -225,3 +225,16 @@ def test_verify_all_explains_itself_behind_an_info_button(client, pm_user, user)
     panel = modal[modal.index("data-info-popover-panel") :]
     assert "Verify the contribution of every part marked done that isn't verified yet?" in panel
     assert modal.count("Verify the contribution") == 1
+
+
+@pytest.mark.django_db
+def test_assignee_names_link_to_their_profiles(client, pm_user, user):
+    """Each name in the Completion card opens that person's public profile."""
+    _project, task, _lead, [bob] = _setup(pm_user, user, deadline_days=10)
+    client.force_login(pm_user)
+    html = _block(client, task)
+
+    profile = reverse("public_profile", kwargs={"pk": user.pk})
+    assert f'<a href="{profile}"' in html
+    link = html[html.index(f'<a href="{profile}"') :]
+    assert f"data-assignee-name>{bob.display_name}</a>" in link[: link.index("</a>") + 4]
