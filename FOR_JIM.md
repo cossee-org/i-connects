@@ -312,7 +312,10 @@ reachable only by URL today.
      and members with contributions" to narrow the grid, and click any
      column header to sort by it (click again to flip the direction).
    - Switch to Every contribution and click "Edit" on that row to correct its
-     role, or "Add contribution" to credit someone the ledger missed.
+     role or notes, or "Add contribution" to credit someone the ledger missed.
+     Task is optional there: leave it as "No task" for work that was never a
+     task, and say what it was under Notes. The row shows "No task", and its
+     notes show under the role to leads only.
    - Untick Verified on the task's Completion table and reload — the earned
      credit is gone; tick it again and it is back. Reopening the task leaves
      it alone.

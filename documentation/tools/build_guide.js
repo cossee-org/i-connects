@@ -433,7 +433,7 @@ const ch10 = [
     "In `Add a contribution`, choose the `Task`, the `Member` and the `CRediT role`, then click `Add contribution`.",
   ]),
   ...figure("10_add_contribution", "Crediting the reviewer with Validation on the sampling task."),
-  p("Contributions entered by hand are labelled `Added by hand`, and are kept even if the task is later re-opened."),
+  p("Contributions a lead adds manually are labelled `Added manually`, and are kept even if the task is later re-opened."),
   ...figure("10_every_contribution_after", "The hand-entered contribution in the list."),
   h2("Downloading the record"),
   p("`Matrix (CSV)` downloads the grid and `List (CSV)` the individual records, ready to open in a spreadsheet — for example to write an authorship or CRediT statement. Every member can download the matrix; the list, which includes members' email addresses and ORCID iDs, is available to Leads only."),

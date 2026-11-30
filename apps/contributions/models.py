@@ -26,7 +26,13 @@ class ContributionRecord(models.Model):
     task = models.ForeignKey(
         "tasks.Task",
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="contributions",
+        help_text=(
+            "The task this credit was earned on. Null only on a record a "
+            "lead entered by hand for work done outside any task."
+        ),
     )
     task_log = models.ForeignKey(
         "tasks.TaskLog",
@@ -70,6 +76,11 @@ class ContributionRecord(models.Model):
             "being written by a task closing."
         ),
     )
+    notes = models.TextField(
+        blank=True,
+        default="",
+        help_text="A lead's notes on this record, e.g. what the work was.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -85,7 +96,9 @@ class ContributionRecord(models.Model):
             # One credit per person per task: the role comes from the task,
             # so a second row would only ever double-count the same work.
             # Keyed on the task rather than the submission because a
-            # hand-entered record has no submission behind it.
+            # hand-entered record has no submission behind it. A record with
+            # no task is not caught by it (NULLs are distinct), so a person
+            # can hold several credits for work done outside any task.
             models.UniqueConstraint(
                 fields=["task", "user"],
                 name="contribution_unique_per_task_user",

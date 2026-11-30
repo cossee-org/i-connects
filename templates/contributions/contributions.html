@@ -113,6 +113,7 @@
             <th scope="col">Role</th>
             <th scope="col">Verified</th>
             <th scope="col">Verified by</th>
+            <th scope="col">Notes</th>
           </tr>
         </thead>
         <tbody>
@@ -123,18 +124,28 @@
                    class="text-brand-navy hover:text-brand-coral">{{ record.project.name }}</a>
               </th>
               <td>
-                <a href="{% url 'tasks:detail' project_pk=record.project_id pk=record.task_id %}"
-                   class="text-brand-navy hover:text-brand-coral">{{ record.task.name }}</a>
+                {% if record.task %}
+                  <a href="{% url 'tasks:detail' project_pk=record.project_id pk=record.task_id %}"
+                     class="text-brand-navy hover:text-brand-coral">{{ record.task.name }}</a>
+                {% else %}
+                  <span class="text-brand-text/50 italic">No task</span>
+                {% endif %}
               </td>
               <td>
                 {{ record.get_contribution_type_display }}
-                {% if record.added_by_hand %}
-                  <span class="ml-1 inline-flex items-center rounded-full border border-gray-300 px-2 py-0.5 text-xs text-brand-text/60"
-                        title="Entered by a project lead rather than earned on a task closing">Added by hand</span>
-                {% endif %}
               </td>
               <td class="whitespace-nowrap">{{ record.closed_at|date:"M j, Y" }}</td>
               <td class="{% if not record.verified_by %}text-brand-text/50 italic{% endif %}">{{ record|closed_by|capfirst }}</td>
+              {% comment %}
+                A lead's own notes stay on the project's tab: only the
+                "Added manually" marker shows here.
+              {% endcomment %}
+              <td class="text-sm">
+                {% if record.added_by_hand %}
+                  <p class="font-bold whitespace-nowrap"
+                     title="Entered by a project lead rather than earned on a task closing">Added manually</p>
+                {% endif %}
+              </td>
             </tr>
           {% endfor %}
         </tbody>
