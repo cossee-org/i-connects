@@ -97,6 +97,7 @@ from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, 
 from apps.tasks.services import (
     UNSET,
     AttachmentsLocked,
+    PartReviewersInvalid,
     apply_task_date_change,
     attachments_editable,
     rezone_following_members,
@@ -118,6 +119,7 @@ from apps.tasks.services import (
     review_locked,
     set_member_contribution_type,
     set_member_dates,
+    set_part_reviewers,
     set_pending_dates,
     unverify_part,
     verify_part,
@@ -1382,6 +1384,11 @@ _REVIEW_LOCKED_MESSAGE = (
     "locked. A Lead has to re-open the task before it can be withdrawn."
 )
 
+_PART_REVIEWERS_MESSAGE = (
+    "A Lead assigned other reviewers to this part. Only they can review it."
+)
+
+
 def _marks_locked(task) -> bool:
     """True once the task is marked completed, freezing the marks a Lead sets
     for others.
@@ -1632,6 +1639,15 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     viewer_sees_all_attachments = bool(
         is_project_manager or task.is_reviewer(project_member)
     )
+    # The reviewers a Lead assigned to each part (``AssigneeReviewer``): a
+    # part with any may be reviewed only by them (and Leads); one with none
+    # by every reviewer. ``viewer_reviews`` above says whether the viewer
+    # reviews on the task at all; each row's ``can_review`` narrows it to
+    # the parts they may review.
+    part_reviewers = task.part_reviewers_by_member() if needs_review else {}
+    task_reviewers = list(task.reviewers.all()) if needs_review else []
+    reviewer_by_id = {r.pk: r for r in task_reviewers}
+    can_set_part_reviewers = bool(is_project_manager and needs_review)
     locked = _marks_locked(task)
     individual_dates = {d.member_id: d for d in task.assignee_deadlines.all()}
     # Each member's own contribution type, on CRediT projects only: the type
@@ -1694,6 +1710,27 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         # A part marked before the task was completed and left unreviewed
         # takes no review now; one marked after it does.
         closed_review = review_closed(task, log)
+        # Who reviews this part: the reviewers a Lead assigned to it, or
+        # every reviewer when none were. The viewer reviews it as a Lead,
+        # or as a reviewer the part is open to (``Task.may_review_part``).
+        assigned_reviewer_ids = part_reviewers.get(member.id, set())
+        assigned_reviewers = [
+            reviewer_by_id[pk]
+            for pk in sorted(
+                assigned_reviewer_ids,
+                key=lambda pk: reviewer_by_id[pk].display_name.lower()
+                if pk in reviewer_by_id else "",
+            )
+            if pk in reviewer_by_id
+        ]
+        viewer_reviews_part = bool(
+            viewer_reviews
+            and (
+                is_project_manager
+                or not assigned_reviewer_ids
+                or (project_member is not None and project_member.pk in assigned_reviewer_ids)
+            )
+        )
         # The person the name stands for: the same user display_name reads
         # (the first by name), whose public profile the name links to. None
         # for a membership with no user.
@@ -1708,8 +1745,15 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 "review_locked": locked_review,
                 "review_closed": closed_review,
                 # Whether *this viewer* may act on *this row's* review. Open
-                # on a completed task only for a part marked after it.
-                "can_review": viewer_reviews and not closed_review,
+                # on a completed task only for a part marked after it, and
+                # to a reviewer only on a part they may review.
+                "can_review": viewer_reviews_part and not closed_review,
+                # The reviewers a Lead assigned to this part (empty: any
+                # reviewer may review it), and whether the viewer may change
+                # them (a Lead, on a task under review).
+                "part_reviewers": assigned_reviewers,
+                "part_reviewer_ids": [r.pk for r in assigned_reviewers],
+                "can_set_part_reviewers": can_set_part_reviewers,
                 # Undoing is narrower than making: a reviewer may withdraw
                 # their own verdict and no one else's, while a Lead can clear
                 # any of them. A review whose reviewer's membership row was
@@ -1886,7 +1930,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                     is_project_manager=is_project_manager,
                     locked_review=locked_review,
                     needs_review=needs_review,
-                    can_review=viewer_reviews and not closed_review,
+                    can_review=viewer_reviews_part and not closed_review,
                     can_verify=is_project_manager and done and not verified,
                 ),
                 # What the confirmation before each untick says.
@@ -1955,6 +1999,10 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         # Whether the viewer reviews on this task at all. The per-row
         # ``can_review`` above is what actually gates the buttons.
         "viewer_reviews": viewer_reviews,
+        # The Lead's per-part reviewers dialog, and the task's reviewers it
+        # offers to choose from.
+        "can_set_part_reviewers": can_set_part_reviewers,
+        "part_reviewer_choices": task_reviewers if can_set_part_reviewers else [],
         # A completed task freezes the marks a Lead sets for others, and the
         # reviews given before it was completed with the marks under them;
         # the rest stays live.
@@ -2482,6 +2530,10 @@ class TaskLogReviewView(LoginRequiredMixin, TaskMemberAccessMixin, View):
                 "Only a reviewer on this task can review submissions."
             )
         if request.POST.get("reviewed") in {"0", "false", "no"}:
+            # Withdrawing stays open to whoever gave the review, even if a
+            # Lead has since assigned the part to other reviewers: those
+            # decide who reviews next, not whether a verdict can be taken
+            # back.
             if not self.is_project_manager and not (
                 self.project_member is not None
                 and log.reviewed_by_id == self.project_member.pk
@@ -2500,6 +2552,12 @@ class TaskLogReviewView(LoginRequiredMixin, TaskMemberAccessMixin, View):
                 )
             if review_closed(self.task, log):
                 return HttpResponseForbidden(_REVIEW_CLOSED_MESSAGE)
+            # A part a Lead assigned reviewers to is theirs to review.
+            if not self.task.may_review_part(
+                self.project_member, log.assigned_to_id,
+                is_lead=self.is_project_manager,
+            ):
+                return HttpResponseForbidden(_PART_REVIEWERS_MESSAGE)
             # Reviewing someone who has since been taken off the task would
             # write a verdict the matrix no longer has a row for.
             if not self.task.assigned_members.filter(pk=log.assigned_to_id).exists():
@@ -2885,6 +2943,59 @@ class TaskMemberContributionTypeView(LoginRequiredMixin, TaskMemberAccessMixin, 
             task=self.task, member=member, lead=lead,
             contribution_type=value or None,
         )
+        return _respond_status_block(
+            request, self.task,
+            project_member=self.project_member,
+            is_project_manager=self.is_project_manager,
+        )
+
+
+class TaskMemberReviewersView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+    """A Lead assigns reviewers to one assignee's part, or opens it to every
+    reviewer again.
+
+    POST ``member=<id>`` with one ``reviewers=<id>`` per reviewer assigns
+    them; no ``reviewers`` or ``action=clear`` removes the assignment, so any
+    of the task's reviewers may review the part again. The reviewers must be
+    reviewers on the task (``services.set_part_reviewers``).
+
+    Only on a task under review. Open whether or not the task is completed:
+    parts marked done after it was completed can still be reviewed, so who
+    reviews them can still matter.
+    """
+
+    def post(self, request, *args, **kwargs):
+        if not self.is_project_manager:
+            return HttpResponseForbidden(
+                "Only a Lead can assign reviewers to a part."
+            )
+        if not self.task.needs_review:
+            return HttpResponseBadRequest(
+                "This task doesn't require review. Turn on Require review and "
+                "name a reviewer first."
+            )
+        member = self.task.assigned_members.filter(
+            pk=request.POST.get("member") or 0
+        ).first()
+        if member is None:
+            return HttpResponseBadRequest("That member is not assigned to this task.")
+        ids = []
+        if request.POST.get("action") != "clear":
+            try:
+                ids = {int(v) for v in request.POST.getlist("reviewers") if v}
+            except ValueError:
+                return HttpResponseBadRequest("Choose reviewers from the task's reviewers.")
+        reviewers = list(self.task.reviewers.filter(pk__in=ids))
+        if len(reviewers) != len(ids):
+            return HttpResponseBadRequest("Choose reviewers from the task's reviewers.")
+        lead = self.project_member or _fallback_member(request.user, self.project)
+        try:
+            set_part_reviewers(
+                task=self.task, member=member, reviewers=reviewers,
+                lead=lead, assigned_by=request.user,
+            )
+        except PartReviewersInvalid as exc:
+            return HttpResponseBadRequest(str(exc))
         return _respond_status_block(
             request, self.task,
             project_member=self.project_member,

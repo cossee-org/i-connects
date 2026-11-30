@@ -1,6 +1,13 @@
 from django.contrib import admin
 
-from .models import AssigneeContributionType, KanbanBoard, Milestone, Task, TaskLog
+from .models import (
+    AssigneeContributionType,
+    AssigneeReviewer,
+    KanbanBoard,
+    Milestone,
+    Task,
+    TaskLog,
+)
 
 
 @admin.register(KanbanBoard)
@@ -34,3 +41,9 @@ class AssigneeContributionTypeAdmin(admin.ModelAdmin):
     list_display = ("id", "task", "member", "contribution_type", "set_by", "updated_at")
     search_fields = ("task__name",)
     list_filter = ("contribution_type",)
+
+
+@admin.register(AssigneeReviewer)
+class AssigneeReviewerAdmin(admin.ModelAdmin):
+    list_display = ("id", "task", "member", "reviewer", "set_by", "created_at")
+    search_fields = ("task__name",)

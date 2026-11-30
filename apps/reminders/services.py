@@ -5,9 +5,10 @@ A Lead reminds, on an open task:
 - **assignees** who have not marked their part done
   (:data:`ReminderKind.PART_NOT_DONE`), and
 - **reviewers**, while parts marked done are waiting for a review
-  (:data:`ReminderKind.PART_NOT_REVIEWED`). Reviewers belong to the task,
-  not to a part — any of them may sign off any part — so every current
-  reviewer is reminded of every part waiting, except their own.
+  (:data:`ReminderKind.PART_NOT_REVIEWED`). Each current reviewer is
+  reminded of the parts waiting that they may review: every part, unless a
+  Lead assigned the part to other reviewers only (``AssigneeReviewer``) —
+  and never their own.
 
 Either goes to everyone it can reach (:func:`send_reminders` with no
 ``member_ids``) or to the people the Lead picked. Each person gets an in-app
@@ -115,15 +116,27 @@ def remindable_reviewers(task, *, exclude_user=None) -> list[tuple]:
     """``(member, parts)`` for each current reviewer, while parts wait for a
     review: ``parts`` are the waiting parts, less the reviewer's own. A
     reviewer whose own part is the only one waiting has nothing to review
-    and is left out, as is everyone on a completed task."""
+    and is left out, as is everyone on a completed task.
+
+    A part a Lead assigned reviewers to waits on them alone, so it is left
+    out of every other reviewer's list (``Task.may_review_part``)."""
     if task.status == TaskStatus.COMPLETED:
         return []
     awaiting = parts_awaiting_review(task)
     if not awaiting:
         return []
+    assigned = task.part_reviewers_by_member()
     result = []
     for member in task.reviewers.filter(deleted=False).order_by("id"):
-        theirs = [log for log in awaiting if log.assigned_to_id != member.pk]
+        theirs = [
+            log
+            for log in awaiting
+            if log.assigned_to_id != member.pk
+            and (
+                not assigned.get(log.assigned_to_id)
+                or member.pk in assigned[log.assigned_to_id]
+            )
+        ]
         if not theirs:
             continue
         if not reachable_users(member, exclude_user=exclude_user):
