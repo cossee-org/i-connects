@@ -1,8 +1,9 @@
 {% comment %}
   Contribution Tracking → Every contribution: one row per record, newest
   first, naming the task it was earned on (if any — a record a lead added
-  by hand may have none) and the lead who closed it. A lead also sees the
-  notes left on a record, under its role.
+  by hand may have none) and the lead who closed it. The Notes column
+  leads with "Added manually" on a record a lead entered by hand; the
+  notes left on a record follow it, for a lead's eyes only.
 
   Swapped into #every-contribution-container. Needs records,
   is_project_manager, project.
@@ -33,6 +34,7 @@
           {% include "_components/sortable_header.html" with key="role" label="Role" %}
           {% include "_components/sortable_header.html" with key="completed" label="Verified" %}
           {% include "_components/sortable_header.html" with key="closer" label="Verified by" %}
+          <th scope="col">Notes</th>
           {% if is_project_manager %}<th scope="col" class="text-right">Actions</th>{% endif %}
         </tr>
       </thead>
@@ -58,18 +60,16 @@
             </td>
             <td>
               {{ record.get_contribution_type_display }}
-              {% if is_project_manager and record.notes %}
-                <p class="mt-1 max-w-xs text-xs text-brand-text/60 whitespace-pre-line break-words">{{ record.notes }}</p>
-              {% endif %}
             </td>
             <td class="whitespace-nowrap">{{ record.closed_at|date:"M j, Y" }}</td>
-            <td>
-              <span class="{% if not record.verified_by %}text-brand-text/50 italic{% endif %}">{{ record|closed_by|capfirst }}</span>
+            <td class="{% if not record.verified_by %}text-brand-text/50 italic{% endif %}">{{ record|closed_by|capfirst }}</td>
+            <td class="text-sm">
               {% if record.added_by_hand %}
-                <div class="mt-1">
-                  <span class="inline-flex items-center rounded-full border border-gray-300 px-2 py-0.5 text-xs text-brand-text/60 whitespace-nowrap"
-                        title="Entered by a project lead rather than earned on a task closing">Added manually</span>
-                </div>
+                <p class="font-bold whitespace-nowrap"
+                   title="Entered by a project lead rather than earned on a task closing">Added manually</p>
+              {% endif %}
+              {% if is_project_manager and record.notes %}
+                <p class="{% if record.added_by_hand %}mt-1 {% endif %}max-w-xs whitespace-pre-line break-words">{{ record.notes }}</p>
               {% endif %}
             </td>
             {% if is_project_manager %}

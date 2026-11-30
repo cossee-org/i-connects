@@ -1344,6 +1344,24 @@ def test_a_contribution_with_no_task_renders_everywhere(client, user, other_user
 
 
 @pytest.mark.django_db
+def test_the_notes_column_leads_with_added_manually(client, user):
+    project, _col, _pm = _make_project(user)
+    add_contribution(
+        project=project, user=user, contribution_type=ContributionType.OTHER,
+        notes="Ran the workshop", actor=user,
+    )
+    client.force_login(user)
+    body = client.get(_every_url(project)).content.decode()
+    assert '<th scope="col">Notes</th>' in body
+    assert body.index("Added manually") < body.index("Ran the workshop")
+    assert 'class="font-bold whitespace-nowrap"' in body
+
+    body = client.get(reverse("contributions:contributions")).content.decode()
+    assert '<th scope="col">Notes</th>' in body
+    assert "Added manually" in body
+
+
+@pytest.mark.django_db
 def test_notes_are_in_the_project_list_csv_only(client, user):
     project, _col, _pm = _make_project(user)
     add_contribution(
