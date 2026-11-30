@@ -537,13 +537,15 @@ def test_the_dialog_shows_a_table_of_links_then_the_note(client, setup):
 
 
 @pytest.mark.django_db
-def test_the_edit_form_has_the_note_above_a_table_of_link_rows(client, setup):
+def test_the_edit_form_has_a_table_of_link_rows_then_the_note(client, setup):
+    """Links first, then the note: the order the read view shows them in."""
     s = setup
     client.force_login(s["users"]["bob"])
     form = _modal(_pane(client, s))
     form = form[form.index("data-attachments-form") :]
     assert 'name="attachment_list"' in form
-    assert form.index('name="attachment_note"') < form.index("data-attachments-edit-table")
+    assert form.index("data-attachments-edit-table") < form.index('name="attachment_note"')
+    assert form.index("data-attachments-add") < form.index('name="attachment_note"')
     assert 'x-for="(r, i) in draft.rows"' in form and 'name="attachment_url"' in form
     assert "data-attachments-add" in form and "data-attachments-remove" in form
     assert f"limit: {MAX_ATTACHMENTS}" in _modal(_pane(client, s))

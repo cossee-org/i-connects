@@ -199,15 +199,8 @@
         {% csrf_token %}
         <input type="hidden" name="attachment_list" value="1">
         <div class="px-6 py-5 text-brand-text max-h-[60vh] overflow-y-auto">
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="font-medium text-brand-navy">Note <span class="font-normal text-brand-text/60">(optional)</span></span>
-            <textarea name="attachment_note" maxlength="1000" rows="3"
-                      class="textarea textarea-bordered w-full"
-                      x-model="draft.note"
-                      data-attachments-note-input></textarea>
-          </label>
-
-          <h3 class="mt-5 text-sm font-medium text-brand-navy">Links <span class="font-normal text-brand-text/60">(optional)</span></h3>
+          {# Links first, then the note — the order the read view shows them in. #}
+          <h3 class="text-sm font-medium text-brand-navy">Links <span class="font-normal text-brand-text/60">(optional)</span></h3>
           <div class="mt-2 rounded-lg border border-brand-light/60 overflow-hidden" x-show="draft.rows.length">
             <table class="table table-sm" data-attachments-edit-table>
               <thead class="bg-brand-lighter text-brand-navy">
@@ -246,6 +239,14 @@
                     data-attachments-add>+ Add another link</button>
             <span class="text-xs text-brand-text/60" x-text="draft.rows.length + ' of ' + limit"></span>
           </div>
+
+          <label class="mt-5 flex flex-col gap-1 text-sm">
+            <span class="font-medium text-brand-navy">Note <span class="font-normal text-brand-text/60">(optional)</span></span>
+            <textarea name="attachment_note" maxlength="1000" rows="3"
+                      class="textarea textarea-bordered w-full"
+                      x-model="draft.note"
+                      data-attachments-note-input></textarea>
+          </label>
           <p class="mt-3 text-sm text-error" role="alert" x-show="error" x-text="error" x-cloak data-attachments-error></p>
         </div>
         <div class="flex flex-wrap gap-2 justify-end px-6 py-4 border-t border-brand-light/60">
