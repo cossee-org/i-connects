@@ -1,11 +1,12 @@
 {% comment %}
-  Correct one contribution's role, loaded into #contribution-modal-body.
+  Correct one contribution's role and notes, loaded into
+  #contribution-modal-body.
   Withdrawing it is the other way out, so both live on the one form row.
 {% endcomment %}
 {% load contribution_tags %}
 <h2 class="text-lg font-semibold text-brand-navy mb-1">Edit contribution</h2>
 <p class="text-sm text-brand-text/70 mb-4">
-  {{ record.user|display_name }} on <span class="font-medium">{{ record.task.name }}</span>.
+  {{ record.user|display_name }}{% if record.task %} on <span class="font-medium">{{ record.task.name }}</span>{% else %}, on no task{% endif %}.
 </p>
 
 <form method="post"
@@ -51,6 +52,8 @@
   </div>
   {% endwith %}
 
+  {% include "_components/form_field.html" with field=form.notes %}
+
   <div class="flex gap-2 justify-end mt-6">
     <button type="button" class="btn btn-sm btn-ghost"
             onclick="document.getElementById('contribution-modal').close()">Cancel</button>
@@ -75,9 +78,10 @@
   <div class="modal-box border border-error/40">
     <h3 class="text-lg font-semibold text-error">Withdraw contribution</h3>
     <p class="mt-3 text-brand-text">
-      Withdraw <strong>{{ record.user|display_name }}</strong>&rsquo;s credit on
-      <strong>{{ record.task.name }}</strong>? This removes it entirely. It comes back
-      only if the task is closed again with their mark still standing.
+      Withdraw <strong>{{ record.user|display_name }}</strong>&rsquo;s credit{% if record.task %} on
+      <strong>{{ record.task.name }}</strong>{% endif %}? This removes it entirely.
+      {% if record.added_by_hand %}It was added by hand, so it comes back only if a lead adds it again.{% else %}It comes back
+      only if the task is closed again with their mark still standing.{% endif %}
     </p>
     <div class="flex gap-2 justify-end mt-6">
       <form method="dialog" class="contents">

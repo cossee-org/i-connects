@@ -12,14 +12,34 @@ from .models import ContributionRecord
 from .services import project_member_users, user_display_name
 
 _daisy_select = "select select-bordered w-full"
+_daisy_textarea = "textarea textarea-bordered w-full"
+
+NOTES_MAX_LENGTH = 2000
+
+
+def _notes_field() -> forms.CharField:
+    return forms.CharField(
+        label="Notes",
+        required=False,
+        max_length=NOTES_MAX_LENGTH,
+        strip=True,
+        widget=forms.Textarea(
+            attrs={
+                "class": _daisy_textarea,
+                "rows": 3,
+                "placeholder": "What the work was, or why it is credited by hand",
+            }
+        ),
+    )
 
 
 class ContributionEditForm(forms.Form):
-    """Correct the role one contribution is recorded under.
+    """Correct the role one contribution is recorded under, and its notes.
 
-    The role is all that is editable: who did what task is a fact about the
-    project's work, and moving a record onto a different task or person
-    would be indistinguishable from withdrawing it and adding another.
+    The role and the notes are all that is editable: who did what task is a
+    fact about the project's work, and moving a record onto a different task
+    or person would be indistinguishable from withdrawing it and adding
+    another.
 
     Deliberately not a ModelForm — validating one writes the new value onto
     the instance, which would leave the service unable to tell what the
@@ -31,6 +51,7 @@ class ContributionEditForm(forms.Form):
         choices=(),
         widget=forms.Select(attrs={"class": _daisy_select}),
     )
+    notes = _notes_field()
 
     def __init__(self, *args, record: ContributionRecord | None = None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -38,10 +59,14 @@ class ContributionEditForm(forms.Form):
         self.fields["contribution_type"].choices = credit_role_choices(current)
         if record is not None and not self.is_bound:
             self.fields["contribution_type"].initial = current
+            self.fields["notes"].initial = record.notes
 
 
 class ContributionAddForm(forms.Form):
-    """Credit someone on a task the automatic writer passed over.
+    """Credit someone for work the automatic writer passed over.
+
+    The task is optional: some credit is earned outside any task (grant
+    writing, supervision), and the notes can say what the work was.
 
     Scoped to the project throughout: only its tasks and only its members,
     so a correction cannot reach outside the project it was made from.
@@ -49,7 +74,8 @@ class ContributionAddForm(forms.Form):
 
     task = forms.ModelChoiceField(
         queryset=Task.objects.none(),
-        empty_label="Select a task",
+        required=False,
+        empty_label="No task",
         widget=forms.Select(attrs={"class": _daisy_select}),
     )
     user = forms.ModelChoiceField(
@@ -63,6 +89,7 @@ class ContributionAddForm(forms.Form):
         choices=credit_role_choices(),
         widget=forms.Select(attrs={"class": _daisy_select}),
     )
+    notes = _notes_field()
 
     def __init__(self, *args, project=None, **kwargs):
         super().__init__(*args, **kwargs)

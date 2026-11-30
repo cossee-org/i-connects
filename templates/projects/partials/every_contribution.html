@@ -1,6 +1,8 @@
 {% comment %}
   Contribution Tracking → Every contribution: one row per record, newest
-  first, naming the task it was earned on and the lead who closed it.
+  first, naming the task it was earned on (if any — a record a lead added
+  by hand may have none) and the lead who closed it. A lead also sees the
+  notes left on a record, under its role.
 
   Swapped into #every-contribution-container. Needs records,
   is_project_manager, project.
@@ -38,7 +40,7 @@
         {% for record in records %}
           <tr data-order="{{ forloop.counter0 }}"
               data-sort-member="{{ record.user|display_name|lower }}"
-              data-sort-task="{{ record.task.name|lower }}"
+              data-sort-task="{% if record.task %}{{ record.task.name|lower }}{% endif %}"
               data-sort-role="{{ record.get_contribution_type_display|lower }}"
               data-sort-completed="{{ record.closed_at|date:'U' }}"
               data-sort-closer="{{ record|closed_by|lower }}">
@@ -47,14 +49,21 @@
                  class="text-brand-navy hover:text-brand-coral">{{ record.user|display_name }}</a>
             </th>
             <td>
-              <a href="{% url 'tasks:detail' project_pk=project.pk pk=record.task_id %}"
-                 class="text-brand-navy hover:text-brand-coral">{{ record.task.name }}</a>
+              {% if record.task %}
+                <a href="{% url 'tasks:detail' project_pk=project.pk pk=record.task_id %}"
+                   class="text-brand-navy hover:text-brand-coral">{{ record.task.name }}</a>
+              {% else %}
+                <span class="text-brand-text/50 italic">No task</span>
+              {% endif %}
             </td>
             <td>
               {{ record.get_contribution_type_display }}
               {% if record.added_by_hand %}
                 <span class="ml-1 inline-flex items-center rounded-full border border-gray-300 px-2 py-0.5 text-xs text-brand-text/60"
                       title="Entered by a project lead rather than earned on a task closing">Added by hand</span>
+              {% endif %}
+              {% if is_project_manager and record.notes %}
+                <p class="mt-1 max-w-xs text-xs text-brand-text/60 whitespace-pre-line break-words">{{ record.notes }}</p>
               {% endif %}
             </td>
             <td class="whitespace-nowrap">{{ record.closed_at|date:"M j, Y" }}</td>
@@ -66,7 +75,7 @@
                         hx-target="#contribution-modal-body"
                         hx-swap="innerHTML"
                         onclick="document.getElementById('contribution-modal').showModal()"
-                        aria-label="Edit {{ record.user|display_name }}'s contribution on {{ record.task.name }}">
+                        aria-label="Edit {{ record.user|display_name }}'s contribution{% if record.task %} on {{ record.task.name }}{% endif %}">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
                        stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round"

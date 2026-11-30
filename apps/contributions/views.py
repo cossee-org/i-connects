@@ -143,7 +143,10 @@ class ProjectLeadRequiredMixin(LoginRequiredMixin):
 
 
 class ContributionAddView(ProjectLeadRequiredMixin, View):
-    """Credit someone on a task the automatic writer passed over."""
+    """Credit someone for work the automatic writer passed over.
+
+    The task is optional, for credit earned outside any task.
+    """
 
     def get(self, request, *args, **kwargs):
         return self._render(ContributionAddForm(project=self.project))
@@ -153,9 +156,11 @@ class ContributionAddView(ProjectLeadRequiredMixin, View):
         if not form.is_valid():
             return self._render(form, status=400)
         add_contribution(
+            project=self.project,
             task=form.cleaned_data["task"],
             user=form.cleaned_data["user"],
             contribution_type=form.cleaned_data["contribution_type"],
+            notes=form.cleaned_data["notes"],
             actor=request.user,
         )
         messages.success(request, "Contribution added.")
@@ -171,7 +176,7 @@ class ContributionAddView(ProjectLeadRequiredMixin, View):
 
 
 class ContributionEditView(ProjectLeadRequiredMixin, View):
-    """Correct the role one contribution is recorded under."""
+    """Correct the role one contribution is recorded under, and its notes."""
 
     def get_record(self):
         return get_object_or_404(
@@ -192,6 +197,7 @@ class ContributionEditView(ProjectLeadRequiredMixin, View):
         update_contribution(
             record,
             contribution_type=form.cleaned_data["contribution_type"],
+            notes=form.cleaned_data["notes"],
             actor=request.user,
         )
         messages.success(request, "Contribution updated.")
@@ -248,6 +254,11 @@ LIST_COLUMNS = [
     "verified_by",
 ]
 
+#: The project list adds a lead's notes. It is a lead-only download; a
+#: member's own download leaves them off, as their page does, since a note
+#: may be the leads' own remark about the record.
+PROJECT_LIST_COLUMNS = [*LIST_COLUMNS, "notes"]
+
 #: ``?format=`` values. Anything else falls back to the list.
 FORMAT_MATRIX = "matrix"
 
@@ -256,7 +267,7 @@ def _wants_matrix(request) -> bool:
     return (request.GET.get("format") or "").lower() == FORMAT_MATRIX
 
 
-def _list_row(record) -> list[str]:
+def _list_row(record, *, with_notes: bool = False) -> list[str]:
     user = record.user
     verifier = record.verified_by
     return [
@@ -268,7 +279,7 @@ def _list_row(record) -> list[str]:
         record.task.name if record.task else "",
         record.closed_at.isoformat() if record.closed_at else "",
         user_display_name(verifier) if verifier else "",
-    ]
+    ] + ([record.notes] if with_notes else [])
 
 
 def _matrix_rows(matrix: dict, *, first_column: str, label_for) -> list[list[str]]:
@@ -366,7 +377,10 @@ class ProjectContributionsCSVView(LoginRequiredMixin, View):
             )
 
         qs = get_project_contributions(self.project).order_by("-closed_at", "-id")
-        rows = chain([LIST_COLUMNS], (_list_row(r) for r in qs.iterator()))
+        rows = chain(
+            [PROJECT_LIST_COLUMNS],
+            (_list_row(r, with_notes=True) for r in qs.iterator()),
+        )
         return _csv_response(f"contributions-{slug}-list-{_stamp()}.csv", rows)
 
 

@@ -482,19 +482,29 @@ def update_contribution(
     record: ContributionRecord,
     *,
     contribution_type: str,
+    notes: Optional[str] = None,
     actor=None,
 ) -> ContributionRecord:
-    """Correct the role a contribution is recorded under."""
-    previous = record.contribution_type
-    if previous == contribution_type:
+    """Correct the role a contribution is recorded under, and its notes.
+
+    ``notes`` of ``None`` leaves the notes as they are.
+    """
+    changes: dict = {}
+    if record.contribution_type != contribution_type:
+        changes["from"] = record.contribution_type
+        changes["to"] = contribution_type
+        record.contribution_type = contribution_type
+    if notes is not None and record.notes != notes:
+        changes["notes_changed"] = True
+        record.notes = notes
+    if not changes:
         return record
-    record.contribution_type = contribution_type
-    record.save(update_fields=["contribution_type", "updated_at"])
+    record.save(update_fields=["contribution_type", "notes", "updated_at"])
     _log_contribution_action(
         AuditAction.CONTRIBUTION_UPDATED,
         record,
         actor=actor,
-        extra={"from": previous, "to": contribution_type},
+        extra=changes,
     )
     return record
 
@@ -509,37 +519,58 @@ def remove_contribution(record: ContributionRecord, *, actor=None) -> None:
 @transaction.atomic
 def add_contribution(
     *,
-    task: Task,
     user: User,
     contribution_type: str,
+    task: Optional[Task] = None,
+    project: Optional[Project] = None,
+    notes: str = "",
     actor=None,
 ) -> ContributionRecord:
-    """Credit ``user`` on ``task`` by hand.
+    """Credit ``user`` by hand, on ``task`` or on no task at all.
 
     For work the automatic writer missed — someone who did the work without
-    being an assignee, or whose mark never went in. The record carries no
-    submission, because there is none behind it: it stands on the lead's
-    say-so, which is what ``added_by_hand`` records.
+    being an assignee, whose mark never went in, or whose work was never a
+    task (grant writing, supervision). The record carries no submission,
+    because there is none behind it: it stands on the lead's say-so, which
+    is what ``added_by_hand`` records. ``notes`` is the lead's own account
+    of it.
+
+    ``project`` is required when there is no task; with one, it defaults to
+    the task's and must match it.
 
     Idempotent against the one-credit-per-person-per-task rule: crediting
-    someone who already holds credit on the task corrects the role of the
-    row they have rather than raising.
+    someone who already holds credit on the task corrects the role (and,
+    when notes are given, the notes) of the row they have rather than
+    raising. With no task there is no such rule, so each call adds a row.
     """
-    record = ContributionRecord.objects.filter(task=task, user=user).first()
-    if record is not None:
-        return update_contribution(
-            record, contribution_type=contribution_type, actor=actor
-        )
+    if task is not None:
+        if project is None:
+            project = task.project
+        elif task.project_id != project.pk:
+            raise ValueError("The task does not belong to this project.")
+    elif project is None:
+        raise ValueError("A contribution with no task needs a project.")
+
+    if task is not None:
+        record = ContributionRecord.objects.filter(task=task, user=user).first()
+        if record is not None:
+            return update_contribution(
+                record,
+                contribution_type=contribution_type,
+                notes=notes or None,
+                actor=actor,
+            )
 
     record = ContributionRecord.objects.create(
         task=task,
         task_log=None,
         user=user,
-        project=task.project,
+        project=project,
         contribution_type=contribution_type,
         verified_by=actor if getattr(actor, "pk", None) else None,
         closed_at=timezone.now(),
         added_by_hand=True,
+        notes=notes,
     )
     _log_contribution_action(AuditAction.CONTRIBUTION_ADDED, record, actor=actor)
     return record
@@ -547,16 +578,19 @@ def add_contribution(
 
 def _log_contribution_action(action, record, *, actor=None, extra=None) -> None:
     metadata = {
-        "task_name": record.task.name,
+        "task_name": record.task.name if record.task_id else "",
         "user_id": record.user_id,
         "contribution_type": record.contribution_type,
     }
+    if record.notes:
+        metadata["notes"] = record.notes
     if extra:
         metadata.update(extra)
     log_action(
         action,
         actor=actor if getattr(actor, "pk", None) else None,
-        entity=record.task,
+        # A record with no task is logged against itself.
+        entity=record.task if record.task_id else record,
         project=record.project,
         metadata=metadata,
     )

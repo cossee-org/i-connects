@@ -1124,6 +1124,246 @@ def test_an_invalid_add_comes_back_into_the_modal(client, user):
 
 
 # ---------------------------------------------------------------------------
+# Hand-entered credit with no task, and a lead's notes
+# ---------------------------------------------------------------------------
+
+
+def _tracking_body(client, project):
+    return client.get(
+        reverse("projects:contribution_tracking", kwargs={"pk": project.pk})
+    ).content.decode()
+
+
+@pytest.mark.django_db
+def test_a_lead_adds_a_contribution_with_no_task_and_notes(client, user, other_user):
+    project, _col, _pm = _make_project(user)
+    _member_for(project, other_user)
+
+    client.force_login(user)
+    resp = client.post(
+        _add_url(project),
+        {
+            "task": "",
+            "user": other_user.pk,
+            "contribution_type": ContributionType.FUNDING_ACQUISITION,
+            "notes": "  Wrote the spring grant application.  ",
+        },
+    )
+    assert resp.status_code == 302
+    record = ContributionRecord.objects.get(user=other_user)
+    assert record.task is None
+    assert record.project_id == project.pk
+    assert record.contribution_type == ContributionType.FUNDING_ACQUISITION
+    assert record.notes == "Wrote the spring grant application."
+    assert record.added_by_hand is True
+    assert record.verified_by_id == user.pk
+    log = AuditLog.objects.get(action=AuditAction.CONTRIBUTION_ADDED)
+    assert log.project_id == project.pk
+    assert log.entity_type == "contributionrecord"
+    assert log.entity_id == record.pk
+    assert log.metadata["task_name"] == ""
+    assert log.metadata["notes"] == "Wrote the spring grant application."
+
+
+@pytest.mark.django_db
+def test_notes_are_optional_on_a_contribution_with_a_task(client, user, other_user):
+    project, col, pm = _make_project(user)
+    _member_for(project, other_user)
+    task = _make_task(project, col, pm, assignees=[pm])
+
+    client.force_login(user)
+    client.post(
+        _add_url(project),
+        {
+            "task": task.pk,
+            "user": other_user.pk,
+            "contribution_type": ContributionType.SOFTWARE,
+        },
+    )
+    assert ContributionRecord.objects.get(user=other_user).notes == ""
+
+
+@pytest.mark.django_db
+def test_a_person_can_hold_several_contributions_with_no_task(user):
+    project, _col, _pm = _make_project(user)
+    for ctype in (ContributionType.SUPERVISION, ContributionType.SUPERVISION):
+        add_contribution(
+            project=project, user=user, contribution_type=ctype, actor=user
+        )
+    assert ContributionRecord.objects.filter(user=user, task=None).count() == 2
+
+
+@pytest.mark.django_db
+def test_add_contribution_with_no_task_needs_a_project(user):
+    with pytest.raises(ValueError):
+        add_contribution(user=user, contribution_type=ContributionType.OTHER)
+
+
+@pytest.mark.django_db
+def test_add_contribution_refuses_a_task_from_another_project(user):
+    mine, _col, _pm = _make_project(user, name="Mine")
+    theirs, col_b, pm_b = _make_project(user, name="Theirs")
+    task = _make_task(theirs, col_b, pm_b)
+    with pytest.raises(ValueError):
+        add_contribution(
+            project=mine,
+            task=task,
+            user=user,
+            contribution_type=ContributionType.OTHER,
+        )
+
+
+@pytest.mark.django_db
+def test_re_adding_on_a_task_keeps_notes_unless_new_ones_are_given(user):
+    project, col, pm = _make_project(user)
+    task = _make_task(project, col, pm)
+    add_contribution(
+        task=task, user=user, contribution_type=ContributionType.OTHER,
+        notes="First note", actor=user,
+    )
+    add_contribution(
+        task=task, user=user, contribution_type=ContributionType.SOFTWARE,
+        actor=user,
+    )
+    record = ContributionRecord.objects.get()
+    assert record.contribution_type == ContributionType.SOFTWARE
+    assert record.notes == "First note"
+
+    add_contribution(
+        task=task, user=user, contribution_type=ContributionType.SOFTWARE,
+        notes="Second note", actor=user,
+    )
+    record.refresh_from_db()
+    assert record.notes == "Second note"
+
+
+@pytest.mark.django_db
+def test_the_add_form_offers_no_task(user):
+    project, _col, _pm = _make_project(user)
+    form = ContributionAddForm(project=project)
+    assert form.fields["task"].required is False
+    assert form.fields["task"].empty_label == "No task"
+    assert "notes" in form.fields
+
+
+@pytest.mark.django_db
+def test_the_add_modal_offers_notes(client, user):
+    project, _col, _pm = _make_project(user)
+    client.force_login(user)
+    body = client.get(_add_url(project), HTTP_HX_REQUEST="true").content.decode()
+    assert 'name="notes"' in body
+    assert "No task" in body
+
+
+@pytest.mark.django_db
+def test_an_overlong_note_comes_back_into_the_modal(client, user):
+    project, _col, _pm = _make_project(user)
+    client.force_login(user)
+    resp = client.post(
+        _add_url(project),
+        {
+            "user": user.pk,
+            "contribution_type": ContributionType.OTHER,
+            "notes": "x" * 2001,
+        },
+        HTTP_HX_REQUEST="true",
+    )
+    assert resp.status_code == 400
+    assert ContributionRecord.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_a_lead_edits_a_contributions_notes(client, user):
+    project, _col, _pm = _make_project(user)
+    record = add_contribution(
+        project=project, user=user, contribution_type=ContributionType.OTHER,
+        notes="Old", actor=user,
+    )
+    client.force_login(user)
+
+    body = client.get(_edit_url(project, record)).content.decode()
+    assert "Old</textarea>" in body
+    assert "on no task" in body
+    assert "added by hand, so it comes back only if a lead adds it again" in body
+
+    resp = client.post(
+        _edit_url(project, record),
+        {"contribution_type": ContributionType.OTHER, "notes": "New"},
+    )
+    assert resp.status_code == 302
+    record.refresh_from_db()
+    assert record.notes == "New"
+    log = AuditLog.objects.get(action=AuditAction.CONTRIBUTION_UPDATED)
+    assert log.metadata["notes_changed"] is True
+    assert "from" not in log.metadata
+
+
+@pytest.mark.django_db
+def test_an_edit_that_changes_nothing_writes_no_audit_row(client, user):
+    project, _col, _pm = _make_project(user)
+    record = add_contribution(
+        project=project, user=user, contribution_type=ContributionType.OTHER,
+        notes="Same", actor=user,
+    )
+    client.force_login(user)
+    client.post(
+        _edit_url(project, record),
+        {"contribution_type": ContributionType.OTHER, "notes": "Same"},
+    )
+    assert not AuditLog.objects.filter(
+        action=AuditAction.CONTRIBUTION_UPDATED
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_a_contribution_with_no_task_renders_everywhere(client, user, other_user):
+    project, _col, _pm = _make_project(user)
+    _member_for(project, other_user)
+    add_contribution(
+        project=project, user=other_user,
+        contribution_type=ContributionType.SUPERVISION,
+        notes="Lead-only remark", actor=user,
+    )
+
+    # A lead sees the row, the notes, and the edit control.
+    client.force_login(user)
+    body = _tracking_body(client, project)
+    assert "No task" in body
+    assert "Lead-only remark" in body
+    assert client.get(_every_url(project)).status_code == 200
+
+    # A member sees the row but not the lead's notes, on the tab and on
+    # their own page.
+    client.force_login(other_user)
+    body = _tracking_body(client, project)
+    assert "No task" in body
+    assert "Lead-only remark" not in body
+    body = client.get(reverse("contributions:contributions")).content.decode()
+    assert "No task" in body
+    assert "Lead-only remark" not in body
+
+
+@pytest.mark.django_db
+def test_notes_are_in_the_project_list_csv_only(client, user):
+    project, _col, _pm = _make_project(user)
+    add_contribution(
+        project=project, user=user, contribution_type=ContributionType.OTHER,
+        notes="Ran the workshop", actor=user,
+    )
+    client.force_login(user)
+
+    lines = _csv_lines(client.get(f"/projects/{project.pk}/contributions.csv"))
+    assert lines[0].endswith(",notes")
+    assert lines[1].endswith(",Ran the workshop")
+    # The task column is empty rather than missing.
+    assert ",Other,," in lines[1]
+
+    lines = _csv_lines(client.get("/my/contributions.csv"))
+    assert "notes" not in lines[0]
+    assert "Ran the workshop" not in lines[1]
+
+
+# ---------------------------------------------------------------------------
 # The section's two views
 # ---------------------------------------------------------------------------
 

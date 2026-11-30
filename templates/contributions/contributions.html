@@ -123,8 +123,12 @@
                    class="text-brand-navy hover:text-brand-coral">{{ record.project.name }}</a>
               </th>
               <td>
-                <a href="{% url 'tasks:detail' project_pk=record.project_id pk=record.task_id %}"
-                   class="text-brand-navy hover:text-brand-coral">{{ record.task.name }}</a>
+                {% if record.task %}
+                  <a href="{% url 'tasks:detail' project_pk=record.project_id pk=record.task_id %}"
+                     class="text-brand-navy hover:text-brand-coral">{{ record.task.name }}</a>
+                {% else %}
+                  <span class="text-brand-text/50 italic">No task</span>
+                {% endif %}
               </td>
               <td>
                 {{ record.get_contribution_type_display }}
