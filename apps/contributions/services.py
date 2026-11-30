@@ -7,6 +7,12 @@ or the done mark under it, is withdrawn. Whether the task is open or closed
 plays no part. The read side (``get_user_contributions``,
 ``get_project_contributions``, and the matrix builders) is kept separate so
 the ledger could later be extracted or replaced.
+
+A task's assigned reviewers are credited as well, with Validation:
+:func:`sync_reviewer_contribution` keeps one reviewer's record on a task in
+step with their reviews and the verifications under them. Each kind of
+credit is kept apart by ``ContributionRecord.source``, so writing or
+withdrawing one never touches the other.
 """
 
 from __future__ import annotations
@@ -28,7 +34,7 @@ from apps.core.enums import (
 from apps.projects.models import ContributionTracking, Project, ProjectMember
 from apps.tasks.models import Task, TaskLog
 
-from .models import ContributionRecord
+from .models import ContributionRecord, ContributionSource
 
 User = get_user_model()
 
@@ -93,6 +99,7 @@ def record_member_contribution(
         obj, was_created = ContributionRecord.objects.get_or_create(
             task=task,
             user=user,
+            source=ContributionSource.ASSIGNEE,
             defaults=dict(
                 task_log=task_log,
                 project=task.project,
@@ -113,11 +120,149 @@ def withdraw_member_contributions(task: Task, member: ProjectMember) -> int:
     Called when a Lead withdraws the verification, or the assignee's done
     mark under it is undone. Hand-entered records stay: they were never
     derived from the marks, so a mark changing says nothing about them.
+    Neither do reviewers' records resting on this part: those follow the
+    review (:func:`sync_reviewer_contribution`), not the assignee's credit.
     """
     deleted, _by_model = ContributionRecord.objects.filter(
-        task=task, task_log__assigned_to=member, added_by_hand=False
+        task=task,
+        task_log__assigned_to=member,
+        added_by_hand=False,
+        source=ContributionSource.ASSIGNEE,
     ).delete()
     return deleted
+
+
+def _review_credit_parts(task: Task, reviewer: ProjectMember) -> list[TaskLog]:
+    """Parts of ``task`` that earn ``reviewer`` Validation credit, oldest
+    verification first.
+
+    A part qualifies while it is the assignee's current entry, marked done,
+    reviewed by ``reviewer`` and verified by a Lead. Whether the assignee is
+    still on the task plays no part, as it plays none in their own credit.
+    """
+    current: dict[int, TaskLog] = {}
+    logs = (
+        TaskLog.objects.filter(task=task)
+        .select_related("verified_by")
+        .prefetch_related("assigned_to__users", "verified_by__users")
+        .order_by("-created_at", "-id")
+    )
+    for log in logs:  # newest-first; first seen is current
+        current.setdefault(log.assigned_to_id, log)
+    parts = [
+        log
+        for log in current.values()
+        if log.reviewed_by_id == reviewer.pk
+        and log.status == TaskStatus.COMPLETED
+        and log.is_verified
+    ]
+    parts.sort(key=lambda log: (log.verified_at, log.pk))
+    return parts
+
+
+@transaction.atomic
+def sync_reviewer_contribution(task: Task, reviewer: ProjectMember | None) -> None:
+    """Bring ``reviewer``'s Validation credit on ``task`` in line with the marks.
+
+    An assigned reviewer earns one Validation record per task, one row per
+    user behind them, once at least one part they marked reviewed has been
+    verified by a Lead. Reviewing several parts of the task still earns the
+    one record. A part a user reviewed of their own (they are behind its
+    assignee too) earns them nothing: a review is a check on someone else's
+    work.
+
+    Called after every change to a review or a verification, for the
+    reviewer on that part. It is a recomputation, so it is idempotent:
+
+    - no qualifying part left — the automatic record goes;
+    - a qualifying part and no record — one is written, but only while
+      ``reviewer`` is still one of the task's reviewers (a Lead's review
+      earns nothing unless they were named a reviewer);
+    - a record whose part no longer qualifies while another does — it moves
+      onto that one, keeping the credit.
+
+    As with assignees, a reviewer taken off the task keeps the credit they
+    already hold. Only projects tracking contributions as CRediT keep a
+    ledger, so this is a no-op elsewhere.
+    """
+    if reviewer is None or not task.project.tracks_credit:
+        return
+    parts = _review_credit_parts(task, reviewer)
+    is_reviewer = task.reviewers.filter(pk=reviewer.pk).exists()
+    for user in reviewer.users.all():
+        own = [
+            log
+            for log in parts
+            if user.pk not in {u.pk for u in log.assigned_to.users.all()}
+        ]
+        existing = ContributionRecord.objects.filter(
+            task=task,
+            user=user,
+            source=ContributionSource.REVIEWER,
+            added_by_hand=False,
+        ).first()
+        if not own:
+            if existing is not None:
+                existing.delete()
+            continue
+        anchor = own[0]
+        verifier_user = (
+            anchor.verified_by.users.first() if anchor.verified_by_id else None
+        )
+        if existing is None:
+            if is_reviewer:
+                ContributionRecord.objects.get_or_create(
+                    task=task,
+                    user=user,
+                    source=ContributionSource.REVIEWER,
+                    defaults=dict(
+                        task_log=anchor,
+                        project=task.project,
+                        contribution_type=ContributionType.VALIDATION,
+                        verified_by=verifier_user,
+                        closed_at=anchor.verified_at,
+                    ),
+                )
+        elif existing.task_log_id not in {log.pk for log in own}:
+            existing.task_log = anchor
+            existing.verified_by = verifier_user
+            existing.closed_at = anchor.verified_at
+            existing.save(
+                update_fields=["task_log", "verified_by", "closed_at", "updated_at"]
+            )
+
+
+@transaction.atomic
+def backfill_reviewer_contributions(*, dry_run: bool = False) -> int:
+    """Credit every assigned reviewer whose reviewed part is already verified.
+
+    For reviews and verifications made before reviewers were credited. Runs
+    :func:`sync_reviewer_contribution` for each reviewer on each task of a
+    project tracking CRediT, so it is safe to run more than once. Returns
+    how many records it wrote; ``dry_run`` rolls them back.
+    """
+    before = ContributionRecord.objects.filter(
+        source=ContributionSource.REVIEWER
+    ).count()
+    tasks = (
+        Task.objects.filter(
+            project__contribution_tracking=ContributionTracking.CREDIT,
+            reviewers__isnull=False,
+        )
+        .distinct()
+        .select_related("project")
+        .prefetch_related("reviewers")
+    )
+    for task in tasks:
+        for reviewer in task.reviewers.all():
+            sync_reviewer_contribution(task, reviewer)
+    written = (
+        ContributionRecord.objects.filter(source=ContributionSource.REVIEWER).count()
+        - before
+    )
+    if dry_run:
+        transaction.set_rollback(True)
+    return written
 
 
 def sync_contribution_type(task: Task, *, old_type: str) -> int:
@@ -128,14 +273,18 @@ def sync_contribution_type(task: Task, *, old_type: str) -> int:
     under the old one. Only records still under ``old_type`` move: one a Lead
     corrected by hand to another role keeps that correction, and
     hand-entered records keep their own. Neither does the credit of a member
-    a Lead gave a type of their own: the task's type is not theirs.
+    a Lead gave a type of their own: the task's type is not theirs. A
+    reviewer's credit is Validation whatever the task's type, so it stays.
     """
     if old_type == task.contribution_type:
         return 0
     own_type_members = task.assignee_contribution_types.values("member_id")
     return (
         ContributionRecord.objects.filter(
-            task=task, added_by_hand=False, contribution_type=old_type
+            task=task,
+            added_by_hand=False,
+            contribution_type=old_type,
+            source=ContributionSource.ASSIGNEE,
         )
         .exclude(task_log__assigned_to__in=own_type_members)
         .update(contribution_type=task.contribution_type)
@@ -160,6 +309,7 @@ def sync_member_contribution_type(
         task_log__assigned_to=member,
         added_by_hand=False,
         contribution_type=old_type,
+        source=ContributionSource.ASSIGNEE,
     ).update(contribution_type=new_type)
 
 
@@ -542,6 +692,8 @@ def add_contribution(
     someone who already holds credit on the task corrects the role (and,
     when notes are given, the notes) of the row they have rather than
     raising. With no task there is no such rule, so each call adds a row.
+    A hand-entered record credits the person's own work on the task, so it
+    is matched against their assignee credit, never a reviewer's Validation.
     """
     if task is not None:
         if project is None:
@@ -552,7 +704,9 @@ def add_contribution(
         raise ValueError("A contribution with no task needs a project.")
 
     if task is not None:
-        record = ContributionRecord.objects.filter(task=task, user=user).first()
+        record = ContributionRecord.objects.filter(
+            task=task, user=user, source=ContributionSource.ASSIGNEE
+        ).first()
         if record is not None:
             return update_contribution(
                 record,

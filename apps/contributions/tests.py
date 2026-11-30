@@ -12,7 +12,7 @@ from django.urls import reverse
 
 from apps.audit.models import AuditAction, AuditLog
 from apps.contributions.forms import ContributionAddForm
-from apps.contributions.models import ContributionRecord
+from apps.contributions.models import ContributionRecord, ContributionSource
 from apps.contributions.services import (
     add_contribution,
     sync_contribution_type,
@@ -247,9 +247,17 @@ def test_verifying_all_reviewed_skips_parts_not_reviewed(user, other_user, pm_us
     verified = verify_parts(task=task, lead=lead, scope=VerifyScope.REVIEWED)
 
     assert [log.pk for log in verified] == [alice_log.pk]
-    assert set(ContributionRecord.objects.values_list("user_id", flat=True)) == {
-        other_user.id
-    }
+    assert set(
+        ContributionRecord.objects.filter(
+            source=ContributionSource.ASSIGNEE
+        ).values_list("user_id", flat=True)
+    ) == {other_user.id}
+    # The Lead reviewed as a named reviewer, so the verified part credits them.
+    assert set(
+        ContributionRecord.objects.filter(
+            source=ContributionSource.REVIEWER
+        ).values_list("user_id", "contribution_type")
+    ) == {(user.id, ContributionType.VALIDATION)}
 
 
 @pytest.mark.django_db
@@ -372,6 +380,399 @@ def test_changing_the_tasks_type_moves_its_credit_but_not_a_correction(user, oth
     )
     corrected.refresh_from_db()
     assert corrected.contribution_type == ContributionType.SOFTWARE
+
+
+# ---------------------------------------------------------------------------
+# Assigned reviewers earn Validation once a part they reviewed is verified
+# ---------------------------------------------------------------------------
+
+
+def _third_user(email="carol@test.com", name="Carol"):
+    from django.contrib.auth import get_user_model
+
+    return get_user_model().objects.create_user(
+        email=email, password="password123", name=name
+    )
+
+
+def _review_setup(user, other_user, pm_user, *, ctype=ContributionType.SOFTWARE):
+    """A lead (``user``), a reviewer (``pm_user``) and two assignees
+    (``other_user`` and a third user) on one CRediT task."""
+    project, col, lead = _make_project(user)
+    reviewer = _member_for(project, pm_user)
+    alice = _member_for(project, other_user)
+    carol = _member_for(project, _third_user())
+    task = _make_task(
+        project, col, lead, assignees=[alice, carol], reviewers=[reviewer], ctype=ctype
+    )
+    return project, col, lead, reviewer, alice, carol, task
+
+
+def _review_credit(**filters):
+    return ContributionRecord.objects.filter(
+        source=ContributionSource.REVIEWER, **filters
+    )
+
+
+@pytest.mark.django_db
+def test_a_reviewer_earns_validation_once_the_part_they_reviewed_is_verified(
+    user, other_user, pm_user
+):
+    _p, _c, lead, reviewer, alice, _carol, task = _review_setup(user, other_user, pm_user)
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+    assert not _review_credit().exists()
+
+    verify_part(task_log=log, lead=lead)
+
+    record = _review_credit().get()
+    assert record.user == pm_user
+    assert record.task == task
+    assert record.task_log == log
+    assert record.contribution_type == ContributionType.VALIDATION
+    assert record.verified_by == user
+    assert not record.added_by_hand
+    # The assignee's own credit is written alongside, under the task's type.
+    own = ContributionRecord.objects.get(source=ContributionSource.ASSIGNEE)
+    assert own.user == other_user and own.contribution_type == ContributionType.SOFTWARE
+
+
+@pytest.mark.django_db
+def test_a_review_given_after_the_verification_earns_the_credit_too(
+    user, other_user, pm_user
+):
+    _p, _c, lead, reviewer, alice, _carol, task = _review_setup(user, other_user, pm_user)
+    log = mark_own_done(task=task, member=alice)
+    verify_part(task_log=log, lead=lead)
+    assert not _review_credit().exists()
+
+    mark_reviewed(task_log=log, reviewer=reviewer)
+
+    assert _review_credit(user=pm_user).count() == 1
+
+
+@pytest.mark.django_db
+def test_reviewing_several_parts_of_a_task_earns_one_credit(user, other_user, pm_user):
+    _p, _c, lead, reviewer, alice, carol, task = _review_setup(user, other_user, pm_user)
+    for member in (alice, carol):
+        log = mark_own_done(task=task, member=member)
+        mark_reviewed(task_log=log, reviewer=reviewer)
+        verify_part(task_log=log, lead=lead)
+
+    assert _review_credit(user=pm_user).count() == 1
+
+
+@pytest.mark.django_db
+def test_a_review_not_yet_verified_earns_nothing(user, other_user, pm_user):
+    _p, _c, lead, reviewer, alice, carol, task = _review_setup(user, other_user, pm_user)
+    reviewed = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=reviewed, reviewer=reviewer)
+    # Another part is verified, but not the one this reviewer reviewed.
+    verify_part(task_log=mark_own_done(task=task, member=carol), lead=lead)
+
+    assert not _review_credit().exists()
+
+
+@pytest.mark.django_db
+def test_withdrawing_the_verification_withdraws_the_reviewers_credit(
+    user, other_user, pm_user
+):
+    _p, _c, lead, reviewer, alice, _carol, task = _review_setup(user, other_user, pm_user)
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+    verify_part(task_log=log, lead=lead)
+
+    unverify_part(task_log=log, actor=lead)
+
+    assert not ContributionRecord.objects.exists()
+
+
+@pytest.mark.django_db
+def test_withdrawing_the_review_withdraws_only_the_reviewers_credit(
+    user, other_user, pm_user
+):
+    _p, _c, lead, reviewer, alice, _carol, task = _review_setup(user, other_user, pm_user)
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+    verify_part(task_log=log, lead=lead)
+
+    clear_review(task_log=log, cleared_by=reviewer)
+
+    assert not _review_credit().exists()
+    assert ContributionRecord.objects.filter(
+        user=other_user, source=ContributionSource.ASSIGNEE
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_undoing_the_done_mark_withdraws_the_reviewers_credit(user, other_user, pm_user):
+    _p, _c, lead, reviewer, alice, _carol, task = _review_setup(user, other_user, pm_user)
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+    verify_part(task_log=log, lead=lead)
+
+    reopen_own(task=task, member=alice)
+
+    assert not ContributionRecord.objects.exists()
+
+
+@pytest.mark.django_db
+def test_the_credit_stands_while_another_reviewed_part_is_verified(
+    user, other_user, pm_user
+):
+    _p, _c, lead, reviewer, alice, carol, task = _review_setup(user, other_user, pm_user)
+    first = mark_own_done(task=task, member=alice)
+    second = mark_own_done(task=task, member=carol)
+    for log in (first, second):
+        mark_reviewed(task_log=log, reviewer=reviewer)
+        verify_part(task_log=log, lead=lead)
+    assert _review_credit().get().task_log == first
+
+    unverify_part(task_log=first, actor=lead)
+
+    record = _review_credit().get()
+    assert record.task_log == second
+    # The assignee whose verification went loses theirs; the other keeps it.
+    assert set(
+        ContributionRecord.objects.filter(
+            source=ContributionSource.ASSIGNEE
+        ).values_list("task_log_id", flat=True)
+    ) == {second.pk}
+
+
+@pytest.mark.django_db
+def test_a_lead_who_is_not_a_named_reviewer_earns_nothing_for_reviewing(
+    user, other_user
+):
+    project, col, lead = _make_project(user)
+    alice = _member_for(project, other_user)
+    task = _make_task(project, col, lead, assignees=[alice])
+    log = mark_own_done(task=task, member=alice)
+
+    mark_reviewed(task_log=log, reviewer=lead)
+    verify_part(task_log=log, lead=lead)
+
+    assert not _review_credit().exists()
+
+
+@pytest.mark.django_db
+def test_a_project_not_tracking_credit_credits_no_reviewer(user, other_user, pm_user):
+    project, col, lead = _make_project(user, tracking=ContributionTracking.NONE)
+    reviewer = _member_for(project, pm_user)
+    alice = _member_for(project, other_user)
+    task = _make_task(project, col, lead, assignees=[alice], reviewers=[reviewer])
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+
+    verify_part(task_log=log, lead=lead)
+
+    assert not ContributionRecord.objects.exists()
+
+
+@pytest.mark.django_db
+def test_reviewing_ones_own_part_earns_no_validation(user, other_user, pm_user):
+    project, col, lead = _make_project(user)
+    both = _member_for(project, pm_user)  # an assignee and a reviewer
+    task = _make_task(project, col, lead, assignees=[both], reviewers=[both])
+    log = mark_own_done(task=task, member=both)
+    mark_reviewed(task_log=log, reviewer=both)
+
+    verify_part(task_log=log, lead=lead)
+
+    assert not _review_credit().exists()
+    # Their own part still earns them its own credit.
+    assert ContributionRecord.objects.filter(
+        user=pm_user, source=ContributionSource.ASSIGNEE
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_reviewing_a_team_part_one_belongs_to_earns_no_validation(
+    user, other_user, pm_user
+):
+    project, col, lead = _make_project(user)
+    reviewer = _member_for(project, pm_user)
+    team = ProjectMember.objects.create(project=project)
+    team.users.add(pm_user, other_user)
+    task = _make_task(project, col, lead, assignees=[team], reviewers=[reviewer])
+    log = mark_own_done(task=task, member=team)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+
+    verify_part(task_log=log, lead=lead)
+
+    assert not _review_credit().exists()
+
+
+@pytest.mark.django_db
+def test_a_reviewer_who_is_also_an_assignee_holds_both_credits(
+    user, other_user, pm_user
+):
+    project, col, lead = _make_project(user)
+    both = _member_for(project, pm_user)
+    alice = _member_for(project, other_user)
+    task = _make_task(
+        project, col, lead, assignees=[both, alice], reviewers=[both],
+        ctype=ContributionType.SOFTWARE,
+    )
+    own = mark_own_done(task=task, member=both)
+    verify_part(task_log=own, lead=lead)
+    theirs = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=theirs, reviewer=both)
+    verify_part(task_log=theirs, lead=lead)
+
+    assert set(
+        ContributionRecord.objects.filter(user=pm_user).values_list(
+            "source", "contribution_type"
+        )
+    ) == {
+        (ContributionSource.ASSIGNEE, ContributionType.SOFTWARE),
+        (ContributionSource.REVIEWER, ContributionType.VALIDATION),
+    }
+
+    # Changing the task's type moves the assignee's credit, not the review's.
+    task.contribution_type = ContributionType.METHODOLOGY
+    task.save()
+    sync_contribution_type(task, old_type=ContributionType.SOFTWARE)
+    assert set(
+        ContributionRecord.objects.filter(user=pm_user).values_list(
+            "source", "contribution_type"
+        )
+    ) == {
+        (ContributionSource.ASSIGNEE, ContributionType.METHODOLOGY),
+        (ContributionSource.REVIEWER, ContributionType.VALIDATION),
+    }
+
+    # Withdrawing their own part's verification leaves the review's credit.
+    unverify_part(task_log=own, actor=lead)
+    assert set(
+        ContributionRecord.objects.filter(user=pm_user).values_list("source", flat=True)
+    ) == {ContributionSource.REVIEWER}
+
+
+@pytest.mark.django_db
+def test_a_validation_task_type_change_leaves_reviewer_credit(user, other_user, pm_user):
+    _p, _c, lead, reviewer, alice, _carol, task = _review_setup(
+        user, other_user, pm_user, ctype=ContributionType.VALIDATION
+    )
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+    verify_part(task_log=log, lead=lead)
+
+    task.contribution_type = ContributionType.SOFTWARE
+    task.save()
+    sync_contribution_type(task, old_type=ContributionType.VALIDATION)
+
+    assert _review_credit().get().contribution_type == ContributionType.VALIDATION
+    assert (
+        ContributionRecord.objects.get(source=ContributionSource.ASSIGNEE).contribution_type
+        == ContributionType.SOFTWARE
+    )
+
+
+@pytest.mark.django_db
+def test_a_team_reviewer_credits_every_user_behind_it(user, other_user, pm_user):
+    project, col, lead = _make_project(user)
+    carol = _third_user()
+    team = ProjectMember.objects.create(project=project)
+    team.users.add(pm_user, carol)
+    alice = _member_for(project, other_user)
+    task = _make_task(project, col, lead, assignees=[alice], reviewers=[team])
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=team)
+
+    verify_part(task_log=log, lead=lead)
+
+    assert set(_review_credit().values_list("user_id", flat=True)) == {
+        pm_user.pk, carol.pk
+    }
+
+
+@pytest.mark.django_db
+def test_a_reviewer_taken_off_the_task_keeps_their_credit(user, other_user, pm_user):
+    _p, _c, lead, reviewer, alice, carol, task = _review_setup(user, other_user, pm_user)
+    first = mark_own_done(task=task, member=alice)
+    second = mark_own_done(task=task, member=carol)
+    for log in (first, second):
+        mark_reviewed(task_log=log, reviewer=reviewer)
+    verify_part(task_log=first, lead=lead)
+
+    task.reviewers.remove(reviewer)
+    # A later change under their reviews does not take it back.
+    verify_part(task_log=second, lead=lead)
+    unverify_part(task_log=first, actor=lead)
+
+    assert _review_credit(user=pm_user).get().task_log == second
+
+
+@pytest.mark.django_db
+def test_a_review_taken_over_moves_the_credit(user, other_user, pm_user):
+    _p, _c, lead, reviewer, alice, _carol, task = _review_setup(user, other_user, pm_user)
+    second_reviewer = _member_for(_p, _third_user("dan@test.com", "Dan"))
+    task.reviewers.add(second_reviewer)
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+    verify_part(task_log=log, lead=lead)
+
+    mark_reviewed(task_log=log, reviewer=second_reviewer)
+
+    assert list(_review_credit().values_list("user__email", flat=True)) == [
+        "dan@test.com"
+    ]
+
+
+@pytest.mark.django_db
+def test_crediting_a_reviewer_by_hand_leaves_their_review_credit(
+    user, other_user, pm_user
+):
+    _p, _c, lead, reviewer, alice, _carol, task = _review_setup(user, other_user, pm_user)
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+    verify_part(task_log=log, lead=lead)
+
+    add_contribution(
+        user=pm_user, contribution_type=ContributionType.SOFTWARE, task=task, actor=user
+    )
+
+    assert set(
+        ContributionRecord.objects.filter(user=pm_user).values_list(
+            "source", "contribution_type", "added_by_hand"
+        )
+    ) == {
+        (ContributionSource.REVIEWER, ContributionType.VALIDATION, False),
+        (ContributionSource.ASSIGNEE, ContributionType.SOFTWARE, True),
+    }
+
+
+@pytest.mark.django_db
+def test_backfill_credits_reviews_verified_before_reviewers_were_credited(
+    user, other_user, pm_user
+):
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    _p, _c, lead, reviewer, alice, carol, task = _review_setup(user, other_user, pm_user)
+    for member in (alice, carol):
+        log = mark_own_done(task=task, member=member)
+        mark_reviewed(task_log=log, reviewer=reviewer)
+        verify_part(task_log=log, lead=lead)
+    # As things stood before reviewers were credited.
+    _review_credit().delete()
+
+    out = StringIO()
+    call_command("backfill_reviewer_credit", "--dry-run", stdout=out)
+    assert "Would write 1 " in out.getvalue()
+    assert not _review_credit().exists()
+
+    out = StringIO()
+    call_command("backfill_reviewer_credit", stdout=out)
+    assert "Wrote 1 " in out.getvalue()
+    assert _review_credit(user=pm_user).count() == 1
+
+    out = StringIO()
+    call_command("backfill_reviewer_credit", stdout=out)
+    assert "Wrote 0 " in out.getvalue()
+    assert _review_credit().count() == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1974,3 +2375,33 @@ def test_the_backfill_marks_credited_parts_verified(user, other_user):
     uncredited.refresh_from_db()
     assert credited.verified_at == when and credited.verified_by_id == lead.pk
     assert not uncredited.is_verified  # a hand-entered record verifies nothing
+
+
+@pytest.mark.django_db
+def test_reviewer_credit_is_marked_on_the_pages_and_in_the_list_csv(
+    client, user, other_user, pm_user
+):
+    project, _c, lead, reviewer, alice, _carol, task = _review_setup(
+        user, other_user, pm_user
+    )
+    log = mark_own_done(task=task, member=alice)
+    mark_reviewed(task_log=log, reviewer=reviewer)
+    verify_part(task_log=log, lead=lead)
+
+    client.force_login(user)
+    every = client.get(_every_url(project)).content.decode()
+    assert every.count("Reviewer credit") == 1
+    assert "Validation" in every
+
+    lines = _csv_lines(client.get(f"/projects/{project.pk}/contributions.csv"))
+    assert lines[0].endswith(",verified_by,credited_as,notes")
+    rows = {line.split(",")[1]: line for line in lines[1:]}
+    assert ",Validation,T," in rows["PM"] and rows["PM"].endswith(",Reviewer,")
+    assert rows["Bob"].endswith(",Assignee,")
+
+    client.force_login(pm_user)
+    mine = client.get(reverse("contributions:contributions")).content.decode()
+    assert "Reviewer credit" in mine
+    lines = _csv_lines(client.get("/my/contributions.csv"))
+    assert lines[0].endswith(",verified_by,credited_as")
+    assert lines[1].endswith(",Reviewer")

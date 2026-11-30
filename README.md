@@ -71,6 +71,9 @@ statement.
   created, and each task then carries one of CRediT's 14 contributor roles.
 - **A verified ledger**: a lead's verification of a member's work writes the
   credit. Withdrawing the verification takes it back.
+- **Reviewers are credited too**: a task's assigned reviewer earns one
+  Validation credit per task once a part they reviewed is verified (never for
+  reviewing their own part).
 - **Leads can correct it**: change the role a contribution was recorded under,
   withdraw an entry, or add one by hand for work done outside a task. Every
   change is audit-logged.

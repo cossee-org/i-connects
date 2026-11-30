@@ -6,6 +6,12 @@ part must be marked done; a review is not required. Withdrawing the
 verification, or the assignee undoing their done mark, takes it back. The
 task being closed or reopened plays no part.
 
+The task's assigned reviewers are credited too: one Validation record per
+reviewer per task, once a part they marked reviewed has been verified by a
+Lead (``source`` is ``REVIEWER`` on those rows). A review of one's own part
+earns nothing. Withdrawing the review or the verification takes it back,
+unless another part the same reviewer reviewed still stands verified.
+
 The rows follow task state rather than standing apart from it, so every FK
 cascades: deleting a task, a project or a user takes the credit recorded
 against it. Leads can also correct a record by hand — credit is a claim
@@ -20,6 +26,13 @@ from django.conf import settings
 from django.db import models
 
 from apps.core.enums import ContributionType
+
+
+class ContributionSource(models.TextChoices):
+    """What a record credits someone for: their own part, or reviewing others'."""
+
+    ASSIGNEE = "ASSIGNEE", "Assignee"
+    REVIEWER = "REVIEWER", "Reviewer"
 
 
 class ContributionRecord(models.Model):
@@ -69,6 +82,16 @@ class ContributionRecord(models.Model):
         related_name="contributions_verified",
     )
     closed_at = models.DateTimeField()
+    source = models.CharField(
+        max_length=16,
+        choices=ContributionSource.choices,
+        default=ContributionSource.ASSIGNEE,
+        help_text=(
+            "ASSIGNEE for credit earned on one's own part (and every record "
+            "a lead enters by hand); REVIEWER for the Validation credit an "
+            "assigned reviewer earns once a part they reviewed is verified."
+        ),
+    )
     added_by_hand = models.BooleanField(
         default=False,
         help_text=(
@@ -93,17 +116,26 @@ class ContributionRecord(models.Model):
             models.Index(fields=["contribution_type"]),
         ]
         constraints = [
-            # One credit per person per task: the role comes from the task,
-            # so a second row would only ever double-count the same work.
+            # One credit per person per task for each thing they can be
+            # credited for there: their own part, and reviewing others'. The
+            # role comes from the task (or is Validation, for a review), so
+            # a second row of the same source would only double-count.
             # Keyed on the task rather than the submission because a
-            # hand-entered record has no submission behind it. A record with
-            # no task is not caught by it (NULLs are distinct), so a person
-            # can hold several credits for work done outside any task.
+            # hand-entered record has no submission behind it, and a
+            # reviewer's credit rests on whichever reviewed part stands. A
+            # record with no task is not caught by it (NULLs are distinct),
+            # so a person can hold several credits for work done outside
+            # any task.
             models.UniqueConstraint(
-                fields=["task", "user"],
-                name="contribution_unique_per_task_user",
+                fields=["task", "user", "source"],
+                name="contribution_unique_per_task_user_source",
             ),
         ]
+
+    @property
+    def is_review_credit(self) -> bool:
+        """True for a reviewer's Validation credit rather than an assignee's."""
+        return self.source == ContributionSource.REVIEWER
 
     def __str__(self) -> str:
         return f"Contribution #{self.pk} ({self.user_id} / {self.contribution_type})"

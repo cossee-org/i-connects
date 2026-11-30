@@ -59,6 +59,18 @@ Withdrawing the verification, or the assignee undoing their done mark,
 takes that credit back. Closing and reopening the task write and withdraw
 nothing.
 
+The task's **assigned reviewers** are credited as well: once a part a
+reviewer marked reviewed is verified, they earn one **Validation** record
+for the task, however many parts they reviewed. Reviewing one's own part
+earns nothing, and a Lead who reviews without being named a reviewer earns
+nothing. Withdrawing the review or the verification takes it back, unless
+another part they reviewed still stands verified; a reviewer taken off the
+task keeps the credit they hold, as an assignee does. These rows show
+"Reviewer credit" under Notes and `Reviewer` in the list CSV's
+`credited_as` column. For reviews verified before this rule existed, run
+`python manage.py backfill_reviewer_credit --dry-run`, then without
+`--dry-run`.
+
 Marking completed is a lead's action — tasks no longer complete themselves
 when the last part is reviewed — and it does not stop the work around it:
 assignees can still mark or unmark their own part, reviewers can still
@@ -319,6 +331,9 @@ reachable only by URL today.
    - Untick Verified on the task's Completion table and reload — the earned
      credit is gone; tick it again and it is back. Reopening the task leaves
      it alone.
+   - Name a reviewer on the task, have them mark the part reviewed, and
+     verify it — the reviewer gains a Validation row marked "Reviewer
+     credit". Undo the review and it goes.
    - Download "Matrix (CSV)" and "List (CSV)" from the same page.
    - Open **Contributions** in the sidebar — the same credit from your side,
      filterable by project, with both downloads carrying the filter.
