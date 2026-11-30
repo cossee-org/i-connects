@@ -21,7 +21,7 @@
   Reminders (views._reminder_context): can_remind, remind_assignee_count,
   remind_reviewer_count, reviewer_states, reminder_cooldown_minutes,
   reminder_note_limit, and on each assignee state remindable, remind_cooling
-  and reminders; ``notice`` on a swap says what the action just done came to.
+  and reminders.
 {% endcomment %}
 {% load task_tags %}
 <div id="task-status-block"
@@ -211,9 +211,6 @@
             {% endif %}
           {% endif %}
         </div>
-        {% if notice %}
-          <p class="mt-2 text-xs text-brand-text/80" role="status" data-reminder-notice>{{ notice }}</p>
-        {% endif %}
         {% if can_remind %}
           {% include "tasks/partials/task_remind_modal.html" with task=task assignee_states=assignee_states reviewer_states=reviewer_states %}
         {% endif %}

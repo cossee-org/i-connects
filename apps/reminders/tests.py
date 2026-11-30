@@ -454,7 +454,9 @@ def test_the_lead_reminds_everyone_not_done(setup, client, django_capture_on_com
     assert reminder.audience == ReminderAudience.ALL
     assert reminder.sent_by_user == setup["lead_user"]
     content = response.content.decode()
-    assert "Reminder sent to Dan." in content
+    # The row shows it was sent; no separate line of text says so.
+    assert "Reminder sent to" not in content
+    assert "data-reminder-notice" not in content
     assert "data-member-reminders" in content
     assert len(mail.outbox) == 1
 
@@ -482,15 +484,25 @@ def test_the_lead_reminds_one_reviewer(setup, client):
     assert [r.member for r in reminder.recipients.all()] == [rita]
 
 
-def test_a_repeat_says_who_was_skipped(setup, client):
+def test_a_repeat_within_the_cooldown_sends_nothing(setup, client):
     client.force_login(setup["lead_user"])
     dan = setup["members"]["dan"]
     _post(client, setup["task"], audience="assignees", members=[dan.pk])
     response = _post(client, setup["task"], audience="assignees", members=[dan.pk])
-    assert "Dan was reminded less than 60 minutes ago, so not again." in (
-        response.content.decode()
-    )
+    assert response.status_code == 200
+    # The dialog marks them as reminded too recently.
+    assert "data-reminder-cooling" in response.content.decode()
     assert Reminder.objects.count() == 1
+
+
+def test_a_full_page_post_says_what_it_did(setup, client):
+    client.force_login(setup["lead_user"])
+    response = client.post(
+        reverse("tasks:remind", kwargs={"pk": setup["task"].pk}),
+        {"audience": "assignees", "members": [setup["members"]["dan"].pk]},
+        follow=True,
+    )
+    assert "Reminder sent to Dan." in [str(m) for m in response.context["messages"]]
 
 
 @pytest.mark.parametrize(

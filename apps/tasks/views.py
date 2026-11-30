@@ -2059,8 +2059,9 @@ def _respond_status_block(
 ):
     """Render the status block for HTMX, or redirect to the task for full GETs.
 
-    ``notice`` is a sentence saying what the action came to, shown under the
-    Lead's actions in the swap (and as a message on a full-page post).
+    ``notice`` is a sentence saying what the action came to, shown as a
+    message on a full-page post only. In the swap the block itself shows the
+    outcome (a reminder's "Reminded … by …" on each row it reached).
     """
     if request.headers.get("HX-Request"):
         # Every caller reaches here having just mutated something, and not all
@@ -2076,9 +2077,6 @@ def _respond_status_block(
             is_project_manager=is_project_manager,
             viewer=request.user,
         )
-        # What the action just done came to, said under the Lead's actions
-        # (a reminder's "Sent to …").
-        ctx["notice"] = notice
         ctx["pane_mode"] = pane_mode
         # The due hint swapped out of band speaks to the viewer's own deadline.
         ctx["project_member"] = project_member

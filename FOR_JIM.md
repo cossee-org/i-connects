@@ -318,7 +318,7 @@ Completion section:
 - Nobody is reminded on a completed task, the Lead is never sent their own
   reminder, and the same person is not reminded of the same thing on the
   same task twice within 60 minutes (`REMINDER_COOLDOWN_MINUTES`); the
-  dialog says who that skips.
+  dialog marks who that skips.
 - **History**: Leads see "Reminded Nov 28 by … · 2 reminders" on every row
   and every reviewer, and a project-wide **Reminders** page (Contributors →
   Reminders) listing each reminder with, per person, the in-app
@@ -402,11 +402,11 @@ overdue), and `task` is optional for project-wide ones.
    - A non-member hitting `/projects/<id>/communications/` gets a 403.
 9. **Reminders**
    - As a lead, open a task with some assignees not done and a reviewer.
-     Click **Remind all not done**, add a note, send: the line under the
-     buttons says who was reminded; each of them has a notification and an
-     email (see the Email log), and their row says "Reminded … by you".
-   - Send it again straight away: it says they were reminded less than 60
-     minutes ago, and sends nothing.
+     Click **Remind all not done**, add a note, send: each of them has a
+     notification and an email (see the Email log), and their row says
+     "Reminded … by" you.
+   - Open the dialog again straight away: it marks them as reminded less
+     than 60 minutes ago, and sending reminds nobody.
    - Mark a part done, then use **Remind** beside a reviewer's name.
    - Sign in as a reminded assignee: their own row shows the reminder;
      another member sees none of it. Close the task: the Remind buttons go.
