@@ -1,0 +1,12 @@
+{% extends "emails/layouts/notification.html" %}{% load email_tags %}
+{% block preheader %}Your part of {{ task.name }}{% if deadline %}, due {{ deadline|date:"M j" }}{% endif %}{% endblock %}
+{% block heading %}{{ sender_name }} sent you a reminder{% endblock %}
+{% block content %}
+<p>Hi {{ user.name|default:user.email }},</p>
+<p>{{ sender_name }}, a Lead on {{ project.name }}, reminded you that your part of this task isn't marked done yet:</p>
+{% emailpart "list" %}{% emailpart "item" title=task.name href=url %}{{ project.name }}{% if deadline %} &middot; Your due date: {{ deadline|date:"M j, Y g:i A T" }}{% endif %}{% endemailpart %}{% endemailpart %}
+{% if note %}<p><strong>Note from {{ sender_name }}:</strong></p>
+{% emailpart "quote" %}{{ note|linebreaksbr }}{% endemailpart %}{% endif %}
+<p>When your part is finished, open the task and tick <strong>Done</strong> beside your name.</p>
+{% emailpart "button" href=url %}Open the task{% endemailpart %}
+{% endblock %}

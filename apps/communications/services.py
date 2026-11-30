@@ -29,11 +29,14 @@ def send_logged(
     project=None,
     triggered_by=None,
     fail_silently: bool = False,
+    logs: list | None = None,
 ) -> int:
     """Send ``message`` and log one row per address in ``message.to``.
 
     ``triggered_by`` is the member whose action sent it, if any — None for
-    an email i-CONNECTS sends on its own.
+    an email i-CONNECTS sends on its own. ``logs``, when given, is a list
+    the ``EmailLog`` rows written are appended to, for a caller that keeps
+    its own record of the send (a reminder links to its email).
 
     Returns the number of messages the backend accepted, as
     ``EmailMessage.send`` does. A send that raises is logged as failed with
@@ -50,7 +53,12 @@ def send_logged(
         if fail_silently:
             logger.warning("send_logged: %s email failed: %s", kind, error)
         _record(
-            message, kind=kind, project=project, triggered_by=triggered_by, error=error
+            message,
+            kind=kind,
+            project=project,
+            triggered_by=triggered_by,
+            error=error,
+            logs=logs,
         )
         if not fail_silently:
             raise
@@ -58,7 +66,12 @@ def send_logged(
     if not sent:
         error = "The mail backend did not accept the message."
     _record(
-        message, kind=kind, project=project, triggered_by=triggered_by, error=error
+        message,
+        kind=kind,
+        project=project,
+        triggered_by=triggered_by,
+        error=error,
+        logs=logs,
     )
     return sent
 
@@ -70,7 +83,7 @@ def _html_alternative(message) -> str:
     return ""
 
 
-def _record(message, *, kind, project, triggered_by, error) -> None:
+def _record(message, *, kind, project, triggered_by, error, logs=None) -> None:
     addresses = [a for a in (message.to or []) if a]
     if not addresses:
         return
@@ -93,7 +106,7 @@ def _record(message, *, kind, project, triggered_by, error) -> None:
                 .objects.annotate(email_lower=Lower("email"))
                 .filter(email_lower__in=[a.lower() for a in addresses])
             }
-            EmailLog.objects.bulk_create(
+            rows = EmailLog.objects.bulk_create(
                 EmailLog(
                     kind=kind,
                     to_email=address,
@@ -107,6 +120,8 @@ def _record(message, *, kind, project, triggered_by, error) -> None:
                 )
                 for address in addresses
             )
+        if logs is not None:
+            logs.extend(rows)
     except Exception:  # noqa: BLE001 - logging must never break a send
         logger.exception("send_logged: could not record %s email", kind)
 

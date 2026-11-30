@@ -1,0 +1,10 @@
+{% comment %}
+  One person's reminders on a task, in a line: "Reminded Nov 28 by Alice
+  Moreno · 2 reminders". Nothing when they were never reminded. Written
+  without line breaks between the tags, so it sits inline without stray
+  spaces.
+
+  Expects ``summary`` (a ReminderSummary or None) and optionally ``cooling``
+  (reminded within the cooldown of ``cooldown`` minutes, so a reminder now
+  skips them) and ``inline`` (no block line of its own).
+{% endcomment %}{% if summary %}<span class="{% if not inline %}block {% endif %}text-xs text-brand-text/60" data-reminder-history>Reminded {{ summary.last_at|date:"M j" }}{% if summary.last_by %} by {{ summary.last_by.display_name }}{% endif %}{% if summary.count > 1 %} &middot; {{ summary.count }} reminders{% endif %}</span>{% endif %}{% if cooling %}<span class="{% if not inline %}block {% endif %}text-xs text-amber-700" data-reminder-cooling>Reminded less than {{ cooldown }} minutes ago: they won't be reminded again yet.</span>{% endif %}

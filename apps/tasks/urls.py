@@ -161,6 +161,11 @@ urlpatterns = [
         name="verify_batch",
     ),
     path(
+        "tasks/<int:pk>/remind/",
+        views.TaskRemindView.as_view(),
+        name="remind",
+    ),
+    path(
         "tasks/<int:pk>/member-dates/",
         views.TaskMemberDatesView.as_view(),
         name="member_dates",

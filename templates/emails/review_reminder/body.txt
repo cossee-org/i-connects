@@ -1,0 +1,17 @@
+{% extends "emails/layouts/notification.txt" %}
+{% block heading %}{{ sender_name }} sent you a reminder{% endblock %}
+{% block content %}Hi {{ user.name|default:user.email }},
+
+{{ sender_name }}, a Lead on {{ project.name }}, reminded you that parts of this task are marked done and waiting for a review:
+
+- {{ task.name }} ({{ project.name }})
+  {{ url }}
+
+Your role: Reviewer
+Waiting for review: {{ assignees|join:", " }}
+{% if note %}
+Note from {{ sender_name }}:
+
+{{ note }}
+{% endif %}
+Any of the task's reviewers can review a part: open the task and tick Reviewed beside each one you've checked.{% endblock %}

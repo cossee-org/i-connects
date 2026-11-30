@@ -1,0 +1,13 @@
+{% extends "emails/layouts/notification.html" %}{% load email_tags %}
+{% block preheader %}{{ assignees|length }} part{{ assignees|length|pluralize }} waiting for review on {{ task.name }}{% endblock %}
+{% block heading %}{{ sender_name }} sent you a reminder{% endblock %}
+{% block content %}
+<p>Hi {{ user.name|default:user.email }},</p>
+<p>{{ sender_name }}, a Lead on {{ project.name }}, reminded you that parts of this task are marked done and waiting for a review:</p>
+{% emailpart "list" %}{% emailpart "item" title=task.name href=url %}{{ project.name }} &middot; Your role: Reviewer{% endemailpart %}{% endemailpart %}
+<p><strong>Waiting for review:</strong> {{ assignees|join:", " }}</p>
+{% if note %}<p><strong>Note from {{ sender_name }}:</strong></p>
+{% emailpart "quote" %}{{ note|linebreaksbr }}{% endemailpart %}{% endif %}
+<p>Any of the task's reviewers can review a part: open the task and tick <strong>Reviewed</strong> beside each one you've checked.</p>
+{% emailpart "button" href=url %}Review the task{% endemailpart %}
+{% endblock %}

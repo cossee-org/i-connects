@@ -18,6 +18,10 @@
   done_count, reviewed_count, verified_count, verify_done_count,
   verify_reviewed_count, assignee_count, is_assignee, my_done, my_state,
   marks_locked, needs_review, show_review, reviewers.
+  Reminders (views._reminder_context): can_remind, remind_assignee_count,
+  remind_reviewer_count, reviewer_states, reminder_cooldown_minutes,
+  reminder_note_limit, and on each assignee state remindable, remind_cooling
+  and reminders; ``notice`` on a swap says what the action just done came to.
 {% endcomment %}
 {% load task_tags %}
 <div id="task-status-block"
@@ -185,7 +189,34 @@
                     {% if not verify_reviewed_count %}disabled{% endif %}
                     data-verify-scope="reviewed">Verify all marked reviewed ({{ verify_reviewed_count }})</button>
           {% endif %}
+          {% comment %}
+            Reminders, in-app and by email, on an open task: to every
+            assignee not done, and (on a task under review) to the reviewers
+            while parts wait for a review. Each opens the reminder dialog
+            (task_remind_modal.html) with everyone ticked; a row's own Remind
+            link opens it with just that person.
+          {% endcomment %}
+          {% if can_remind %}
+            <button type="button" class="btn btn-xs btn-outline"
+                    @click="$dispatch('open-remind', { audience: 'assignees', scope: 'all', member: '' })"
+                    aria-haspopup="dialog"
+                    {% if not remind_assignee_count %}disabled{% endif %}
+                    data-remind-all="assignees">Remind all not done ({{ remind_assignee_count }})</button>
+            {% if needs_review %}
+              <button type="button" class="btn btn-xs btn-outline"
+                      @click="$dispatch('open-remind', { audience: 'reviewers', scope: 'all', member: '' })"
+                      aria-haspopup="dialog"
+                      {% if not remind_reviewer_count %}disabled{% endif %}
+                      data-remind-all="reviewers">Remind reviewers ({{ remind_reviewer_count }})</button>
+            {% endif %}
+          {% endif %}
         </div>
+        {% if notice %}
+          <p class="mt-2 text-xs text-brand-text/80" role="status" data-reminder-notice>{{ notice }}</p>
+        {% endif %}
+        {% if can_remind %}
+          {% include "tasks/partials/task_remind_modal.html" with task=task assignee_states=assignee_states reviewer_states=reviewer_states %}
+        {% endif %}
         {% if verify_done_count %}
           {% include "tasks/partials/task_verify_batch_modal.html" with scope="done" count=verify_done_count task=task assignee_states=assignee_states %}
         {% endif %}
@@ -222,8 +253,10 @@
         (yes / no for Done; yes / pending / none for Reviewed and Verified).
 
         The details row lists, always in this order: Done (with View
-        attachments under it), Reviewed, Verified, Custom start date, Custom
-        due date and Custom task type (on CRediT projects). A custom date
+        attachments under it), Reminders (to Leads, and to the assignee on
+        their own row, once one was sent or while a Lead can send one),
+        Reviewed, Verified, Custom start date, Custom due date and Custom
+        task type (on CRediT projects). A custom date
         shows its full date, time and zone, and the reason it was given; a
         Lead gets Change start date / Change due date / Change type under the
         value, or, when it is not
@@ -459,7 +492,7 @@
                  data-sort-done="{% if s.done %}{% if s.done_at %}{{ s.done_at|date:'U' }}{% else %}0{% endif %}{% else %}100000000000{% endif %}"
                  data-sort-reviewed="{% if s.reviewed %}{% if s.reviewed_at %}{{ s.reviewed_at|date:'U' }}{% else %}0{% endif %}{% elif s.done %}100000000000{% else %}200000000000{% endif %}"
                  data-sort-verified="{% if s.verified %}{% if s.verified_at %}{{ s.verified_at|date:'U' }}{% else %}0{% endif %}{% elif s.done %}100000000000{% else %}200000000000{% endif %}">
-            {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or s.shows_attachments_link or s.review_view or s.verify_view or s.review_add or s.verify_add %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
+            {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or s.shows_attachments_link or s.review_view or s.verify_view or s.review_add or s.verify_add or s.remindable %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
             <tr data-assignee-row="{{ s.member.pk }}"{% if has_sub %} class="completion-has-sub"{% endif %}>
               <td class="cc-name">
                 {# The name wraps beside the avatar, never below it. #}
@@ -557,6 +590,15 @@
                   {% if s.shows_attachments_link %}
                     <div class="completion-sub-done">{% include "tasks/partials/task_attachments_line.html" with s=s %}</div>
                   {% endif %}
+                  {% if s.remindable %}
+                    <div class="completion-sub-done">
+                      <button type="button"
+                              class="font-medium text-left text-brand-navy no-underline hover:text-brand-coral"
+                              @click="$dispatch('open-remind', { audience: 'assignees', scope: 'individual', member: '{{ s.member.pk }}' })"
+                              aria-haspopup="dialog"
+                              data-remind-member="{{ s.member.pk }}">Remind<span class="sr-only"> {{ s.member.display_name }}</span></button>
+                    </div>
+                  {% endif %}
                 </td>
                 {% if show_review %}
                   <td class="cc-sub cc-review-sub">
@@ -594,6 +636,23 @@
                       <span class="text-brand-text/60">Not done yet</span>
                     {% endif %}
                   </dd>
+                  {% comment %}
+                    Reminders to finish the part: for Leads, and for the
+                    assignee on their own row (``reminders`` is None for
+                    everyone else). A Lead can send one from here too.
+                  {% endcomment %}
+                  {% if s.reminders or s.remindable %}
+                    <dt class="text-brand-text/60 font-medium">Reminders</dt>
+                    <dd data-member-reminders="{{ s.member.pk }}">
+                      {% if s.reminders %}{% include "tasks/partials/task_reminder_history.html" with summary=s.reminders inline=True %}{% else %}<span class="text-brand-text/60">None sent</span>{% endif %}
+                      {% if s.remindable %}
+                        <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                                @click="$dispatch('open-remind', { audience: 'assignees', scope: 'individual', member: '{{ s.member.pk }}' })"
+                                aria-haspopup="dialog"
+                                data-send-reminder="{{ s.member.pk }}">Send reminder<span class="sr-only"> to {{ s.member.display_name }}</span></button>
+                      {% endif %}
+                    </dd>
+                  {% endif %}
                   {% if show_review %}
                     <dt class="text-brand-text/60 font-medium">Reviewed</dt>
                     <dd>
@@ -714,11 +773,19 @@
       inside the swap target means adding or removing one shows up with the
       next refresh. h4 under the card's h3, not a second h3.
     {% endcomment %}
+    {% comment %}
+      Beside each reviewer, their reminders to review (for Leads, and for
+      the reviewer themselves) and, for a Lead while parts wait for a
+      review, a Remind link that opens the reminder dialog with just them.
+    {% endcomment %}
     {% if reviewers %}
       <div class="mt-2 pt-2.5 border-t border-brand-light/50 flex flex-wrap items-baseline gap-x-2 text-sm">
         <h4 class="text-xs text-brand-text/60 font-medium">Reviewers</h4>
         <p class="text-brand-navy">
-          {% for reviewer in reviewers %}{{ reviewer.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}
+          {% for r in reviewer_states %}<span data-reviewer="{{ r.member.pk }}">{{ r.member.display_name }}{% if r.reminders %} <span class="text-xs text-brand-text/60" aria-hidden="true">&middot;</span> {% include "tasks/partials/task_reminder_history.html" with summary=r.reminders inline=True %}{% endif %}{% if can_remind and r.remindable %} <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                    @click="$dispatch('open-remind', { audience: 'reviewers', scope: 'individual', member: '{{ r.member.pk }}' })"
+                    aria-haspopup="dialog"
+                    data-remind-reviewer="{{ r.member.pk }}">Remind<span class="sr-only"> {{ r.member.display_name }}</span></button>{% endif %}</span>{% if not forloop.last %}, {% endif %}{% endfor %}
         </p>
       </div>
     {% endif %}

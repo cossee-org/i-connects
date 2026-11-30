@@ -11,6 +11,7 @@ import io
 import json
 from datetime import datetime, time
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
@@ -49,6 +50,15 @@ from apps.core.enums import (
     credit_role_choices,
 )
 from apps.projects.models import Project, ProjectMember
+from apps.reminders.models import MAX_NOTE_LENGTH as REMINDER_NOTE_LIMIT
+from apps.reminders.models import ReminderKind
+from apps.reminders.services import (
+    recently_reminded,
+    reminder_history,
+    remindable_assignees,
+    remindable_reviewers,
+    send_reminders,
+)
 from apps.tasks.calendar import (
     VIEWS as CALENDAR_VIEWS,
     build_day_tasks,
@@ -942,6 +952,7 @@ class TaskDetailPaneView(LoginRequiredMixin, ProjectContextMixin, TemplateView):
             task,
             project_member=self.project_member,
             is_project_manager=self.is_project_manager,
+            viewer=self.request.user,
         )
         from_pane = "board"
         referer = self.request.META.get("HTTP_REFERER", "")
@@ -985,6 +996,7 @@ class TaskDetailView(LoginRequiredMixin, ProjectContextMixin, TemplateView):
             task,
             project_member=self.project_member,
             is_project_manager=self.is_project_manager,
+            viewer=self.request.user,
         )
         origin = self._resolve_origin()
         context["back_url"] = origin["url"]
@@ -1571,7 +1583,7 @@ def _withdraw_prompts(
     }
 
 
-def _task_status_context(task, *, project_member, is_project_manager):
+def _task_status_context(task, *, project_member, is_project_manager, viewer=None):
     """Context for the completion status block (per-assignee done state).
 
     Each assignee state carries the three verdicts the pane's completion
@@ -1586,6 +1598,9 @@ def _task_status_context(task, *, project_member, is_project_manager):
     theirs (their TaskLog survives for the audit trail), and a reviewer added
     or removed gains or loses the review buttons with no stored permission to
     migrate.
+
+    ``viewer`` is the signed-in user, whom the Lead's reminder actions never
+    count: a Lead is not sent their own reminder.
     """
     current = {}
     for log in task.task_logs.all():  # newest-first; first seen is current
@@ -1896,7 +1911,15 @@ def _task_status_context(task, *, project_member, is_project_manager):
         (s for s in assignee_states if project_member and s["member"].id == project_member.id),
         None,
     )
+    reminders = _reminder_context(
+        task,
+        assignee_states=assignee_states,
+        project_member=project_member,
+        is_project_manager=is_project_manager,
+        viewer=viewer,
+    )
     return {
+        **reminders,
         "task": task,
         "project": task.project,
         "is_project_manager": is_project_manager,
@@ -1952,8 +1975,93 @@ def _task_status_context(task, *, project_member, is_project_manager):
     }
 
 
-def _respond_status_block(request, task, *, project_member, is_project_manager):
-    """Render the status block for HTMX, or redirect to the task for full GETs."""
+def _reminder_context(
+    task, *, assignee_states, project_member, is_project_manager, viewer
+):
+    """The status block's reminders: what the Lead can remind, and who was
+    reminded when.
+
+    Adds to each assignee state ``remindable`` (a Lead may remind them now)
+    and ``reminders`` (a ``ReminderSummary`` of their reminders to finish
+    their part, or None). Returns ``can_remind``, the two counts the Lead's
+    "Remind …" buttons show, and ``reviewer_states`` — the task's reviewers,
+    each with ``remindable``, ``reminders``, ``is_viewer`` and the names of
+    the parts waiting for them.
+
+    The history is the Lead's to see, and each person's own: a row's
+    ``reminders`` is None for any other viewer.
+    """
+    can_remind = bool(is_project_manager and task.status != TaskStatus.COMPLETED)
+    exclude = viewer if getattr(viewer, "is_authenticated", False) else None
+    assignee_ids = (
+        {m.pk for m, _ in remindable_assignees(task, exclude_user=exclude)}
+        if can_remind
+        else set()
+    )
+    reviewer_parts = (
+        dict(
+            (m.pk, parts)
+            for m, parts in remindable_reviewers(task, exclude_user=exclude)
+        )
+        if can_remind
+        else {}
+    )
+    viewer_member_id = project_member.pk if project_member is not None else None
+    # Who a reminder now would skip, as reminded too recently (Lead only).
+    cooling = {
+        kind: (recently_reminded(task, kind) if can_remind else set())
+        for kind in (ReminderKind.PART_NOT_DONE, ReminderKind.PART_NOT_REVIEWED)
+    }
+
+    def visible(member_id):
+        return is_project_manager or member_id == viewer_member_id
+
+    part_history = reminder_history(task, ReminderKind.PART_NOT_DONE)
+    for state in assignee_states:
+        member_id = state["member"].pk
+        state["remindable"] = member_id in assignee_ids
+        state["remind_cooling"] = member_id in cooling[ReminderKind.PART_NOT_DONE]
+        state["reminders"] = part_history.get(member_id) if visible(member_id) else None
+
+    review_history = reminder_history(task, ReminderKind.PART_NOT_REVIEWED)
+    reviewer_states = []
+    for reviewer in task.reviewers.all():
+        parts = reviewer_parts.get(reviewer.pk, [])
+        reviewer_states.append(
+            {
+                "member": reviewer,
+                "is_viewer": reviewer.pk == viewer_member_id,
+                "remindable": reviewer.pk in reviewer_parts,
+                "remind_cooling": (
+                    reviewer.pk in cooling[ReminderKind.PART_NOT_REVIEWED]
+                ),
+                "waiting_for": [
+                    log.assigned_to.name or log.assigned_to.display_name
+                    for log in parts
+                ],
+                "reminders": (
+                    review_history.get(reviewer.pk) if visible(reviewer.pk) else None
+                ),
+            }
+        )
+    return {
+        "can_remind": can_remind,
+        "remind_assignee_count": len(assignee_ids),
+        "remind_reviewer_count": len(reviewer_parts),
+        "reviewer_states": reviewer_states,
+        "reminder_cooldown_minutes": settings.REMINDER_COOLDOWN_MINUTES,
+        "reminder_note_limit": REMINDER_NOTE_LIMIT,
+    }
+
+
+def _respond_status_block(
+    request, task, *, project_member, is_project_manager, notice=""
+):
+    """Render the status block for HTMX, or redirect to the task for full GETs.
+
+    ``notice`` is a sentence saying what the action came to, shown under the
+    Lead's actions in the swap (and as a message on a full-page post).
+    """
     if request.headers.get("HX-Request"):
         # Every caller reaches here having just mutated something, and not all
         # of it lands on this instance: the review rule closes and reopens the
@@ -1963,8 +2071,14 @@ def _respond_status_block(request, task, *, project_member, is_project_manager):
         task.refresh_from_db()
         pane_mode = request.POST.get("pane_mode") == "1"
         ctx = _task_status_context(
-            task, project_member=project_member, is_project_manager=is_project_manager
+            task,
+            project_member=project_member,
+            is_project_manager=is_project_manager,
+            viewer=request.user,
         )
+        # What the action just done came to, said under the Lead's actions
+        # (a reminder's "Sent to …").
+        ctx["notice"] = notice
         ctx["pane_mode"] = pane_mode
         # The due hint swapped out of band speaks to the viewer's own deadline.
         ctx["project_member"] = project_member
@@ -1978,6 +2092,8 @@ def _respond_status_block(request, task, *, project_member, is_project_manager):
         # block already carries them.
         ctx["oob"] = True
         return render(request, "tasks/partials/task_status_block.html", ctx)
+    if notice:
+        messages.info(request, notice)
     return redirect("tasks:detail", project_pk=task.project_id, pk=task.pk)
 
 
@@ -1990,6 +2106,7 @@ class TaskStatusBlockView(LoginRequiredMixin, TaskMemberAccessMixin, View):
             self.task,
             project_member=self.project_member,
             is_project_manager=self.is_project_manager,
+            viewer=request.user,
         )
         ctx["pane_mode"] = pane_mode
         ctx["surface"] = request.GET.get("surface", "")  # see _respond_status_block
@@ -2483,6 +2600,102 @@ class TaskVerifyBatchView(LoginRequiredMixin, TaskMemberAccessMixin, View):
             project_member=self.project_member,
             is_project_manager=self.is_project_manager,
         )
+
+
+class TaskRemindView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+    """A Lead reminds assignees not done, or reviewers, in-app and by email.
+
+    POST ``audience=assignees`` reminds assignees who have not marked their
+    part done; ``audience=reviewers`` the task's reviewers, while parts marked
+    done wait for a review. ``members`` names who (at least one), and
+    ``scope=all`` says the Lead sent it to everyone the reminder could reach,
+    which is recorded as such when ``members`` still covers them all.
+    ``note`` is an optional message sent with it. See
+    ``apps.reminders.services.send_reminders``; nobody is reminded on a
+    completed task.
+    """
+
+    AUDIENCES = {
+        "assignees": ReminderKind.PART_NOT_DONE,
+        "reviewers": ReminderKind.PART_NOT_REVIEWED,
+    }
+
+    def post(self, request, *args, **kwargs):
+        if not self.is_project_manager:
+            return HttpResponseForbidden("Only a Lead can send reminders.")
+        kind = self.AUDIENCES.get(request.POST.get("audience"))
+        if kind is None:
+            return HttpResponseBadRequest("Choose whom to remind.")
+        if self.task.status == TaskStatus.COMPLETED:
+            return HttpResponseBadRequest(
+                "This task is completed, so there is no one to remind."
+            )
+        note = (request.POST.get("note") or "").strip()
+        if len(note) > REMINDER_NOTE_LIMIT:
+            return HttpResponseBadRequest(
+                f"Keep the note to {REMINDER_NOTE_LIMIT} characters or fewer."
+            )
+        member_ids = set()
+        for value in request.POST.getlist("members"):
+            try:
+                member_ids.add(int(value))
+            except (TypeError, ValueError):
+                continue
+        if not member_ids:
+            return HttpResponseBadRequest("Choose at least one person to remind.")
+
+        lead = self.project_member or _fallback_member(request.user, self.project)
+        if request.POST.get("scope") == "all":
+            # Everyone the reminder could reach, unless the Lead unticked some.
+            everyone = {
+                m.pk
+                for m, _ in (
+                    remindable_assignees(self.task, exclude_user=request.user)
+                    if kind == ReminderKind.PART_NOT_DONE
+                    else remindable_reviewers(self.task, exclude_user=request.user)
+                )
+            }
+            if everyone and everyone <= member_ids:
+                member_ids = None
+        outcome = send_reminders(
+            self.task,
+            kind=kind,
+            sent_by=lead,
+            sent_by_user=request.user,
+            member_ids=member_ids,
+            note=note,
+        )
+        return _respond_status_block(
+            request, self.task,
+            project_member=self.project_member,
+            is_project_manager=self.is_project_manager,
+            notice=_reminder_notice(outcome),
+        )
+
+
+def _names(members) -> str:
+    """"Bea", "Bea and Sam", "Bea, Sam and Kai"."""
+    names = [m.name or m.display_name for m in members]
+    if len(names) <= 1:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _reminder_notice(outcome) -> str:
+    """What a reminder came to, in a sentence or two."""
+    parts = []
+    if outcome.reminded:
+        parts.append(f"Reminder sent to {_names(outcome.reminded)}.")
+    if outcome.cooling_down:
+        minutes = settings.REMINDER_COOLDOWN_MINUTES
+        were = "was" if len(outcome.cooling_down) == 1 else "were"
+        parts.append(
+            f"{_names(outcome.cooling_down)} {were} reminded less than "
+            f"{minutes} minutes ago, so not again."
+        )
+    if not parts:
+        parts.append("No reminder sent: there was no one left to remind.")
+    return " ".join(parts)
 
 
 class TaskMemberDatesView(LoginRequiredMixin, TaskMemberAccessMixin, View):
