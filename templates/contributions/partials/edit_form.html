@@ -80,7 +80,7 @@
     <p class="mt-3 text-brand-text">
       Withdraw <strong>{{ record.user|display_name }}</strong>&rsquo;s credit{% if record.task %} on
       <strong>{{ record.task.name }}</strong>{% endif %}? This removes it entirely.
-      {% if record.added_by_hand %}It was added by hand, so it comes back only if a lead adds it again.{% else %}It comes back
+      {% if record.added_by_hand %}It was added manually, so it comes back only if a lead adds it again.{% else %}It comes back
       only if the task is closed again with their mark still standing.{% endif %}
     </p>
     <div class="flex gap-2 justify-end mt-6">

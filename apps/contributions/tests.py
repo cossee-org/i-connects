@@ -1057,7 +1057,7 @@ def test_a_hand_entered_record_is_marked_as_such_on_the_page(
     body = client.get(
         reverse("projects:contribution_tracking", kwargs={"pk": project.pk})
     ).content.decode()
-    assert "Added by hand" in body
+    assert "Added manually" in body
 
 
 @pytest.mark.django_db
@@ -1284,7 +1284,7 @@ def test_a_lead_edits_a_contributions_notes(client, user):
     body = client.get(_edit_url(project, record)).content.decode()
     assert "Old</textarea>" in body
     assert "on no task" in body
-    assert "added by hand, so it comes back only if a lead adds it again" in body
+    assert "added manually, so it comes back only if a lead adds it again" in body
 
     resp = client.post(
         _edit_url(project, record),
@@ -1688,7 +1688,7 @@ def test_a_hand_entered_record_names_who_entered_it(client, user, other_user):
     body = client.get(_every_url(project)).content.decode()
     # Named, and badged so it does not read as credit the task earned.
     assert "Alice" in body
-    assert "Added by hand" in body
+    assert "Added manually" in body
 
 
 @pytest.mark.django_db

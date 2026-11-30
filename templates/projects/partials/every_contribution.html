@@ -58,16 +58,20 @@
             </td>
             <td>
               {{ record.get_contribution_type_display }}
-              {% if record.added_by_hand %}
-                <span class="ml-1 inline-flex items-center rounded-full border border-gray-300 px-2 py-0.5 text-xs text-brand-text/60"
-                      title="Entered by a project lead rather than earned on a task closing">Added by hand</span>
-              {% endif %}
               {% if is_project_manager and record.notes %}
                 <p class="mt-1 max-w-xs text-xs text-brand-text/60 whitespace-pre-line break-words">{{ record.notes }}</p>
               {% endif %}
             </td>
             <td class="whitespace-nowrap">{{ record.closed_at|date:"M j, Y" }}</td>
-            <td class="{% if not record.verified_by %}text-brand-text/50 italic{% endif %}">{{ record|closed_by|capfirst }}</td>
+            <td>
+              <span class="{% if not record.verified_by %}text-brand-text/50 italic{% endif %}">{{ record|closed_by|capfirst }}</span>
+              {% if record.added_by_hand %}
+                <div class="mt-1">
+                  <span class="inline-flex items-center rounded-full border border-gray-300 px-2 py-0.5 text-xs text-brand-text/60 whitespace-nowrap"
+                        title="Entered by a project lead rather than earned on a task closing">Added manually</span>
+                </div>
+              {% endif %}
+            </td>
             {% if is_project_manager %}
               <td class="text-right">
                 <button type="button" class="btn btn-ghost btn-xs gap-1"
