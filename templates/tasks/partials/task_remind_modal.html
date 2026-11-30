@@ -1,8 +1,8 @@
 {% comment %}
   The Lead's reminder dialog, in the app's standard modal: a daisyUI
-  <dialog> with a navy title, Cancel and a coral primary action, and a
-  click-outside backdrop that closes it (the same shape as
-  task_verify_batch_modal.html).
+  <dialog> with a navy title (what the reminder does behind an (i) beside
+  it), Cancel and a coral primary action, and a click-outside backdrop that
+  closes it (the same shape as task_verify_batch_modal.html).
 
   One dialog serves the whole status block. It opens on an ``open-remind``
   window event, whose detail fills it in:
@@ -25,21 +25,21 @@
   Expects ``task``, ``assignee_states``, ``reviewer_states``,
   ``reminder_cooldown_minutes`` and ``reminder_note_limit``.
 {% endcomment %}
+{% load task_tags %}
 <dialog id="remind-modal-{{ task.pk }}" class="modal"
         aria-labelledby="remind-modal-title-{{ task.pk }}"
         data-remind-modal
         x-data="{ audience: 'assignees', scope: 'all', member: '', error: '' }"
         @open-remind.window="audience = $event.detail.audience; scope = $event.detail.scope; member = String($event.detail.member || ''); error = ''; $el.querySelectorAll('input[name=members]').forEach(box => { box.checked = box.dataset.audience === audience && (scope === 'all' || box.value === member); }); $el.showModal()">
   <div class="modal-box">
-    <h3 id="remind-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
-      <span x-show="audience === 'assignees'">Remind to finish their part</span>
-      <span x-show="audience === 'reviewers'" x-cloak>Remind to review</span>
-    </h3>
-    <p class="mt-1 text-sm text-brand-text/80">
-      <span x-show="audience === 'assignees'">These assignees haven't marked their part done yet.</span>
-      <span x-show="audience === 'reviewers'" x-cloak>Parts are marked done and waiting for a review. Any of the task's reviewers can review them.</span>
-      Each person you tick gets a notification in i-CONNECTS and an email, unless they've turned reminder emails off.
-    </p>
+    {# What it does, behind an (i) beside the title. #}
+    <div class="relative flex items-center gap-1.5">
+      <h3 id="remind-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
+        <span x-show="audience === 'assignees'">Remind to finish their part</span>
+        <span x-show="audience === 'reviewers'" x-cloak>Remind to review</span>
+      </h3>
+      {% infobox "About this reminder" %}<span x-show="audience === 'assignees'">These assignees haven't marked their part done yet.</span><span x-show="audience === 'reviewers'" x-cloak>Parts are marked done and waiting for a review. Any of the task's reviewers can review them.</span> Each person you tick gets a notification in i-CONNECTS and an email, unless they've turned reminder emails off.{% endinfobox %}
+    </div>
     <form method="post"
           action="{% url 'tasks:remind' pk=task.pk %}"
           hx-post="{% url 'tasks:remind' pk=task.pk %}"
