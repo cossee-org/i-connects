@@ -2,8 +2,10 @@
   Contribution Tracking → Every contribution: one row per record, newest
   first, naming the task it was earned on (if any — a record a lead added
   by hand may have none) and the lead who closed it. The Notes column
-  leads with "Added manually" on a record a lead entered by hand; the
-  notes left on a record follow it, for a lead's eyes only.
+  leads with "Added manually" on a record a lead entered by hand, or
+  "Reviewer credit" on the Validation an assigned reviewer earned for
+  reviewing a verified part; the notes left on a record follow it, for a
+  lead's eyes only.
 
   Swapped into #every-contribution-container. Needs records,
   is_project_manager, project.
@@ -16,7 +18,7 @@
 {% endcomment %}
 
 {% if not records %}
-  {% include "_components/empty_state.html" with title="No contributions yet" body="Credit appears here as a lead verifies members' parts on tasks." %}
+  {% include "_components/empty_state.html" with title="No contributions yet" body="Credit appears here as a lead verifies members' parts on tasks, for the assignee and for the reviewer who reviewed the part." %}
 {% else %}
   <div class="brand-card overflow-x-auto">
     {% comment %}
@@ -68,8 +70,12 @@
                 <p class="font-bold whitespace-nowrap"
                    title="Entered by a project lead rather than earned on a task closing">Added manually</p>
               {% endif %}
+              {% if record.is_review_credit %}
+                <p class="font-bold whitespace-nowrap"
+                   title="Validation earned for reviewing a part of this task that a lead has verified">Reviewer credit</p>
+              {% endif %}
               {% if is_project_manager and record.notes %}
-                <p class="{% if record.added_by_hand %}mt-1 {% endif %}max-w-xs whitespace-pre-line break-words">{{ record.notes }}</p>
+                <p class="{% if record.added_by_hand or record.is_review_credit %}mt-1 {% endif %}max-w-xs whitespace-pre-line break-words">{{ record.notes }}</p>
               {% endif %}
             </td>
             {% if is_project_manager %}

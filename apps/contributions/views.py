@@ -252,6 +252,9 @@ LIST_COLUMNS = [
     "task",
     "closed_at",
     "verified_by",
+    # "Assignee" for credit on one's own part, "Reviewer" for the
+    # Validation an assigned reviewer earns on a part they reviewed.
+    "credited_as",
 ]
 
 #: The project list adds a lead's notes. It is a lead-only download; a
@@ -279,6 +282,7 @@ def _list_row(record, *, with_notes: bool = False) -> list[str]:
         record.task.name if record.task else "",
         record.closed_at.isoformat() if record.closed_at else "",
         user_display_name(verifier) if verifier else "",
+        record.get_source_display(),
     ] + ([record.notes] if with_notes else [])
 
 

@@ -4416,9 +4416,10 @@ def test_a_part_marked_after_closing_is_reviewed_and_verified_as_usual(client, u
     """On a closed task, a part marked done after closing is reviewed as
     usual, while an unreviewed part marked before closing takes no review.
     Both can be verified: the review earns no credit by itself, the Lead's
-    verification does, and withdrawing it takes back only that credit. The
-    task stays closed throughout."""
-    from apps.contributions.models import ContributionRecord
+    verification does — the assignee's, and the reviewer's Validation — and
+    withdrawing it takes both back. The task stays closed throughout."""
+    from apps.contributions.models import ContributionRecord, ContributionSource
+    from apps.core.enums import ContributionType
     from apps.tasks.services import mark_own_done
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
@@ -4457,8 +4458,11 @@ def test_a_part_marked_after_closing_is_reviewed_and_verified_as_usual(client, u
 
     verified = client.post(_verify_url(task, late_log), {"verified": "1"}, HTTP_HX_REQUEST="true")
     assert verified.status_code == 200
-    record = ContributionRecord.objects.get(task=task)
+    record = ContributionRecord.objects.get(task=task, source=ContributionSource.ASSIGNEE)
     assert record.user == other_user and record.verified_by == user
+    review_credit = ContributionRecord.objects.get(task=task, source=ContributionSource.REVIEWER)
+    assert review_credit.user == user
+    assert review_credit.contribution_type == ContributionType.VALIDATION
 
     withdrawn = client.post(_verify_url(task, late_log), {"verified": "0"}, HTTP_HX_REQUEST="true")
     assert withdrawn.status_code == 200

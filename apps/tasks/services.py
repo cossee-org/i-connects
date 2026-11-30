@@ -420,6 +420,7 @@ def reopen_own(
     was_done = log.status == TaskStatus.COMPLETED
     had_review = log.is_reviewed or log.reviewed_by_id is not None
     had_verification = log.is_verified or log.verified_by_id is not None
+    reviewer = log.reviewed_by
     log.status = TaskStatus.NOT_COMPLETED
     log.completed_at = None
     log.reviewed_by = None
@@ -460,6 +461,7 @@ def reopen_own(
             reason="the done mark it stood on was reverted",
         )
     _withdraw_member_contributions(task, member)
+    _sync_reviewer_contribution(task, reviewer)
     if was_done:
         _log_mark_action(
             AuditAction.TASK_PART_UNDONE, task_log=log, actor_member=actor or member
@@ -528,6 +530,18 @@ def _withdraw_member_contributions(task: Task, member: ProjectMember) -> None:
     withdraw_member_contributions(task, member)
 
 
+def _sync_reviewer_contribution(task: Task, reviewer: ProjectMember | None) -> None:
+    """Bring one reviewer's Validation credit on ``task`` in line, likewise.
+
+    Called after every change to a review or a verification, naming the
+    reviewer on that part (read *before* a review is cleared, since clearing
+    it forgets who gave it).
+    """
+    from apps.contributions.services import sync_reviewer_contribution
+
+    sync_reviewer_contribution(task, reviewer)
+
+
 def all_submissions_reviewed(task: Task) -> bool:
     """True when every assignee has marked their part done and had it reviewed.
 
@@ -571,12 +585,15 @@ def mark_reviewed(
     Callers are responsible for checking that ``reviewer`` may review this
     task and that the submission exists (see ``views.TaskLogReviewView``).
 
-    Open whether or not the task is completed, and it changes neither the
-    task's status nor anyone's credit: closing is a Lead's call, and credit
-    waits on a Lead's verification (:func:`verify_part`).
+    Open whether or not the task is completed, and it does not change the
+    task's status: closing is a Lead's call. It credits the assignee nothing
+    — that waits on a Lead's verification (:func:`verify_part`) — but on a
+    part already verified it earns an assigned reviewer their Validation
+    credit (:func:`apps.contributions.services.sync_reviewer_contribution`).
     """
     now = timezone.now()
     comment = (comment or "").strip()
+    previous_reviewer = task_log.reviewed_by
     task_log.reviewed_by = reviewer
     task_log.reviewed_at = now
     task_log.review_comment = comment
@@ -591,6 +608,9 @@ def mark_reviewed(
         comment=comment,
     )
     _notify_submission_reviewed(task_log=task_log, reviewer=reviewer)
+    if previous_reviewer is not None and previous_reviewer.pk != reviewer.pk:
+        _sync_reviewer_contribution(task_log.task, previous_reviewer)
+    _sync_reviewer_contribution(task_log.task, reviewer)
     return task_log
 
 
@@ -605,11 +625,13 @@ def clear_review(
     Open on a completed task for a review given after it was completed; one
     given before stays locked (see :func:`review_locked`, which callers
     check). It leaves the task's status, the Lead's verification and the
-    credit alone: verification does not rest on the review (see
-    :func:`verify_part`).
+    assignee's credit alone: verification does not rest on the review (see
+    :func:`verify_part`). The reviewer's own Validation credit does rest on
+    it, so that goes unless another part they reviewed still stands verified.
     """
     if not task_log.is_reviewed and task_log.reviewed_by_id is None:
         return task_log
+    reviewer = task_log.reviewed_by
     task_log.reviewed_by = None
     task_log.reviewed_at = None
     # The comment was left with the review, so it goes with it.
@@ -625,6 +647,7 @@ def clear_review(
         task_log=task_log,
         actor_member=cleared_by,
     )
+    _sync_reviewer_contribution(task_log.task, reviewer)
     return task_log
 
 
@@ -647,7 +670,9 @@ def verify_part(
     """A Lead verifies one member's contribution, crediting them for it.
 
     This is the ledger event: on a project tracking contributions as CRediT
-    it writes the member's ContributionRecord, verified by ``lead``. It is
+    it writes the member's ContributionRecord, verified by ``lead``, and, when
+    an assigned reviewer has reviewed the part, that reviewer's Validation
+    credit for the task (one per task, however many parts they reviewed). It is
     open whether or not the task is completed and does not need a review:
     a Lead may verify a part the reviewers have not reached.
 
@@ -678,6 +703,7 @@ def verify_part(
         comment=comment,
     )
     _record_member_contribution(task_log, verifier_user=lead.users.first())
+    _sync_reviewer_contribution(task_log.task, task_log.reviewed_by)
     return task_log
 
 
@@ -685,8 +711,9 @@ def verify_part(
 def unverify_part(*, task_log: TaskLog, actor: ProjectMember | None) -> TaskLog:
     """Withdraw a Lead's verification, and the credit it wrote.
 
-    Leaves the done mark and any review alone. A no-op on a part that is not
-    verified.
+    That is the assignee's credit, and the reviewer's Validation credit
+    unless another part they reviewed still stands verified. Leaves the done
+    mark and any review alone. A no-op on a part that is not verified.
     """
     if not task_log.is_verified and task_log.verified_by_id is None:
         return task_log
@@ -704,6 +731,7 @@ def unverify_part(*, task_log: TaskLog, actor: ProjectMember | None) -> TaskLog:
         AuditAction.TASK_PART_UNVERIFIED, task_log=task_log, actor_member=actor
     )
     _withdraw_member_contributions(task_log.task, task_log.assigned_to)
+    _sync_reviewer_contribution(task_log.task, task_log.reviewed_by)
     return task_log
 
 
