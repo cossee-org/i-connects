@@ -1,7 +1,8 @@
 {% comment %}
   The Done tick box of one completion-table row — ticked when the assignee's
   part is marked done, unticked when not. Ticking marks it; unticking undoes
-  it. Expects ``s`` (one entry of views._task_status_context's
+  it, once the confirmation (task_withdraw_confirm_modal.html) has said what
+  that clears with it. Expects ``s`` (one entry of views._task_status_context's
   assignee_states) and ``task``; it swaps #task-status-block, the target every
   completion action uses.
 
@@ -9,9 +10,8 @@
   (``s.is_viewer``, through the self-mark endpoints), and a Lead for anyone
   else (``s.can_mark_done``, posting by member so a row with no entry yet
   still works). Everyone else sees it read-only. An assignee ticking their
-  own part opens the attachments dialog (task_attachments_modal.html), which does
-  the marking, so they can attach a link as they do; unticking undoes it
-  straight away. A Lead ticking for someone else adds no attachments: those
+  own part marks it straight away; Add attachment then appears under it, to
+  add a note and links (task_attachments_modal.html). Unticking asks first. A Lead ticking for someone else adds no attachments: those
   are the assignee's to give.
 
   Once the task is marked completed, the marks a Lead sets for others
@@ -26,30 +26,41 @@
 {% endcomment %}
 {% if s.is_viewer %}
   {% if s.done %}
+    {# Unticking asks first (task_withdraw_confirm_modal.html), saying what it undoes. #}
+    {{ s.withdraw.done|json_script }}
     <input type="checkbox" class="completion-tick completion-tick-done" checked
-           hx-post="{% url 'tasks:undo' pk=task.pk %}"
+           @click.prevent="$dispatch('confirm-withdraw', { prompt: JSON.parse($el.previousElementSibling.textContent), url: '{% url 'tasks:undo' pk=task.pk %}', vals: { pane_mode: '1' } })"
+           aria-haspopup="dialog"
+           aria-label="Mark your part not done"
+           title="Untick to undo"
+           data-confirm-withdraw="done">
+  {% else %}
+    {# Marks it straight away; Add attachment appears under it after. #}
+    <input type="checkbox" class="completion-tick completion-tick-done"
+           hx-post="{% url 'tasks:complete' pk=task.pk %}"
            hx-vals='{"pane_mode": "1"}'
            hx-target="#task-status-block"
            hx-swap="outerHTML"
-           aria-label="Mark your part not done"
-           title="Untick to undo">
-  {% else %}
-    {# Opens the attachments dialog (task_attachments_modal.html), which marks it. #}
-    <input type="checkbox" class="completion-tick completion-tick-done"
-           @click.prevent="$dispatch('open-attachments')"
-           aria-haspopup="dialog"
            aria-label="Mark your part done"
            title="Tick to mark your part done"
-           data-open-attachments>
+           data-mark-own-done>
   {% endif %}
+{% elif s.can_mark_done and s.done %}
+  {{ s.withdraw.done|json_script }}
+  <input type="checkbox" class="completion-tick completion-tick-done" checked
+         @click.prevent="$dispatch('confirm-withdraw', { prompt: JSON.parse($el.previousElementSibling.textContent), url: '{% url 'tasks:member_done' pk=task.pk member_pk=s.member.pk %}', vals: { done: '0', pane_mode: '1' } })"
+         aria-haspopup="dialog"
+         aria-label="Mark {{ s.member.display_name }}'s part not done"
+         title="Untick to undo"
+         data-confirm-withdraw="done">
 {% elif s.can_mark_done %}
-  <input type="checkbox" class="completion-tick completion-tick-done"{% if s.done %} checked{% endif %}
+  <input type="checkbox" class="completion-tick completion-tick-done"
          hx-post="{% url 'tasks:member_done' pk=task.pk member_pk=s.member.pk %}"
-         hx-vals='{"done": "{% if s.done %}0{% else %}1{% endif %}", "pane_mode": "1"}'
+         hx-vals='{"done": "1", "pane_mode": "1"}'
          hx-target="#task-status-block"
          hx-swap="outerHTML"
-         aria-label="Mark {{ s.member.display_name }}'s part {% if s.done %}not done{% else %}done{% endif %}"
-         title="{% if s.done %}Untick to undo{% else %}Tick to mark done{% endif %}">
+         aria-label="Mark {{ s.member.display_name }}'s part done"
+         title="Tick to mark done">
 {% elif marks_locked %}
   <input type="checkbox" class="completion-tick completion-tick-done"{% if s.done %} checked{% endif %}
          aria-disabled="true" data-locked

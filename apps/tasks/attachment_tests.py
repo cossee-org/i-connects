@@ -364,9 +364,13 @@ def _rows(pane):
 
 
 def _row_for(pane, member):
+    """``member``'s rows in the table: their first row and, when they have
+    one, the line under it (where View attachments sits) — not the details
+    row, which is opened on demand."""
     body = _rows(pane)
     start = body.index(f"data-assignee-name>{member.display_name}<")
-    return body[body.rindex("<tr", 0, start) : body.index("</tr>", start)]
+    end = body.index('<tr class="completion-details"', start)
+    return body[body.rindex("<tr", 0, start) : end]
 
 
 def _modal(pane):
@@ -384,7 +388,9 @@ def test_reviewers_leads_and_the_assignee_see_it_and_nobody_else(client, setup):
         row = _row_for(_pane(client, s), s["bob"])
         # View attachments carries the attachments as JSON for the dialog, rather
         # than linking straight to anything from the table.
-        assert "data-view-attachments" in row and "View attachments (2)" in row, name
+        assert "data-view-attachments" in row and "View attachment<span" in row, name
+        # No count beside it any more; screen readers still hear it.
+        assert "s (2) for" in row, name
         for text in (URL, URL2, NOTE):
             assert text in row, (name, text)
         assert 'type="application/json"' in row
@@ -405,7 +411,7 @@ def test_a_single_link_shows_no_count(client, setup):
     mark_own_done(task=s["task"], member=s["bob"], attachments=Attachments([URL], NOTE))
     client.force_login(s["users"]["carol"])
     row = _row_for(_pane(client, s), s["bob"])
-    assert "data-view-attachments" in row and "View attachments (" not in row
+    assert "data-view-attachments" in row and "s (" not in row[row.index("View attachment") :][:80]
 
 
 @pytest.mark.django_db
@@ -443,15 +449,18 @@ def test_view_evidence_is_the_only_evidence_control_in_the_table(client, setup):
     s = setup
     client.force_login(s["users"]["bob"])
     _complete(client, s["task"])
-    # Their own done part with no attachments yet still gets View attachments, so
-    # they can open the dialog and add some from there.
+    # Their own done part with no attachments yet gets Add attachment, which
+    # opens the dialog straight on its form.
     row = _row_for(_pane(client, s), s["bob"])
-    assert "data-view-attachments" in row and "data-can-edit-attachments" in row
-    assert "data-edit-attachments" not in row
+    assert "data-add-attachments" in row and "Add attachment<" in row
+    assert "data-view-attachments" not in row and "data-edit-attachments" not in row
     _set(client, s["task"], **_form(LINKS, NOTE))
     pane = _pane(client, s)
     row = _row_for(pane, s["bob"])
-    assert row.count("<button") == 1 and "<a " not in row and "<details" not in row
+    # The paperclip, and the chevron that opens the person's details row.
+    assert row.count("<button") == 2 and "data-details-toggle" in row
+    # The only link is the assignee's name, to their profile.
+    assert row.count("<a ") == 1 and "data-assignee-name>" in row and "<details" not in row
     assert "data-can-edit-attachments" in row
     # The dialog is where it is both read and edited.
     modal = _modal(pane)
@@ -528,13 +537,15 @@ def test_the_dialog_shows_a_table_of_links_then_the_note(client, setup):
 
 
 @pytest.mark.django_db
-def test_the_edit_form_has_the_note_above_a_table_of_link_rows(client, setup):
+def test_the_edit_form_has_a_table_of_link_rows_then_the_note(client, setup):
+    """Links first, then the note: the order the read view shows them in."""
     s = setup
     client.force_login(s["users"]["bob"])
     form = _modal(_pane(client, s))
     form = form[form.index("data-attachments-form") :]
     assert 'name="attachment_list"' in form
-    assert form.index('name="attachment_note"') < form.index("data-attachments-edit-table")
+    assert form.index("data-attachments-edit-table") < form.index('name="attachment_note"')
+    assert form.index("data-attachments-add") < form.index('name="attachment_note"')
     assert 'x-for="(r, i) in draft.rows"' in form and 'name="attachment_url"' in form
     assert "data-attachments-add" in form and "data-attachments-remove" in form
     assert f"limit: {MAX_ATTACHMENTS}" in _modal(_pane(client, s))
@@ -762,3 +773,75 @@ def test_the_attachments_dialog_template_has_balanced_tags():
         opened = len(re.findall(rf"<{tag}[\s>]", text))
         closed = len(re.findall(rf"</{tag}>", text))
         assert opened == closed, (tag, opened, closed)
+
+
+@pytest.mark.django_db
+def test_view_attachments_sits_under_the_name(client, setup):
+    """View attachments sits under Done on the line beneath the row, level
+    with the custom values under the assignee's name."""
+    s = setup
+    client.force_login(s["users"]["bob"])
+    _complete(client, s["task"])
+    _set(client, s["task"], **_form(LINKS, NOTE))
+
+    row = _row_for(_pane(client, s), s["bob"])
+    first = row[: row.index('data-assignee-sub=')]
+    sub = row[row.index('data-assignee-sub=') :]
+    # Not in the first row's Done cell, beside the date, but under it, in
+    # the Done column of the line beneath — level with the custom values.
+    assert "data-view-attachments" not in first
+    assert "data-view-attachments" in sub
+    assert sub.index("completion-sub-done") > sub.index("<td")
+
+
+@pytest.mark.django_db
+def test_details_row_keeps_no_id_for_htmx_to_settle(client, setup):
+    """The details row is hidden with x-show; an id on it would let HTMX put
+    its old style back after a tick, which opens every closed panel. The id
+    the chevron points at sits on the list inside."""
+    s = setup
+    client.force_login(s["users"]["alice"])
+    pane = _pane(client, s)
+
+    assert '<tr class="completion-details"\n' in pane
+    tr = pane[pane.index('<tr class="completion-details"') :]
+    tr = tr[: tr.index(">")]
+    assert "id=" not in tr
+    assert f'<dl id="completion-details-{s["task"].pk}-{s["bob"].pk}">' in pane
+    assert f'aria-controls="completion-details-{s["task"].pk}-{s["bob"].pk}"' in pane
+
+
+@pytest.mark.django_db
+def test_mark_done_dialog_keeps_its_note_behind_an_info_button(client, setup):
+    s = setup
+    client.force_login(s["users"]["bob"])
+    pane = _pane(client, s)
+
+    modal = _modal(pane)
+    panel = modal[modal.index("data-attachments-info") :]
+    panel = panel[panel.index("data-info-popover-panel") :]
+    assert "Optionally add a note and links to your work" in panel
+    assert "Only this task's reviewers and the project's Leads can see them." in panel
+    assert modal.count("Optionally add a note and links") == 1
+
+
+@pytest.mark.django_db
+def test_add_attachment_is_switched_off_once_signed_off(client, setup):
+    """On the assignee's own done part with nothing attached, Add attachment
+    opens the form until the part is reviewed or verified; after that it
+    stays, switched off, with an (i) saying why."""
+    s = setup
+    client.force_login(s["users"]["bob"])
+    _complete(client, s["task"])
+    row = _row_for(_pane(client, s), s["bob"])
+    assert "data-add-attachments" in row and "data-add-attachments-disabled" not in row
+
+    mark_reviewed(task_log=_log(s["task"], s["bob"]), reviewer=s["carol"])
+    row = _row_for(_pane(client, s), s["bob"])
+    assert "data-add-attachments-disabled" in row
+    assert "open-attachments" not in row
+    assert "Untick Done to add them" in row
+    # Someone else sees no link on an empty part.
+    client.force_login(s["users"]["alice"])
+    row = _row_for(_pane(client, s), s["bob"])
+    assert "data-add-attachments" not in row

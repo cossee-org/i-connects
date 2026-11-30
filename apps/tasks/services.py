@@ -426,6 +426,11 @@ def reopen_own(
     log.reviewed_at = None
     log.verified_by = None
     log.verified_at = None
+    # Comments belong to the verdicts, which go with the mark.
+    log.review_comment = ""
+    log.review_comment_updated_at = None
+    log.verify_comment = ""
+    log.verify_comment_updated_at = None
     log.save(
         update_fields=[
             "status",
@@ -434,6 +439,10 @@ def reopen_own(
             "reviewed_at",
             "verified_by",
             "verified_at",
+            "review_comment",
+            "review_comment_updated_at",
+            "verify_comment",
+            "verify_comment_updated_at",
         ]
     )
     if had_review:
@@ -548,7 +557,9 @@ def all_submissions_reviewed(task: Task) -> bool:
 
 
 @transaction.atomic
-def mark_reviewed(*, task_log: TaskLog, reviewer: ProjectMember) -> TaskLog:
+def mark_reviewed(
+    *, task_log: TaskLog, reviewer: ProjectMember, comment: str = ""
+) -> TaskLog:
     """Record ``reviewer``'s sign-off on one assignee's submission.
 
     Peer review is deliberately separate from a Lead's verification
@@ -564,11 +575,20 @@ def mark_reviewed(*, task_log: TaskLog, reviewer: ProjectMember) -> TaskLog:
     task's status nor anyone's credit: closing is a Lead's call, and credit
     waits on a Lead's verification (:func:`verify_part`).
     """
+    now = timezone.now()
+    comment = (comment or "").strip()
     task_log.reviewed_by = reviewer
-    task_log.reviewed_at = timezone.now()
-    task_log.save(update_fields=["reviewed_by", "reviewed_at"])
+    task_log.reviewed_at = now
+    task_log.review_comment = comment
+    task_log.review_comment_updated_at = now if comment else None
+    task_log.save(
+        update_fields=[
+            "reviewed_by", "reviewed_at", "review_comment", "review_comment_updated_at",
+        ]
+    )
     _log_review_action(
-        AuditAction.TASK_REVIEWED, task_log=task_log, actor_member=reviewer
+        AuditAction.TASK_REVIEWED, task_log=task_log, actor_member=reviewer,
+        comment=comment,
     )
     _notify_submission_reviewed(task_log=task_log, reviewer=reviewer)
     return task_log
@@ -592,7 +612,14 @@ def clear_review(
         return task_log
     task_log.reviewed_by = None
     task_log.reviewed_at = None
-    task_log.save(update_fields=["reviewed_by", "reviewed_at"])
+    # The comment was left with the review, so it goes with it.
+    task_log.review_comment = ""
+    task_log.review_comment_updated_at = None
+    task_log.save(
+        update_fields=[
+            "reviewed_by", "reviewed_at", "review_comment", "review_comment_updated_at",
+        ]
+    )
     _log_review_action(
         AuditAction.TASK_REVIEW_CLEARED,
         task_log=task_log,
@@ -610,7 +637,13 @@ class VerifyScope:
 
 
 @transaction.atomic
-def verify_part(*, task_log: TaskLog, lead: ProjectMember, batch: str | None = None) -> TaskLog:
+def verify_part(
+    *,
+    task_log: TaskLog,
+    lead: ProjectMember,
+    batch: str | None = None,
+    comment: str = "",
+) -> TaskLog:
     """A Lead verifies one member's contribution, crediting them for it.
 
     This is the ledger event: on a project tracking contributions as CRediT
@@ -626,14 +659,23 @@ def verify_part(*, task_log: TaskLog, lead: ProjectMember, batch: str | None = N
     """
     if task_log.is_verified:
         return task_log
+    now = timezone.now()
+    comment = (comment or "").strip()
     task_log.verified_by = lead
-    task_log.verified_at = timezone.now()
-    task_log.save(update_fields=["verified_by", "verified_at"])
+    task_log.verified_at = now
+    task_log.verify_comment = comment
+    task_log.verify_comment_updated_at = now if comment else None
+    task_log.save(
+        update_fields=[
+            "verified_by", "verified_at", "verify_comment", "verify_comment_updated_at",
+        ]
+    )
     _log_verify_action(
         AuditAction.TASK_PART_VERIFIED,
         task_log=task_log,
         actor_member=lead,
         batch=batch,
+        comment=comment,
     )
     _record_member_contribution(task_log, verifier_user=lead.users.first())
     return task_log
@@ -650,11 +692,53 @@ def unverify_part(*, task_log: TaskLog, actor: ProjectMember | None) -> TaskLog:
         return task_log
     task_log.verified_by = None
     task_log.verified_at = None
-    task_log.save(update_fields=["verified_by", "verified_at"])
+    # The comment was left with the verification, so it goes with it.
+    task_log.verify_comment = ""
+    task_log.verify_comment_updated_at = None
+    task_log.save(
+        update_fields=[
+            "verified_by", "verified_at", "verify_comment", "verify_comment_updated_at",
+        ]
+    )
     _log_verify_action(
         AuditAction.TASK_PART_UNVERIFIED, task_log=task_log, actor_member=actor
     )
     _withdraw_member_contributions(task_log.task, task_log.assigned_to)
+    return task_log
+
+
+@transaction.atomic
+def set_verdict_comment(
+    *, task_log: TaskLog, kind: str, comment: str, actor: ProjectMember | None
+) -> TaskLog:
+    """Change the comments left with a review (``kind="review"``) or a
+    verification (``kind="verify"``), while that verdict stands. Callers check
+    who may (``views.TaskLogCommentView``): the reviewer who signed it off or
+    a Lead for a review, a Lead for a verification. A no-op when nothing
+    changes; otherwise audited.
+    """
+    assert kind in ("review", "verify")
+    field = f"{kind}_comment"
+    comment = (comment or "").strip()
+    if getattr(task_log, field) == comment:
+        return task_log
+    setattr(task_log, field, comment)
+    setattr(task_log, f"{field}_updated_at", timezone.now() if comment else None)
+    task_log.save(update_fields=[field, f"{field}_updated_at"])
+    task = task_log.task
+    log_action(
+        AuditAction.TASK_REVIEW_COMMENT_SET if kind == "review"
+        else AuditAction.TASK_VERIFY_COMMENT_SET,
+        actor=actor.users.first() if actor is not None else None,
+        entity=task,
+        project=task.project,
+        metadata={
+            "task_name": task.name,
+            "assignee_member_id": task_log.assigned_to_id,
+            "task_log_id": task_log.pk,
+            "comment": comment,
+        },
+    )
     return task_log
 
 
@@ -711,6 +795,7 @@ def _log_verify_action(
     task_log: TaskLog,
     actor_member: ProjectMember | None,
     reason: str | None = None,
+    comment: str = "",
     batch: str | None = None,
 ) -> None:
     """Append an audit row for a verification set or withdrawn on ``task_log``."""
@@ -723,6 +808,8 @@ def _log_verify_action(
     }
     if reason:
         metadata["reason"] = reason
+    if comment:
+        metadata["comment"] = comment
     if batch:
         metadata["batch"] = batch
     log_action(
@@ -740,6 +827,7 @@ def _log_review_action(
     task_log: TaskLog,
     actor_member: ProjectMember | None,
     reason: str | None = None,
+    comment: str = "",
 ) -> None:
     """Append an audit row for a review event on ``task_log``."""
     task = task_log.task
@@ -750,6 +838,8 @@ def _log_review_action(
     }
     if reason:
         metadata["reason"] = reason
+    if comment:
+        metadata["comment"] = comment
     log_action(
         action,
         actor=actor_member.users.first() if actor_member is not None else None,
@@ -852,20 +942,30 @@ def set_member_dates(
     start_date=UNSET,
     deadline=UNSET,
     timezone=UNSET,
+    start_timezone=UNSET,
+    deadline_timezone=UNSET,
     reason: str | None = None,
+    start_reason: str | None = None,
+    deadline_reason: str | None = None,
     batch: str | None = None,
 ) -> AssigneeDeadline | None:
     """A Lead sets one assignee's own dates on ``task``.
 
-    ``timezone`` is the IANA zone governing the member's own dates; "" (or
-    None) makes them follow the task's zone, and ``UNSET`` keeps the one
-    they have.
+    Each own date has a zone of its own: ``start_timezone`` governs the
+    member's own start date and ``deadline_timezone`` their own deadline.
+    "" (or None) makes that date follow the task's zone, and ``UNSET`` keeps
+    the one it has. ``timezone`` sets both at once (the "everyone not done"
+    dialog, and moves that keep both dates on one clock); a zone given for
+    one date on its own wins over it. A zone is only kept while its date
+    is: removing a date clears its zone.
 
     Each of ``start_date`` and ``deadline`` replaces the task's date for that
     member alone, and may be earlier or later than it; None removes the
     member's own date, so they follow the task's again; ``UNSET`` (the
-    default) leaves it as it is. ``reason`` replaces the note, or with None
-    keeps it. When neither date is left the entry is deleted
+    default) leaves it as it is. ``start_reason`` and ``deadline_reason``
+    replace the note on each own date, or with None keep it; ``reason`` sets
+    both at once, a reason given for one date on its own winning over it.
+    Like a zone, a reason goes with its date. When neither date is left the entry is deleted
     (:func:`clear_member_dates`) and None returned. Callers check that
     ``lead`` is a Lead and ``member`` is assigned (``views.TaskMemberDatesView``).
 
@@ -876,25 +976,59 @@ def set_member_dates(
     existing = AssigneeDeadline.objects.filter(task=task, member=member).first()
     old_start = existing.start_date if existing else None
     old_deadline = existing.deadline if existing else None
-    old_zone = existing.timezone if existing else ""
+    old_start_zone = existing.start_timezone if existing else ""
+    old_deadline_zone = existing.deadline_timezone if existing else ""
     new_start = old_start if start_date is UNSET else start_date
     new_deadline = old_deadline if deadline is UNSET else deadline
-    new_zone = old_zone if timezone is UNSET else (timezone or "")
-    new_reason = (
-        (existing.reason if existing else "") if reason is None else reason.strip()
+    if start_timezone is UNSET:
+        start_timezone = timezone
+    if deadline_timezone is UNSET:
+        deadline_timezone = timezone
+    new_start_zone = (
+        old_start_zone if start_timezone is UNSET else (start_timezone or "")
     )
+    new_deadline_zone = (
+        old_deadline_zone if deadline_timezone is UNSET else (deadline_timezone or "")
+    )
+    # A zone governs its own date alone, so it goes with it.
+    if new_start is None:
+        new_start_zone = ""
+    if new_deadline is None:
+        new_deadline_zone = ""
+    old_start_reason = existing.start_reason if existing else ""
+    old_deadline_reason = existing.deadline_reason if existing else ""
+    if start_reason is None:
+        start_reason = reason
+    if deadline_reason is None:
+        deadline_reason = reason
+    new_start_reason = (
+        old_start_reason if start_reason is None else start_reason.strip()
+    )
+    new_deadline_reason = (
+        old_deadline_reason if deadline_reason is None else deadline_reason.strip()
+    )
+    if new_start is None:
+        new_start_reason = ""
+    if new_deadline is None:
+        new_deadline_reason = ""
     if new_start is None and new_deadline is None:
         clear_member_dates(task=task, member=member, actor=lead, batch=batch)
         return None
-    if existing and (new_start, new_deadline, new_zone, new_reason) == (
-        old_start, old_deadline, old_zone, existing.reason
+    if existing and (
+        new_start, new_deadline, new_start_zone, new_deadline_zone,
+        new_start_reason, new_deadline_reason,
+    ) == (
+        old_start, old_deadline, old_start_zone, old_deadline_zone,
+        old_start_reason, old_deadline_reason,
     ):
         return existing
     entry = existing or AssigneeDeadline(task=task, member=member)
     entry.start_date = new_start
     entry.deadline = new_deadline
-    entry.timezone = new_zone
-    entry.reason = new_reason
+    entry.start_timezone = new_start_zone
+    entry.deadline_timezone = new_deadline_zone
+    entry.start_reason = new_start_reason
+    entry.deadline_reason = new_deadline_reason
     entry.set_by = lead
     entry.save()
     _log_dates_action(
@@ -906,9 +1040,12 @@ def set_member_dates(
         previous_start_date=old_start,
         deadline=new_deadline,
         previous=old_deadline,
-        timezone=new_zone,
-        previous_timezone=old_zone if existing else None,
-        reason=new_reason,
+        start_timezone=new_start_zone,
+        previous_start_timezone=old_start_zone if existing else None,
+        deadline_timezone=new_deadline_zone,
+        previous_deadline_timezone=old_deadline_zone if existing else None,
+        start_reason=new_start_reason,
+        deadline_reason=new_deadline_reason,
         batch=batch,
     )
     _notify_member_dates(task=task, member=member, entry=entry, lead=lead)
@@ -928,7 +1065,8 @@ def set_pending_dates(
     """Give every assignee not yet done the same own start date and/or
     deadline, and the same zone for their own dates. A date passed as
     ``UNSET`` is left as each member has it (the same moment, shown in the
-    new zone), and a None ``reason`` keeps each member's note.
+    new zone), and a None ``reason`` keeps each member's notes; one given
+    goes on both dates.
 
     Members who have marked their part done are left as they are. Returns
     the members it covered.
@@ -965,8 +1103,10 @@ def clear_member_dates(
         previous_start_date=existing.start_date,
         deadline=None,
         previous=existing.deadline,
-        timezone=None,
-        previous_timezone=existing.timezone,
+        start_timezone=None,
+        previous_start_timezone=existing.start_timezone,
+        deadline_timezone=None,
+        previous_deadline_timezone=existing.deadline_timezone,
         batch=batch,
     )
     _notify_member_dates(task=task, member=member, entry=None, lead=actor)
@@ -1108,9 +1248,16 @@ def rezone_following_members(
     if canonical(old_zone) == canonical(new_zone):
         return []
     changed = []
-    for entry in task.assignee_deadlines.select_related("member").filter(timezone=""):
-        start = rezone(entry.start_date, old_zone, new_zone)
-        deadline = rezone(entry.deadline, old_zone, new_zone)
+    for entry in task.assignee_deadlines.select_related("member"):
+        # Each own date follows the task's zone, or not, on its own.
+        start = (
+            rezone(entry.start_date, old_zone, new_zone)
+            if not entry.start_timezone else entry.start_date
+        )
+        deadline = (
+            rezone(entry.deadline, old_zone, new_zone)
+            if not entry.deadline_timezone else entry.deadline
+        )
         if (start, deadline) == (entry.start_date, entry.deadline):
             continue
         set_member_dates(
@@ -1163,7 +1310,7 @@ def apply_task_date_change(
         for entry in entries:
             shifted = carried_own_date(
                 getattr(entry, field),
-                own_zone=entry.timezone,
+                own_zone=getattr(entry, AssigneeDeadline.ZONE_FIELDS[field]),
                 # Already moved into the new zone, when the zone changed.
                 old_task_zone=task.timezone,
                 new_task_zone=task.timezone,
@@ -1213,16 +1360,19 @@ def _log_dates_action(
     previous_start_date,
     deadline,
     previous,
-    timezone: str | None = None,
-    previous_timezone: str | None = None,
-    reason: str = "",
+    start_timezone: str | None = None,
+    previous_start_timezone: str | None = None,
+    deadline_timezone: str | None = None,
+    previous_deadline_timezone: str | None = None,
+    start_reason: str = "",
+    deadline_reason: str = "",
     batch: str | None = None,
 ) -> None:
     """Append an audit row for a member's own dates set or removed.
 
-    ``timezone`` / ``previous_timezone`` are the member's own zone after and
-    before ("" when their dates follow the task's zone, None when they had
-    no own dates at all)."""
+    ``start_timezone`` / ``deadline_timezone`` and their ``previous_`` pair
+    are the zones of the member's own dates after and before ("" when a
+    date follows the task's zone, None when they had no own dates at all)."""
     metadata = {
         "task_name": task.name,
         "assignee_member_id": member.pk,
@@ -1230,14 +1380,18 @@ def _log_dates_action(
         "previous_start_date": _iso(previous_start_date),
         "deadline": _iso(deadline),
         "previous_deadline": _iso(previous),
-        "timezone": timezone,
-        "previous_timezone": previous_timezone,
+        "start_timezone": start_timezone,
+        "previous_start_timezone": previous_start_timezone,
+        "deadline_timezone": deadline_timezone,
+        "previous_deadline_timezone": previous_deadline_timezone,
         "task_start_date": _iso(task.start_date),
         "task_deadline": _iso(task.deadline),
         "task_timezone": task.timezone,
     }
-    if reason:
-        metadata["reason"] = reason
+    if start_reason:
+        metadata["start_reason"] = start_reason
+    if deadline_reason:
+        metadata["deadline_reason"] = deadline_reason
     if batch:
         metadata["batch"] = batch
     log_action(
@@ -1277,16 +1431,15 @@ def _notify_member_dates(
         return
     own_start = entry.start_date if entry else None
     own_deadline = entry.deadline if entry else None
-    own_zone = (entry.timezone if entry else "") or task.timezone
     start = own_start or task.start_date
     deadline = own_deadline or task.deadline
     parts = []
     if start:
-        parts.append(f"starts {_when(start, own_zone if own_start else task.timezone)}")
+        zone = entry.zone_name("start_date") if own_start else task.timezone
+        parts.append(f"starts {_when(start, zone)}")
     if deadline:
-        parts.append(
-            f"is due {_when(deadline, own_zone if own_deadline else task.timezone)}"
-        )
+        zone = entry.zone_name("deadline") if own_deadline else task.timezone
+        parts.append(f"is due {_when(deadline, zone)}")
     dates = " and ".join(parts)
     if entry is not None:
         title = f"Your dates changed: {task.name}"
@@ -1485,7 +1638,10 @@ def _notify_submission_reviewed(*, task_log: TaskLog, reviewer: ProjectMember) -
     create_notification(
         users=list(user_ids),
         title=f"Submission reviewed: {task.name}",
-        body=f"{reviewer.display_name} marked your part reviewed.",
+        body=(
+            f"{reviewer.display_name} marked your part reviewed"
+            + (" and left comments: " + task_log.review_comment if task_log.review_comment else ".")
+        ),
         project=task.project,
         route="tasks:detail",
         route_kwargs={"project_pk": task.project_id, "pk": task.pk},

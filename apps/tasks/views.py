@@ -59,6 +59,7 @@ from apps.tasks.calendar import (
     shift_date,
 )
 from apps.tasks.forms import (
+    AssigneeDateForm,
     AssigneeDatesForm,
     AttachmentsForm,
     KanbanBoardForm,
@@ -82,7 +83,7 @@ from apps.tasks.mixins import (
     ProjectManagerRequiredMixin,
     TaskMemberAccessMixin,
 )
-from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, KanbanBoard, Milestone, Task, TaskActivity, TaskAttachment, TaskLog, TaskQuerySet
+from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskAttachment, TaskLog, TaskQuerySet
 from apps.tasks.services import (
     UNSET,
     AttachmentsLocked,
@@ -95,6 +96,7 @@ from apps.tasks.services import (
     close_task,
     mark_own_done,
     mark_reviewed,
+    set_verdict_comment,
     set_attachments,
     move_task,
     notify_new_assignees,
@@ -1386,6 +1388,189 @@ def _marks_locked(task) -> bool:
     return task.status == TaskStatus.COMPLETED
 
 
+def _comment_state(
+    *, task, log, member, is_viewer, sees, project_member, is_project_manager,
+    locked_review, needs_review, can_review, can_verify,
+) -> dict:
+    """One row's verdict comments, and what the comments dialog
+    (task_comments_modal.html) is handed for the link under each tick:
+
+    - ``review_add`` / ``verify_add``: Add comment, for whoever may comment
+      on a review or verification that has none yet — it opens the dialog
+      ready to write one;
+    - ``review_view`` / ``verify_view``: View comment, for the assignee, the
+      task's reviewers and Leads, once there is one — it opens the dialog to
+      read it, with Edit comment for whoever may change it.
+
+    A review's comment is the reviewer's who gave it, or a Lead's, and is
+    fixed once the review is locked on a closed task; a verification's is a
+    Lead's. Ticking Reviewed or Verified asks nothing: it marks straight away.
+    """
+    from django.urls import reverse
+
+    whose = "your" if is_viewer else f"{member.display_name}'s"
+    state = {
+        "review_comment": "", "verify_comment": "",
+        "review_add": None, "verify_add": None,
+        "review_view": None, "verify_view": None,
+    }
+    if log is None:
+        return state
+    comment_url = reverse("tasks:log_comment", kwargs={"pk": task.pk, "log_pk": log.pk})
+    can_comment_review = bool(
+        log.is_reviewed
+        and needs_review
+        and not locked_review
+        and (
+            is_project_manager
+            or (project_member is not None and log.reviewed_by_id == project_member.pk)
+        )
+    )
+    can_comment_verify = bool(log.is_verified and is_project_manager)
+
+    def name_of(m):
+        return m.display_name if m is not None else "a former member"
+
+    for kind, can, noun, on in (
+        ("review", can_comment_review, "Review", f"{whose} part"),
+        ("verify", can_comment_verify, "Verification", f"{whose} contribution"),
+    ):
+        comment = getattr(log, f"{kind}_comment")
+        common = {
+            "confirm": "Save comment",
+            "url": comment_url,
+            "vals": {"kind": kind, "pane_mode": "1"},
+        }
+        if comment and sees:
+            when = getattr(log, f"{kind}_comment_updated_at")
+            author = log.reviewed_by if kind == "review" else log.verified_by
+            state[f"{kind}_comment"] = comment
+            state[f"{kind}_view"] = {
+                "mode": "view",
+                "title": f"{noun} comment on {on}",
+                "author": name_of(author),
+                "when": f"{when:%b %-d, %Y}" if when else "",
+                "comment": comment,
+                "canEdit": can,
+                **common,
+            }
+        elif not comment and can:
+            state[f"{kind}_add"] = {
+                "mode": "edit",
+                "title": f"Comment on the {noun.lower()} of {on}",
+                **common,
+            }
+    return state
+
+
+def _withdraw_prompts(
+    *,
+    member,
+    is_viewer: bool,
+    project_member,
+    done: bool,
+    reviewed: bool,
+    reviewed_by,
+    verified: bool,
+    verified_by,
+    tracks_credit: bool,
+    type_label: str,
+    has_attachments: bool,
+    review_comment: bool = False,
+    verify_comment: bool = False,
+) -> dict:
+    """What the confirmation before unticking Done, Reviewed or Verified says,
+    for one row (task_withdraw_confirm_modal.html): a title, the button's
+    label, and one sentence for each thing the untick would undo — only what
+    applies to this part.
+
+    Undoing a done mark clears its review and verification and the credit
+    the verification wrote (``services.reopen_own``); withdrawing a review
+    leaves the mark and any verification (``services.clear_review``);
+    withdrawing a verification removes its credit and leaves the rest
+    (``services.unverify_part``). A comment goes with the verdict it was
+    left on.
+    """
+    def name_of(m):
+        if m is None:
+            return "a former member"
+        if project_member is not None and m.pk == project_member.pk:
+            return "you"
+        return m.display_name
+
+    whose = "your" if is_viewer else f"{member.display_name}'s"
+    them = "you" if is_viewer else member.display_name
+    credited = (
+        f"the credit it gave {them} as {type_label} comes off Contribution "
+        "Tracking until the part is verified again"
+    )
+
+    done_lines = []
+    if reviewed:
+        done_lines.append(
+            f"The review by {name_of(reviewed_by)} is cleared"
+            + (", along with its comment." if review_comment else ".")
+        )
+    if verified:
+        done_lines.append(
+            f"The verification by {name_of(verified_by)} is cleared"
+            + (", along with its comment" if verify_comment else "")
+            + (f", and {credited}." if tracks_credit else ".")
+        )
+    if has_attachments:
+        done_lines.append(
+            "Your attachments stay, and you can change them again."
+            if is_viewer
+            else "Their attachments stay."
+        )
+    done_lines.append(
+        "You can mark it done again at any time."
+        if is_viewer
+        else "It can be marked done again at any time."
+    )
+
+    if reviewed_by is not None and project_member is not None and reviewed_by.pk == project_member.pk:
+        review_title = f"Withdraw your review of {whose} part?"
+    else:
+        review_title = f"Withdraw {name_of(reviewed_by)}'s review of {whose} part?"
+    review_lines = []
+    if review_comment:
+        review_lines.append("The review's comment goes with it.")
+    review_lines.append(
+        "The Done mark and any verification stay, and the part can be "
+        "reviewed again."
+    )
+
+    verify_lines = [
+        (credited[0].upper() + credited[1:] + ".")
+        if tracks_credit
+        else "This project doesn't track CRediT, so only the sign-off is removed."
+    ]
+    if verify_comment:
+        verify_lines.append("The verification's comment goes with it.")
+    verify_lines.append(
+        "The Done mark and any review stay, and the part can be verified again."
+    )
+
+    return {
+        "done": {
+            "title": f"Mark {whose} part not done?",
+            "confirm": "Mark not done",
+            "lines": done_lines,
+        } if done else None,
+        "review": {
+            "title": review_title.replace("you's", "your"),
+            "confirm": "Withdraw review",
+            "lines": review_lines,
+        } if reviewed else None,
+        "verify": {
+            "title": f"Withdraw the verification of {whose} contribution?",
+            "confirm": "Withdraw verification",
+            "lines": verify_lines,
+        } if verified else None,
+    }
+
+
 def _task_status_context(task, *, project_member, is_project_manager):
     """Context for the completion status block (per-assignee done state).
 
@@ -1481,8 +1666,11 @@ def _task_status_context(task, *, project_member, is_project_manager):
         own_start = individual.start_date if individual else None
         own_deadline = individual.deadline if individual else None
         effective_deadline = own_deadline or task.deadline
-        # The zone governing the member's own dates: theirs, else the task's.
-        own_zone = (individual.timezone if individual else "") or task.timezone
+        # The zone governing each date: the own date's zone, else the task's.
+        start_zone = individual.zone_name("start_date") if own_start else task.timezone
+        deadline_zone = (
+            individual.zone_name("deadline") if own_deadline else task.timezone
+        )
         reviewed = log is not None and log.is_reviewed
         verified = log is not None and log.is_verified
         # A review given before the task was completed stays as it was, and
@@ -1491,9 +1679,17 @@ def _task_status_context(task, *, project_member, is_project_manager):
         # A part marked before the task was completed and left unreviewed
         # takes no review now; one marked after it does.
         closed_review = review_closed(task, log)
+        # The person the name stands for: the same user display_name reads
+        # (the first by name), whose public profile the name links to. None
+        # for a membership with no user.
+        profile_user = member.users.order_by("given_name", "family_name").first()
         assignee_states.append(
             {
                 "member": member,
+                "profile_url": (
+                    reverse("public_profile", kwargs={"pk": profile_user.pk})
+                    if profile_user is not None else ""
+                ),
                 "review_locked": locked_review,
                 "review_closed": closed_review,
                 # Whether *this viewer* may act on *this row's* review. Open
@@ -1542,6 +1738,13 @@ def _task_status_context(task, *, project_member, is_project_manager):
                     log.attachments_updated_at if shown_attachments else None
                 ),
                 "has_attachments": bool(shown["links"] or shown["note"]),
+                # Whether the row offers View attachment: a part marked done
+                # with attachments this viewer may see — or Add attachment on
+                # the viewer's own done part (switched off once it is signed
+                # off).
+                "shows_attachments_link": bool(
+                    done and (shown["links"] or shown["note"] or is_viewer)
+                ),
                 # The assignee's own: what pre-fills their attachments dialog,
                 # kept from an earlier mark they have since undone.
                 "own_attachments": own_attachments if is_viewer else {"links": [], "note": ""},
@@ -1593,36 +1796,39 @@ def _task_status_context(task, *, project_member, is_project_manager):
                 "deadline": effective_deadline,
                 # The zone each of those is shown in: the member's own for
                 # an own date, the task's for one they follow.
-                "start_tz": own_zone if own_start else task.timezone,
-                "deadline_tz": own_zone if own_deadline else task.timezone,
-                # The zone saved with their own dates ("" follows the
-                # task's), or None when they have no own dates — the dialog
-                # then starts on the Lead's system timezone.
-                "own_timezone": individual.timezone if individual else None,
-                # What under their name differs from the task — only that
-                # is shown there: an own start or deadline at another
-                # moment than the task's, an own zone other than the
-                # task's (as "Tokyo (UTC+9)"), an own type other than the
-                # task's.
+                "start_tz": start_zone,
+                "deadline_tz": deadline_zone,
+                # The zone saved with each own date ("" follows the task's),
+                # or None when they have no own date of that kind — the
+                # dialog then starts on the Lead's system timezone.
+                # Why each own date was given ("" when no reason).
+                "start_reason": individual.start_reason if own_start else "",
+                "deadline_reason": individual.deadline_reason if own_deadline else "",
+                "own_start_timezone": individual.start_timezone if own_start else None,
+                "own_deadline_timezone": (
+                    individual.deadline_timezone if own_deadline else None
+                ),
+                # Each own date's zone, as "Tokyo (UTC+9)", for the details
+                # row.
+                "start_zone_label": short_zone_label(start_zone, own_start or task.start_date),
+                "deadline_zone_label": short_zone_label(deadline_zone, effective_deadline),
                 "start_differs": own_start is not None and own_start != task.start_date,
                 "deadline_differs": (
                     own_deadline is not None and own_deadline != task.deadline
-                ),
-                "zone_differs": bool(
-                    individual
-                    and individual.timezone
-                    and canonical(individual.timezone) != canonical(task.timezone)
-                ),
-                "zone_short": short_zone_label(
-                    own_zone, own_deadline or own_start or task.deadline
                 ),
                 "dates_differ": bool(
                     (own_start is not None and own_start != task.start_date)
                     or (own_deadline is not None and own_deadline != task.deadline)
                     or (
-                        individual
-                        and individual.timezone
-                        and canonical(individual.timezone) != canonical(task.timezone)
+                        own_start is not None
+                        and individual.start_timezone
+                        and canonical(individual.start_timezone) != canonical(task.timezone)
+                    )
+                    or (
+                        own_deadline is not None
+                        and individual.deadline_timezone
+                        and canonical(individual.deadline_timezone)
+                        != canonical(task.timezone)
                     )
                 ),
                 "type_differs": bool(
@@ -1639,8 +1845,8 @@ def _task_status_context(task, *, project_member, is_project_manager):
                 "can_set_dates": can_set_dates,
                 # Pre-fill the Lead's dialog with the member's own dates
                 # only: a date left empty there follows the task's.
-                "own_start_input": picker(own_start, own_zone),
-                "own_deadline_input": picker(own_deadline, own_zone),
+                "own_start_input": picker(own_start, start_zone),
+                "own_deadline_input": picker(own_deadline, deadline_zone),
                 # The type their credit is filed under: their own, when a
                 # Lead set one (``AssigneeContributionType``), else the
                 # task's. ``own_type`` is the entry, None when they follow
@@ -1652,6 +1858,38 @@ def _task_status_context(task, *, project_member, is_project_manager):
                     effective_type, effective_type
                 ),
                 "can_set_type": can_set_type,
+                # The comments left with the review and the verification,
+                # for the viewers who may see them (the assignee, the task's
+                # reviewers, Leads); empty for everyone else.
+                **_comment_state(
+                    task=task,
+                    log=log,
+                    member=member,
+                    is_viewer=is_viewer,
+                    sees=bool(log is not None and (viewer_sees_all_attachments or is_viewer)),
+                    project_member=project_member,
+                    is_project_manager=is_project_manager,
+                    locked_review=locked_review,
+                    needs_review=needs_review,
+                    can_review=viewer_reviews and not closed_review,
+                    can_verify=is_project_manager and done and not verified,
+                ),
+                # What the confirmation before each untick says.
+                "withdraw": _withdraw_prompts(
+                    member=member,
+                    is_viewer=is_viewer,
+                    project_member=project_member,
+                    done=done,
+                    reviewed=reviewed,
+                    reviewed_by=log.reviewed_by if log is not None else None,
+                    verified=verified,
+                    verified_by=log.verified_by if log is not None else None,
+                    tracks_credit=tracks_credit,
+                    type_label=type_labels.get(effective_type, effective_type),
+                    has_attachments=bool(own_attachments["links"] or own_attachments["note"]),
+                    review_comment=bool(log is not None and log.review_comment),
+                    verify_comment=bool(log is not None and log.verify_comment),
+                ),
             }
         )
     my_state = next(
@@ -2030,6 +2268,69 @@ class TaskMemberDoneView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
 
 
+MAX_VERDICT_COMMENT = 2000
+
+
+def _posted_comment(request):
+    """The ``comment`` posted with a review or verification, and an error
+    response when it is too long."""
+    comment = (request.POST.get("comment") or "").strip()
+    if len(comment) > MAX_VERDICT_COMMENT:
+        return comment, HttpResponseBadRequest(
+            f"Keep comments to {MAX_VERDICT_COMMENT} characters or fewer."
+        )
+    return comment, None
+
+
+class TaskLogCommentView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+    """Change the comments left with a review or a verification, while the
+    verdict stands.
+
+    POST ``kind=review`` or ``kind=verify`` with ``comment`` (empty clears it).
+    A review's comments are the reviewer's who signed it off, or a Lead's; a
+    review locked on a closed task keeps its comments as they are. A
+    verification's comments are a Lead's.
+    """
+
+    def post(self, request, *args, **kwargs):
+        log = get_object_or_404(
+            TaskLog.objects.filter(task=self.task), pk=kwargs["log_pk"]
+        )
+        kind = request.POST.get("kind")
+        if kind == "review":
+            if not log.is_reviewed:
+                return HttpResponseBadRequest("That part has not been reviewed.")
+            if not self.is_project_manager and not (
+                self.project_member is not None
+                and log.reviewed_by_id == self.project_member.pk
+            ):
+                return HttpResponseForbidden(
+                    "Only the reviewer who signed this off, or a Lead, can change "
+                    "its comments."
+                )
+            if review_locked(self.task, log):
+                return HttpResponseForbidden(_REVIEW_LOCKED_MESSAGE)
+        elif kind == "verify":
+            if not self.is_project_manager:
+                return HttpResponseForbidden(
+                    "Only a Lead can change a verification's comments."
+                )
+            if not log.is_verified:
+                return HttpResponseBadRequest("That part has not been verified.")
+        else:
+            return HttpResponseBadRequest("Choose the review or the verification.")
+        comment, error = _posted_comment(request)
+        if error:
+            return error
+        actor = self.project_member or _fallback_member(request.user, self.project)
+        set_verdict_comment(task_log=log, kind=kind, comment=comment, actor=actor)
+        return _respond_status_block(
+            request, self.task,
+            project_member=self.project_member,
+            is_project_manager=self.is_project_manager,
+        )
+
+
 class TaskLogReviewView(LoginRequiredMixin, TaskMemberAccessMixin, View):
     """A task reviewer marks one assignee's submission reviewed, or undoes it.
 
@@ -2090,10 +2391,13 @@ class TaskLogReviewView(LoginRequiredMixin, TaskMemberAccessMixin, View):
                 return HttpResponseBadRequest(
                     "That member is no longer assigned to this task."
                 )
+            comment, error = _posted_comment(request)
+            if error:
+                return error
             reviewer = self.project_member or _fallback_member(
                 request.user, self.project
             )
-            mark_reviewed(task_log=log, reviewer=reviewer)
+            mark_reviewed(task_log=log, reviewer=reviewer, comment=comment)
 
         return _respond_status_block(
             request, self.task,
@@ -2145,7 +2449,10 @@ class TaskLogVerifyView(LoginRequiredMixin, TaskMemberAccessMixin, View):
                 return HttpResponseBadRequest(
                     "That entry is no longer the member's current one."
                 )
-            verify_part(task_log=log, lead=actor)
+            comment, error = _posted_comment(request)
+            if error:
+                return error
+            verify_part(task_log=log, lead=actor, comment=comment)
         return _respond_status_block(
             request, self.task,
             project_member=self.project_member,
@@ -2189,6 +2496,12 @@ class TaskMemberDatesView(LoginRequiredMixin, TaskMemberAccessMixin, View):
     as each member has it. Each date may be earlier or later than the
     task's, which still holds for the task and everyone else.
 
+    POST ``member=<id>`` with ``field=start_date`` or ``field=deadline`` is
+    the start date or due date dialog: one ``date`` with its own
+    ``timezone`` (``forms.AssigneeDateForm``), leaving the member's other own
+    date and its zone as they are. With ``action=clear`` it removes that one
+    date.
+
     Refused on a completed task: there are no dates left to keep.
     """
 
@@ -2213,14 +2526,25 @@ class TaskMemberDatesView(LoginRequiredMixin, TaskMemberAccessMixin, View):
                 return HttpResponseBadRequest(
                     "That member is not assigned to this task."
                 )
+            field = request.POST.get("field") or ""
+            if field and field not in AssigneeDateForm.LABELS:
+                return HttpResponseBadRequest("Choose the start date or the deadline.")
             if request.POST.get("action") == "clear":
-                clear_member_dates(task=self.task, member=member, actor=lead)
+                if field:
+                    # Remove one own date; the other, and its zone, stay.
+                    set_member_dates(
+                        task=self.task, member=member, lead=lead, **{field: None}
+                    )
+                else:
+                    clear_member_dates(task=self.task, member=member, actor=lead)
                 return _respond_status_block(
                     request, self.task,
                     project_member=self.project_member,
                     is_project_manager=self.is_project_manager,
                 )
             current = self.task.assignee_deadlines.filter(member=member).first()
+            if field:
+                return self._set_one_date(request, member, current, field, lead)
         pending = ()
         if scope == "pending":
             own = {d.member_id: d for d in self.task.assignee_deadlines.all()}
@@ -2255,6 +2579,32 @@ class TaskMemberDatesView(LoginRequiredMixin, TaskMemberAccessMixin, View):
                 start_date=start_date, deadline=deadline, timezone=zone,
                 reason=reason,
             )
+        return _respond_status_block(
+            request, self.task,
+            project_member=self.project_member,
+            is_project_manager=self.is_project_manager,
+        )
+
+
+    def _set_one_date(self, request, member, current, field, lead):
+        """The Change start date / Change due date dialogs: one own date,
+        with a zone of its own (``forms.AssigneeDateForm``)."""
+        form = AssigneeDateForm(
+            request.POST, task=self.task, field=field, current=current, member=member
+        )
+        if not form.is_valid():
+            return HttpResponseBadRequest(
+                " ".join(str(e) for errors in form.errors.values() for e in errors)
+            )
+        zone_field = AssigneeDeadline.ZONE_FIELDS[field]
+        set_member_dates(
+            task=self.task, member=member, lead=lead,
+            **{
+                field: form.cleaned_data["date"],
+                zone_field: form.cleaned_data["timezone"],
+                AssigneeDeadline.REASON_FIELDS[field]: form.cleaned_data["reason"],
+            },
+        )
         return _respond_status_block(
             request, self.task,
             project_member=self.project_member,

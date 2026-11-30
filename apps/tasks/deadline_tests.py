@@ -93,7 +93,9 @@ def test_lead_sets_an_individual_deadline_later_than_the_task(client, pm_user, o
 
     assert response.status_code == 200
     entry = AssigneeDeadline.objects.get(task=task, member=bob)
-    assert entry.reason == "Conference"
+    assert entry.deadline_reason == "Conference"
+    # No start of their own, so no reason for one.
+    assert entry.start_reason == ""
     assert abs(entry.deadline - later) < timedelta(minutes=1)
     # The task deadline is untouched: it still holds for the task.
     task.refresh_from_db()
@@ -216,7 +218,7 @@ def test_setting_and_removing_write_audit_rows_and_tell_the_member(pm_user, othe
         AuditAction.TASK_DEADLINE_CLEARED,
     ]
     assert rows[0].metadata["previous_deadline"] is None
-    assert rows[0].metadata["reason"] == "Ill"
+    assert rows[0].metadata["deadline_reason"] == "Ill"
     assert rows[1].metadata["previous_deadline"] == first.isoformat()
     assert rows[2].metadata["previous_deadline"] == second.isoformat()
     assert rows[0].actor == pm_user
@@ -495,13 +497,20 @@ def test_lead_sees_deadline_controls_and_member_does_not(client, pm_user, other_
     assert f'data-set-dates="{bob.pk}"' in content
     assert "data-dates-all" in content
     assert "data-dates-modal" in content
-    # Bob's part is late on the task deadline.
-    assert "data-member-overdue" in content
+    # Each own date has its own link and its own dialog.
+    assert f'data-set-start-date="{bob.pk}"' in content
+    assert 'data-member-date-modal="start_date"' in content
+    assert 'data-member-date-modal="deadline"' in content
+    # Bob's part is late on the task's deadline, but he has no deadline of his
+    # own, so nothing is written under his name.
+    assert "data-member-overdue" not in content
 
     client.force_login(other_user)
     content = client.get(url).content.decode()
     assert "data-set-dates" not in content
     assert "data-dates-modal" not in content
+    assert "data-set-start-date" not in content
+    assert "data-member-date-modal" not in content
 
 
 # ---------------------------------------------------------------------------
@@ -575,7 +584,7 @@ def test_shifting_moves_individual_deadlines_by_the_same_amount(client, pm_user,
     own.refresh_from_db()
     assert task.deadline == new_deadline
     assert own.deadline == old_own + timedelta(days=13)
-    assert own.reason == "Conference"
+    assert own.deadline_reason == "Conference"
     row = AuditLog.objects.filter(action=AuditAction.TASK_DEADLINE_SET).latest("id")
     assert row.metadata["batch"] == "task_deadline_shift"
     assert row.metadata["previous_deadline"] == old_own.isoformat()
@@ -695,9 +704,12 @@ def test_lead_sets_only_an_individual_start_date(client, pm_user, other_user):
     assert task.deadline_for(bob) == task.deadline
     content = response.content.decode()
     assert 'data-member-start="own"' in content
-    assert 'data-member-deadline="task"' in content
-    # Only their start differs from the task's, so only it is shown.
+    # Under the name, only the start: their deadline is the task's.
     assert f">Starts {timezone.localtime(entry.start_date):%b %-d}</span>" in content
+    assert "data-member-dates" not in content
+    assert f"{timezone.localtime(entry.start_date):%b %-d, %Y}" in content
+    assert "Change start date" in content
+    assert "Set custom due date" in content
 
 
 @pytest.mark.django_db
@@ -792,7 +804,7 @@ def test_set_dates_for_all_not_done_leaves_empty_dates_as_they_are(
     bo_entry = AssigneeDeadline.objects.get(member=bo)
     assert ari_entry.deadline is None and ari_entry.start_date is not None
     assert bo_entry.deadline == bo_deadline and bo_entry.start_date is not None
-    assert bo_entry.reason == "Ill"
+    assert bo_entry.deadline_reason == "Ill"
 
 
 @pytest.mark.django_db
