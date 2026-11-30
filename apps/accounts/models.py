@@ -95,6 +95,10 @@ class User(AbstractUser):
     # Sent the moment someone tags this person in a task comment (@Name).
     # On by default for the same reason: a tag is a direct request for them.
     email_comment_mention = models.BooleanField(default=True)
+    # Sent when a Lead reminds this person of a part they have not marked
+    # done, or of parts waiting for their review. On by default: a reminder
+    # is a Lead asking them directly. The in-app reminder is always created.
+    email_reminders = models.BooleanField(default=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

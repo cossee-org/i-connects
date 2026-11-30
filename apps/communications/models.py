@@ -31,6 +31,8 @@ class EmailKind(models.TextChoices):
     MAILING_LIST = "mailing_list", "Mailing list message"
     ANNOUNCEMENT = "announcement", "Announcement"
     DIGEST = "digest", "Activity digest"
+    PART_REMINDER = "part_reminder", "Reminder: part not done"
+    REVIEW_REMINDER = "review_reminder", "Reminder: review"
 
 
 # Kinds i-CONNECTS sends on its own, with no member behind them.

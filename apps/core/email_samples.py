@@ -173,6 +173,28 @@ def _samples() -> dict[str, dict]:
         },
         "announcement": {"announcement": announcement, "project": None},
         "overdue_reminder": {"user": member, "overdue_tasks": [counts, report]},
+        "part_reminder": {
+            "user": member,
+            "sent_by": lead,
+            "sender_name": lead.name,
+            "task": photos,
+            "project": project,
+            "deadline": photos.deadline,
+            "note": "The museum needs the photos by Friday. Shout if you're stuck.",
+            "assignees": [],
+            "url": task_url(photos),
+        },
+        "review_reminder": {
+            "user": member,
+            "sent_by": lead,
+            "sender_name": lead.name,
+            "task": photos,
+            "project": project,
+            "deadline": None,
+            "note": "",
+            "assignees": ["Sam Patel", "Field team"],
+            "url": task_url(photos),
+        },
     }
 
 

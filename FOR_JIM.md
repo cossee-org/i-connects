@@ -298,6 +298,39 @@ thing to fold into Communication when it grows content. It is still at
 `/projects/<id>/mailing-list/` and unlinked from the tab strip, so it is
 reachable only by URL today.
 
+### 21. Reminders from a Lead
+On an open task, a Lead can remind people, in-app and by email, from the
+Completion section:
+
+- **Remind all not done (N)**, beside the Verify buttons, reminds every
+  assignee who hasn't marked their part done. **Remind reviewers (N)**, on a
+  task under review, reminds every current reviewer while parts marked done
+  are waiting for a review (reviewers belong to the task, not to a part, so
+  each is reminded of every waiting part except their own).
+- **One person at a time**: a **Remind** link under the Done column on each
+  assignee not done, and beside each reviewer's name.
+- Each opens one dialog listing everyone who can be reminded, ticked as
+  chosen, with an optional note. Each person gets a notification of their
+  own and an email (Part reminder / Review reminder in the email log). The
+  email is skipped if they turned off **Email me when a Lead sends me a
+  reminder** (on by default) or if, by the time it is due, there is nothing
+  left to remind them of.
+- Nobody is reminded on a completed task, the Lead is never sent their own
+  reminder, and the same person is not reminded of the same thing on the
+  same task twice within 60 minutes (`REMINDER_COOLDOWN_MINUTES`); the
+  dialog marks who that skips.
+- **History**: Leads see "Reminded Nov 28 by … · 2 reminders" on every row
+  and every reviewer, and a project-wide **Reminders** page (Contributors →
+  Reminders) listing each reminder with, per person, the in-app
+  notification (read or unread) and the email (sent, failed, or why not)
+  linked to the email log. Everyone else sees only their own reminders, on
+  their own row.
+
+The record (`apps/reminders`: `Reminder` per send, `ReminderRecipient` per
+person reached, with both channels) is shaped for the wider reminders work:
+`kind` and `trigger` leave room for automatic reminders (deadline coming up,
+overdue), and `task` is optional for project-wide ones.
+
 ---
 
 ## Golden-path test checklist
@@ -367,6 +400,17 @@ reachable only by URL today.
    - A project's tab strip reads … Wiki, **Survey**, **Communication**,
      Settings. Both are empty for now.
    - A non-member hitting `/projects/<id>/communications/` gets a 403.
+9. **Reminders**
+   - As a lead, open a task with some assignees not done and a reviewer.
+     Click **Remind all not done**, add a note, send: each of them has a
+     notification and an email (see the Email log), and their row says
+     "Reminded … by" you.
+   - Open the dialog again straight away: it marks them as reminded less
+     than 60 minutes ago, and sending reminds nobody.
+   - Mark a part done, then use **Remind** beside a reviewer's name.
+   - Sign in as a reminded assignee: their own row shows the reminder;
+     another member sees none of it. Close the task: the Remind buttons go.
+   - Contributors → **Reminders** lists every reminder and each email's fate.
 
 
 ---

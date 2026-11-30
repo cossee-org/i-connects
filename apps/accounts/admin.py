@@ -39,6 +39,7 @@ class UserAdmin(BaseUserAdmin):
                     "email_task_assigned",
                     "email_review_assigned",
                     "email_comment_mention",
+                    "email_reminders",
                     "email_confirmed_at",
                 )
             },

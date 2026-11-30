@@ -321,6 +321,7 @@ class ProfileForm(forms.ModelForm):
             "email_task_assigned",
             "email_review_assigned",
             "email_comment_mention",
+            "email_reminders",
         ]
         labels = {
             "given_name": "Given name",
@@ -335,6 +336,7 @@ class ProfileForm(forms.ModelForm):
             "email_task_assigned": "Email me when I'm assigned a task",
             "email_review_assigned": "Email me when I'm assigned as a reviewer",
             "email_comment_mention": "Email me when I'm mentioned in a comment",
+            "email_reminders": "Email me when a Lead sends me a reminder",
         }
         widgets = {
             "given_name": forms.TextInput(attrs={"class": "input input-bordered w-full"}),
@@ -367,6 +369,9 @@ class ProfileForm(forms.ModelForm):
                 attrs={"class": "toggle toggle-sm toggle-primary"}
             ),
             "email_comment_mention": forms.CheckboxInput(
+                attrs={"class": "toggle toggle-sm toggle-primary"}
+            ),
+            "email_reminders": forms.CheckboxInput(
                 attrs={"class": "toggle toggle-sm toggle-primary"}
             ),
         }

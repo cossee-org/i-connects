@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+
+{% block title %}Reminders &mdash; {{ project.name }}{% endblock %}
+
+{% block page_header %}
+  <header class="mb-6">
+    {% include "_components/project_header.html" %}
+  </header>
+{% endblock %}
+
+{% block content %}
+{% comment %}
+  Every reminder sent on the project, newest first — Leads only
+  (apps.reminders.views.ProjectReminderListView). Each row is one send; under
+  Sent to, each person it reached with both channels: In-app (read or not)
+  and Email (sent, failed, or not emailed and why), linking to the email in
+  the project's email log. Laid out like the email log.
+{% endcomment %}
+<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+  <a href="{% url 'projects:members' pk=project.pk %}"
+     class="btn btn-sm btn-ghost text-brand-navy">&larr; All contributors</a>
+</div>
+
+<div class="flex items-center gap-3 mb-6">
+  <h2 class="text-lg font-semibold text-brand-navy">Reminders</h2>
+  <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-semibold bg-brand-navy/10 text-brand-navy">{{ paginator.count }}</span>
+  {% include "_components/info_popover.html" with label="Reminders" body="The reminders Leads sent on this project's tasks, newest first: to assignees who hadn't marked their part done, and to reviewers while parts waited for a review. Each person got a notification in i-CONNECTS and an email, unless they turned reminder emails off; an email is also left out when, by the time it was due, there was nothing left to remind them of. Each person sees their own reminders on the task. Only Leads can see this page." %}
+</div>
+
+<nav class="flex flex-wrap gap-2 mb-6" aria-label="Filter reminders">
+  {% for value, label in kind_options %}
+    <a href="{% url 'reminders:project' project_pk=project.pk %}{% if value %}?kind={{ value }}{% endif %}"
+       class="btn btn-sm {% if selected_kind == value %}btn-active{% else %}btn-ghost{% endif %}"
+       {% if selected_kind == value %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+
+{% if reminders %}
+  <div class="brand-card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <thead class="bg-brand-lighter text-brand-navy">
+          <tr>
+            <th scope="col">Sent</th>
+            <th scope="col">Task</th>
+            <th scope="col">Reminder</th>
+            <th scope="col">Sent by</th>
+            <th scope="col">Sent to</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for reminder in reminders %}
+            <tr class="align-top" data-reminder="{{ reminder.pk }}">
+              <td class="whitespace-nowrap">
+                {% include "_components/local_time.html" with at=reminder.created_at css="text-xs text-brand-text/70" %}
+              </td>
+              <td class="text-sm">
+                {% if reminder.task %}
+                  <a href="{% url 'tasks:detail' project_pk=project.pk pk=reminder.task.pk %}"
+                     class="font-medium text-brand-navy hover:text-brand-coral">{{ reminder.task.name }}</a>
+                {% else %}
+                  <span class="text-brand-text/60">&mdash;</span>
+                {% endif %}
+              </td>
+              <td class="text-xs text-brand-text/80">
+                <span class="block">{{ reminder.get_kind_display }}</span>
+                <span class="block text-brand-text/60">{% if reminder.audience == "all" %}To everyone{% else %}To chosen people{% endif %}</span>
+                {% if reminder.note %}<p class="mt-1 italic whitespace-pre-line" data-reminder-note>&ldquo;{{ reminder.note }}&rdquo;</p>{% endif %}
+              </td>
+              <td class="text-sm">
+                {% if reminder.sent_by %}{{ reminder.sent_by.display_name }}{% elif reminder.trigger == "automatic" %}<span class="text-brand-text/60">Automatic</span>{% else %}<span class="text-brand-text/60">A former member</span>{% endif %}
+              </td>
+              <td class="text-sm">
+                <ul class="flex flex-col gap-1.5">
+                  {% for r in reminder.recipients.all %}
+                    <li data-reminder-recipient="{{ r.pk }}">
+                      <span class="font-medium text-brand-navy">{% if r.user %}{{ r.user.name|default:r.user.email }}{% else %}A former member{% endif %}</span>
+                      {% if r.member and r.member.name %}<span class="text-xs text-brand-text/60">({{ r.member.name }})</span>{% endif %}
+                      <span class="block text-xs text-brand-text/70">
+                        In-app: {% if r.notification %}{% if r.notification.read %}read{% else %}unread{% endif %}{% else %}deleted{% endif %}
+                        &middot;
+                        Email:
+                        {% if r.email_status == "failed" %}
+                          <span class="text-error font-medium" data-reminder-email="failed">{{ r.get_email_status_display }}</span>
+                        {% else %}
+                          <span data-reminder-email="{{ r.email_status }}">{{ r.get_email_status_display }}</span>
+                        {% endif %}
+                        {% if r.email_log %}
+                          &middot; <a href="{% url 'communications:email_detail' project_pk=project.pk pk=r.email_log.pk %}"
+                                      class="text-brand-navy underline hover:text-brand-coral">View email<span class="sr-only"> to {{ r.email_log.to_email }}</span></a>
+                        {% endif %}
+                      </span>
+                    </li>
+                  {% endfor %}
+                </ul>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if is_paginated %}
+    <nav class="join mt-8 flex justify-center" aria-label="Reminder pages">
+      {% if page_obj.has_previous %}
+        <a class="join-item btn btn-sm" href="?{% if selected_kind %}kind={{ selected_kind }}&amp;{% endif %}page={{ page_obj.previous_page_number }}" aria-label="Previous page">&lsaquo;</a>
+      {% endif %}
+      <span class="join-item btn btn-sm btn-active" aria-current="page">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
+      {% if page_obj.has_next %}
+        <a class="join-item btn btn-sm" href="?{% if selected_kind %}kind={{ selected_kind }}&amp;{% endif %}page={{ page_obj.next_page_number }}" aria-label="Next page">&rsaquo;</a>
+      {% endif %}
+    </nav>
+  {% endif %}
+{% else %}
+  {% include "_components/empty_state.html" with title="No reminders yet" body="Reminders sent from a task's Completion section will be listed here." %}
+{% endif %}
+{% endblock %}

@@ -91,6 +91,9 @@ statement.
   all contributors.
 - **Notifications**: in-app, plus email for assignments, mentions, overdue
   reminders, and daily or weekly digests.
+- **Reminders**: a Lead reminds assignees who haven't marked their part done,
+  and reviewers while parts wait for a review, to everyone or one person at a
+  time, in-app and by email; every reminder and its delivery is recorded.
 - **Mailing list**: leads can email every member of a project, and later
   members can read the archive on the site.
 - **People and project discovery**: search everyone on the platform by name,
@@ -263,6 +266,7 @@ apps/
   wiki/            Project wiki pages and revision history
   notes/           Project notes
   notifications/   In-app and email notifications
+  reminders/       Lead reminders on tasks and the record of each one
   mailing_list/    Project announcement emails and their archive
   audit/           Append-only audit log
   roles/           Project roles

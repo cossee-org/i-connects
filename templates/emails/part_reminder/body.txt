@@ -1,0 +1,14 @@
+{% extends "emails/layouts/notification.txt" %}
+{% block heading %}{{ sender_name }} sent you a reminder{% endblock %}
+{% block content %}Hi {{ user.name|default:user.email }},
+
+{{ sender_name }}, a Lead on {{ project.name }}, reminded you that your part of this task isn't marked done yet:
+
+- {{ task.name }} ({{ project.name }}){% if deadline %} -- your due date: {{ deadline|date:"M j, Y g:i A T" }}{% endif %}
+  {{ url }}
+{% if note %}
+Note from {{ sender_name }}:
+
+{{ note }}
+{% endif %}
+When your part is finished, open the task and tick Done beside your name.{% endblock %}

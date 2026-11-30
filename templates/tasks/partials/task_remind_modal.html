@@ -1,0 +1,114 @@
+{% comment %}
+  The Lead's reminder dialog, in the app's standard modal: a daisyUI
+  <dialog> with a navy title (what the reminder does behind an (i) beside
+  it), Cancel and a coral primary action, and a click-outside backdrop that
+  closes it (the same shape as task_verify_batch_modal.html).
+
+  One dialog serves the whole status block. It opens on an ``open-remind``
+  window event, whose detail fills it in:
+
+    audience  "assignees" for parts not marked done, "reviewers" for parts
+              waiting for a review
+    scope     "all" ticks everyone the reminder can reach; "individual"
+              ticks only ``member``
+    member    the ProjectMember id to tick (scope "individual")
+
+  Everyone who can be reminded is listed, so the Lead can tick more or fewer
+  people before sending. Someone reminded within the cooldown is listed but
+  says so: sending skips them. Each person ticked gets an in-app
+  notification and an email (unless they turned reminder emails off).
+
+  Send posts to tasks:remind and swaps #task-status-block, which this
+  dialog sits inside, so the swap closes it. A refusal (nobody ticked, a
+  note too long) comes back as a 400 whose text is shown above the buttons.
+
+  Expects ``task``, ``assignee_states``, ``reviewer_states``,
+  ``reminder_cooldown_minutes`` and ``reminder_note_limit``.
+{% endcomment %}
+{% load task_tags %}
+<dialog id="remind-modal-{{ task.pk }}" class="modal"
+        aria-labelledby="remind-modal-title-{{ task.pk }}"
+        data-remind-modal
+        x-data="{ audience: 'assignees', scope: 'all', member: '', error: '' }"
+        @open-remind.window="audience = $event.detail.audience; scope = $event.detail.scope; member = String($event.detail.member || ''); error = ''; $el.querySelectorAll('input[name=members]').forEach(box => { box.checked = box.dataset.audience === audience && (scope === 'all' || box.value === member); }); $el.showModal()">
+  <div class="modal-box">
+    {# What it does, behind an (i) beside the title. #}
+    <div class="relative flex items-center gap-1.5">
+      <h3 id="remind-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
+        <span x-show="audience === 'assignees'">Remind to finish their part</span>
+        <span x-show="audience === 'reviewers'" x-cloak>Remind to review</span>
+      </h3>
+      {% infobox "About this reminder" %}<span x-show="audience === 'assignees'">These assignees haven't marked their part done yet.</span><span x-show="audience === 'reviewers'" x-cloak>Parts are marked done and waiting for a review. Any of the task's reviewers can review them.</span> Each person you tick gets a notification in i-CONNECTS and an email, unless they've turned reminder emails off.{% endinfobox %}
+    </div>
+    <form method="post"
+          action="{% url 'tasks:remind' pk=task.pk %}"
+          hx-post="{% url 'tasks:remind' pk=task.pk %}"
+          hx-vals='{"pane_mode": "1"}'
+          hx-target="#task-status-block"
+          hx-swap="outerHTML"
+          @htmx:response-error.camel="error = $event.detail.xhr.responseText"
+          class="mt-3 flex flex-col gap-3">
+      {% csrf_token %}
+      <input type="hidden" name="audience" :value="audience">
+      <input type="hidden" name="scope" :value="scope">
+      <fieldset x-show="audience === 'assignees'">
+        <legend class="sr-only">Assignees to remind</legend>
+        <ul class="flex flex-col gap-1.5 text-sm text-brand-navy" data-remind-members="assignees">
+          {% for s in assignee_states %}
+            {% if s.remindable %}
+              <li>
+                <label class="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" name="members" value="{{ s.member.pk }}"
+                         class="checkbox checkbox-sm mt-0.5" data-audience="assignees"
+                         :disabled="audience !== 'assignees'">
+                  <span>
+                    <span class="font-medium">{{ s.member.display_name }}</span>
+                    {% include "tasks/partials/task_reminder_history.html" with summary=s.reminders cooling=s.remind_cooling cooldown=reminder_cooldown_minutes %}
+                  </span>
+                </label>
+              </li>
+            {% endif %}
+          {% endfor %}
+        </ul>
+      </fieldset>
+      <fieldset x-show="audience === 'reviewers'" x-cloak>
+        <legend class="sr-only">Reviewers to remind</legend>
+        <ul class="flex flex-col gap-1.5 text-sm text-brand-navy" data-remind-members="reviewers">
+          {% for r in reviewer_states %}
+            {% if r.remindable %}
+              <li>
+                <label class="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" name="members" value="{{ r.member.pk }}"
+                         class="checkbox checkbox-sm mt-0.5" data-audience="reviewers"
+                         :disabled="audience !== 'reviewers'">
+                  <span>
+                    <span class="font-medium">{{ r.member.display_name }}</span>
+                    <span class="block text-xs text-brand-text/60">Waiting: {{ r.waiting_for|join:", " }}</span>
+                    {% include "tasks/partials/task_reminder_history.html" with summary=r.reminders cooling=r.remind_cooling cooldown=reminder_cooldown_minutes %}
+                  </span>
+                </label>
+              </li>
+            {% endif %}
+          {% endfor %}
+        </ul>
+      </fieldset>
+      <div>
+        <label for="remind-note-{{ task.pk }}" class="text-sm font-medium text-brand-navy">Note <span class="font-normal text-brand-text/60">(optional)</span></label>
+        <textarea id="remind-note-{{ task.pk }}" name="note" rows="3"
+                  maxlength="{{ reminder_note_limit }}"
+                  class="textarea textarea-bordered textarea-sm w-full mt-1"
+                  placeholder="Added to the notification and the email"></textarea>
+      </div>
+      <p class="text-sm text-error" x-show="error" x-text="error" x-cloak role="alert" data-remind-error></p>
+      <div class="flex gap-2 justify-end">
+        <button type="button" class="btn btn-ghost"
+                onclick="document.getElementById('remind-modal-{{ task.pk }}').close()">Cancel</button>
+        <button type="submit" class="btn bg-brand-coral hover:bg-brand-coral/90 text-white border-0"
+                data-remind-submit>Send reminder</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button>close</button>
+  </form>
+</dialog>

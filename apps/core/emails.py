@@ -111,7 +111,9 @@ def build_message(
     return message
 
 
-def _dispatch(message, *, kind, project, triggered_by, fail_silently) -> None:
+def _dispatch(
+    message, *, kind, project, triggered_by, fail_silently, logs=None
+) -> None:
     if kind is None:
         message.send(fail_silently=fail_silently)
         return
@@ -124,6 +126,7 @@ def _dispatch(message, *, kind, project, triggered_by, fail_silently) -> None:
         project=project,
         triggered_by=triggered_by,
         fail_silently=fail_silently,
+        logs=logs,
     )
 
 
@@ -137,6 +140,7 @@ def send_email(
     project=None,
     triggered_by=None,
     fail_silently: bool = False,
+    logs: list | None = None,
 ) -> None:
     """Render ``templates/emails/<name>/`` and send it to ``to``.
 
@@ -145,6 +149,7 @@ def send_email(
     the email log, with the ``project`` it is about if there is one and the
     member whose action sent it (``triggered_by``) if any. Without ``kind``
     the email is sent unlogged, which is right for account emails only.
+    ``logs`` collects the ``EmailLog`` rows written (see ``send_logged``).
     """
     message = build_message(render_email(name, context), to, reply_to=reply_to)
     _dispatch(
@@ -153,4 +158,5 @@ def send_email(
         project=project,
         triggered_by=triggered_by,
         fail_silently=fail_silently,
+        logs=logs,
     )

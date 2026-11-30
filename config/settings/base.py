@@ -81,6 +81,7 @@ LOCAL_APPS = [
     "apps.audit",
     "apps.mailing_list",
     "apps.integrations",
+    "apps.reminders",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -292,6 +293,11 @@ ZULIP_ALLOWED_HOST_SUFFIXES = tuple(
     for h in (env("ZULIP_ALLOWED_HOSTS", "zulipchat.com") or "").split(",")
     if h.strip()
 )
+# A Lead's reminder to one member about one task is not sent again within
+# this many minutes: it stops a double click, and a reminder repeated before
+# anyone could act on it.
+REMINDER_COOLDOWN_MINUTES = int(env("REMINDER_COOLDOWN_MINUTES", "60") or 60)
+
 # The daily deadline reminder lists tasks due within this many days.
 ZULIP_DEADLINE_WINDOW_DAYS = int(env("ZULIP_DEADLINE_WINDOW_DAYS", "3") or 3)
 

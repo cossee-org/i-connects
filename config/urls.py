@@ -35,6 +35,7 @@ urlpatterns = [
     path("", include("apps.contributions.urls")),
     path("", include("apps.audit.urls")),
     path("", include("apps.mailing_list.urls")),
+    path("", include("apps.reminders.urls")),
 ]
 
 if settings.DEBUG:
