@@ -510,3 +510,91 @@ def test_the_task_page_carries_the_dialog(client, setup):
     html = response.content.decode()
     assert "data-set-part-reviewers" in html
     assert "data-member-reviewers-modal" in html
+
+
+# ---------------------------------------------------------------------------
+# Saying why a review is not allowed
+# ---------------------------------------------------------------------------
+
+
+def _blocked_box(html, setup, part):
+    """The Reviewed box of ``part``'s row, as rendered."""
+    row = html[html.index(f'data-assignee-row="{setup["members"][part].pk}"'):]
+    cell = row[row.index("data-review-cell"):]
+    return cell[: cell.index(">", cell.index("<input")) + 1]
+
+
+@pytest.mark.django_db
+def test_an_unassigned_reviewer_is_told_who_reviews_the_part(client, setup):
+    _assign(setup, "bob", "rita")
+    client.force_login(setup["users"]["ray"])
+    html = _status_block(client, setup).content.decode()
+
+    box = _blocked_box(html, setup, "bob")
+    assert "data-review-not-allowed" in box
+    assert "disabled" not in box.replace("aria-disabled", "")
+    assert (
+        "You can&#x27;t review Bob&#x27;s part. A Lead assigned it to Rita, and "
+        "only that reviewer or a Lead can review it."
+    ) in box
+    # The notice the click fills in is on the page.
+    assert "data-review-notice" in html
+    # Cara's part is theirs to review: a live box, no message.
+    assert "data-review-not-allowed" not in _blocked_box(html, setup, "cara")
+
+
+@pytest.mark.django_db
+def test_the_message_names_every_assigned_reviewer(client, setup):
+    m = setup["members"]
+    sam = _user("sam@test.com", "Sam")
+    member = ProjectMember.objects.create(project=setup["project"])
+    member.users.add(sam)
+    setup["task"].reviewers.add(member)
+    set_part_reviewers(
+        task=setup["task"], member=m["bob"], reviewers=[m["rita"], m["ray"]],
+        lead=setup["lead"],
+    )
+    client.force_login(sam)
+    box = _blocked_box(_status_block(client, setup).content.decode(), setup, "bob")
+    assert "assigned it to Ray and Rita, and only they or a Lead" in box
+
+
+@pytest.mark.django_db
+def test_a_member_who_is_no_reviewer_is_told_why(client, setup):
+    client.force_login(setup["users"]["cara"])
+    box = _blocked_box(_status_block(client, setup).content.decode(), setup, "bob")
+    assert "data-review-not-allowed" in box
+    assert "Only the task&#x27;s reviewers and Leads can review it." in box
+
+
+@pytest.mark.django_db
+def test_no_message_where_there_is_nothing_to_review(client, setup):
+    """A part already reviewed, or not done, gets the plain read-only box."""
+    _assign(setup, "bob", "rita")
+    mark_reviewed(task_log=setup["logs"]["bob"], reviewer=setup["members"]["rita"])
+    client.force_login(setup["users"]["ray"])
+    html = _status_block(client, setup).content.decode()
+    assert "data-review-not-allowed" not in _blocked_box(html, setup, "bob")
+
+
+@pytest.mark.django_db
+def test_the_refusal_names_the_assigned_reviewers(client, setup):
+    _assign(setup, "bob", "rita")
+    client.force_login(setup["users"]["ray"])
+    response = _review(client, setup, "bob")
+    assert response.status_code == 403
+    assert response.content.decode() == (
+        "You can't review Bob's part. A Lead assigned it to Rita, and only "
+        "that reviewer or a Lead can review it."
+    )
+
+
+@pytest.mark.django_db
+def test_a_live_box_shows_a_refusal_it_gets(client, setup):
+    """A page loaded before a Lead assigned the part elsewhere still has a
+    live box; the refusal it then gets is shown, not dropped."""
+    client.force_login(setup["users"]["ray"])
+    box = _blocked_box(_status_block(client, setup).content.decode(), setup, "bob")
+    assert "hx-post" in box
+    assert "@htmx:response-error.camel" in box
+    assert "review-not-allowed" in box

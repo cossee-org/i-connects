@@ -1384,9 +1384,26 @@ _REVIEW_LOCKED_MESSAGE = (
     "locked. A Lead has to re-open the task before it can be withdrawn."
 )
 
-_PART_REVIEWERS_MESSAGE = (
-    "A Lead assigned other reviewers to this part. Only they can review it."
-)
+def review_refusal(*, assignee, part_reviewers) -> str:
+    """Why the viewer cannot review ``assignee``'s part, as the completion
+    table shows it when they click its Reviewed box and the review endpoint
+    says it when it refuses them.
+
+    ``part_reviewers`` are the reviewers a Lead assigned to the part (empty:
+    the part is open to every one of the task's reviewers).
+    """
+    whose = f"{assignee.display_name}'s part"
+    if part_reviewers:
+        names = _names(part_reviewers)
+        they = "they" if len(part_reviewers) > 1 else "that reviewer"
+        return (
+            f"You can't review {whose}. A Lead assigned it to {names}, and only "
+            f"{they} or a Lead can review it."
+        )
+    return (
+        f"You can't review {whose}. Only the task's reviewers and Leads can "
+        "review it."
+    )
 
 
 def _marks_locked(task) -> bool:
@@ -1731,6 +1748,23 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 or (project_member is not None and project_member.pk in assigned_reviewer_ids)
             )
         )
+        # Why the viewer cannot review a part waiting on a review, said when
+        # they click its Reviewed box: someone else's part to review, or not
+        # a reviewer on the task at all. Empty when they can review it, or
+        # when there is nothing to review (not done, reviewed, or closed to
+        # review on a completed task — which has a notice of its own).
+        review_blocked = ""
+        if (
+            needs_review
+            and not viewer_reviews_part
+            and log is not None
+            and log.status == TaskStatus.COMPLETED
+            and not log.is_reviewed
+            and not closed_review
+        ):
+            review_blocked = review_refusal(
+                assignee=member, part_reviewers=assigned_reviewers
+            )
         # The person the name stands for: the same user display_name reads
         # (the first by name), whose public profile the name links to. None
         # for a membership with no user.
@@ -1748,6 +1782,8 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # on a completed task only for a part marked after it, and
                 # to a reviewer only on a part they may review.
                 "can_review": viewer_reviews_part and not closed_review,
+                # Why not, when the viewer cannot (see review_blocked above).
+                "review_blocked": review_blocked,
                 # The reviewers a Lead assigned to this part (empty: any
                 # reviewer may review it), and whether the viewer may change
                 # them (a Lead, on a task under review).
@@ -2557,7 +2593,17 @@ class TaskLogReviewView(LoginRequiredMixin, TaskMemberAccessMixin, View):
                 self.project_member, log.assigned_to_id,
                 is_lead=self.is_project_manager,
             ):
-                return HttpResponseForbidden(_PART_REVIEWERS_MESSAGE)
+                return HttpResponseForbidden(
+                    review_refusal(
+                        assignee=log.assigned_to,
+                        part_reviewers=sorted(
+                            self.task.reviewers.filter(
+                                pk__in=self.task.part_reviewer_ids(log.assigned_to_id)
+                            ),
+                            key=lambda r: r.display_name.lower(),
+                        ),
+                    )
+                )
             # Reviewing someone who has since been taken off the task would
             # write a verdict the matrix no longer has a row for.
             if not self.task.assigned_members.filter(pk=log.assigned_to_id).exists():

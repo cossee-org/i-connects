@@ -18,6 +18,13 @@
   Likewise, a part marked done before the task was completed and left
   unreviewed takes no review any more (``s.review_closed``): its box is
   locked, unticked. Only parts marked after completion can be reviewed.
+
+  A part waiting on a review the viewer may not give — a Lead assigned it to
+  other reviewers, or the viewer is not a reviewer on the task — keeps a
+  clickable box that never toggles: a click shows why
+  (``s.review_blocked``) in the card's review notice
+  (task_status_block.html). A tick the endpoint refuses all the same says
+  its refusal there too.
 {% endcomment %}
 {% if s.review_locked %}
   <input type="checkbox" class="completion-tick completion-tick-review" checked
@@ -49,13 +56,26 @@
   {% endif %}
 {% elif s.awaiting_review and s.log and s.can_review %}
   {# Ticking marks it straight away; Add comment appears under it after. #}
+  {# Refused anyway (the page is out of date: say a Lead has since assigned #}
+  {# the part to other reviewers), the box unticks and the reason shows.   #}
   <input type="checkbox" class="completion-tick completion-tick-review"
          hx-post="{% url 'tasks:review_log' pk=task.pk log_pk=s.log.pk %}"
          hx-vals='{"reviewed": "1", "pane_mode": "1"}'
          hx-target="#task-status-block"
          hx-swap="outerHTML"
+         @htmx:response-error.camel="$el.checked = false; $dispatch('review-not-allowed', $event.detail.xhr.responseText)"
          aria-label="Mark {% if s.is_viewer %}your{% else %}{{ s.member.display_name }}'s{% endif %} part reviewed"
          title="Tick to mark reviewed">
+{% elif s.awaiting_review and s.log and s.review_blocked %}
+  {# Waiting on a review the viewer may not give: clickable, but a click   #}
+  {# only says why (s.review_blocked) in the card's review notice.         #}
+  <input type="checkbox" class="completion-tick completion-tick-review"
+         aria-disabled="true" data-review-not-allowed
+         data-message="{{ s.review_blocked }}"
+         aria-describedby="task-review-notice-{{ task.pk }}"
+         aria-label="{{ s.member.display_name }}: awaiting review (you can't review it)"
+         title="{{ s.review_blocked }}"
+         @click.prevent="$dispatch('review-not-allowed', $el.dataset.message)">
 {% else %}
   <input type="checkbox" class="completion-tick completion-tick-review" disabled
          aria-label="{{ s.member.display_name }}: {% if s.done %}awaiting review{% else %}not reviewed{% endif %}"
