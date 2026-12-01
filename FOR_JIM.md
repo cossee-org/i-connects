@@ -305,8 +305,9 @@ Completion section:
 - **Remind all not done (N)**, beside the Verify buttons, reminds every
   assignee who hasn't marked their part done. **Remind reviewers (N)**, on a
   task under review, reminds every current reviewer while parts marked done
-  are waiting for a review (reviewers belong to the task, not to a part, so
-  each is reminded of every waiting part except their own).
+  are waiting for a review (each is reminded of the waiting parts they may
+  review, never their own; see item 22 for parts assigned to particular
+  reviewers).
 - **One person at a time**: a **Remind** link under the Done column on each
   assignee not done, and beside each reviewer's name.
 - Each opens one dialog listing everyone who can be reminded, ticked as
@@ -330,6 +331,27 @@ The record (`apps/reminders`: `Reminder` per send, `ReminderRecipient` per
 person reached, with both channels) is shaped for the wider reminders work:
 `kind` and `trigger` leave room for automatic reminders (deadline coming up,
 overdue), and `task` is optional for project-wide ones.
+
+### 22. Reviewers for a particular assignee's part
+On a task under review, a Lead can choose which of the task's reviewers
+review a given assignee's part: expand the person's row in the Completion
+section and use **Assign reviewers** (**Change reviewers** once set) beside
+**Reviewers**. One or several can be chosen.
+
+- **Only the chosen reviewers, and Leads, can review that part.** A part
+  with nobody chosen stays open to every reviewer on the task, as before.
+  The row shows "Reviewer: …" under the person's name for everyone.
+- Anyone else who clicks that part's Reviewed box is told why it can't be
+  ticked ("A Lead assigned it to Rita, and only that reviewer or a Lead can
+  review it"); a member who is no reviewer at all is told that only the
+  task's reviewers and Leads review.
+- The **To review** tab and dashboard, **Remind reviewers**, and the
+  "assigned as Reviewer" email follow the same rule. Newly chosen reviewers
+  get a notification and that email; each change is in the audit log.
+- Taking the assignee off the task, or the reviewer off its reviewers,
+  drops the choice (unticking Require review clears them all). A part whose
+  last chosen reviewer goes is open to every reviewer again.
+- A review already given stays, and whoever gave it can still withdraw it.
 
 ---
 
@@ -411,6 +433,14 @@ overdue), and `task` is optional for project-wide ones.
    - Sign in as a reminded assignee: their own row shows the reminder;
      another member sees none of it. Close the task: the Remind buttons go.
    - Contributors → **Reminders** lists every reminder and each email's fate.
+10. **Reviewers for a part**
+   - As a lead, on a task with two assignees done and two reviewers, expand
+     one assignee's row and **Assign reviewers**: pick one reviewer, save.
+     The row shows "Reviewer: …".
+   - Sign in as the other reviewer: that part's Reviewed box doesn't tick,
+     and clicking it says who reviews it; the other part reviews as usual.
+     Their **To review** tab no longer lists that part.
+   - Sign in as the chosen reviewer: the part reviews as before.
 
 
 ---
