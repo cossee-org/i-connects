@@ -175,6 +175,11 @@ urlpatterns = [
         views.TaskMemberContributionTypeView.as_view(),
         name="member_type",
     ),
+    path(
+        "tasks/<int:pk>/member-reviewers/",
+        views.TaskMemberReviewersView.as_view(),
+        name="member_reviewers",
+    ),
     # Board columns
     path(
         "projects/<int:project_pk>/boards/",

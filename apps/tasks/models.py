@@ -141,9 +141,17 @@ class TaskQuerySet(models.QuerySet):
             assigned_to__assigned_tasks=OuterRef("pk"),
             status=TaskStatus.COMPLETED,
         ).filter(~Exists(newer_log))
+        # A part a Lead assigned reviewers to waits only on them; one with no
+        # assigned reviewers waits on every reviewer (``AssigneeReviewer``,
+        # ``Task.may_review_part``).
+        part_rows = AssigneeReviewer.objects.filter(
+            task=OuterRef("task"), member=OuterRef("assigned_to")
+        )
         to_review = done_parts.filter(
             reviewed_at__isnull=True,
             task__reviewers__users=user,
+        ).filter(
+            ~Exists(part_rows) | Exists(part_rows.filter(reviewer__users=user))
         ).filter(
             ~Q(task__status=TaskStatus.COMPLETED)
             | Q(
@@ -645,6 +653,48 @@ class Task(models.Model):
             return False
         return self.reviewers.filter(pk=member.pk).exists()
 
+    def part_reviewers_by_member(self) -> dict[int, set[int]]:
+        """``{assignee id: {reviewer id, ...}}`` for every part a Lead
+        assigned reviewers to (``AssigneeReviewer``). A part missing from
+        the map is open to all the task's reviewers.
+
+        Reads ``assignee_reviewers.all()``, so a prefetch serves it.
+        """
+        result: dict[int, set[int]] = {}
+        for row in self.assignee_reviewers.all():
+            result.setdefault(row.member_id, set()).add(row.reviewer_id)
+        return result
+
+    def part_reviewer_ids(self, assignee) -> set[int]:
+        """The reviewers a Lead assigned to ``assignee``'s part, as
+        ``ProjectMember`` ids. Empty when none were: the part is then open to
+        every one of the task's reviewers."""
+        if assignee is None:
+            return set()
+        assignee_id = getattr(assignee, "pk", assignee)
+        return self.part_reviewers_by_member().get(assignee_id, set())
+
+    def may_review_part(self, member, assignee, *, is_lead: bool = False) -> bool:
+        """True when ``member`` may review ``assignee``'s part of this task.
+
+        Nobody reviews on a task that asks for no review. Otherwise a Lead
+        (``is_lead``) reviews any part; a reviewer reviews a part a Lead
+        assigned them to, and any part a Lead assigned nobody to. A reviewer
+        the Lead did not assign to a part cannot review it.
+
+        The single statement of the rule: the review endpoint and the
+        status block ask it here, and ``TaskQuerySet.with_waiting_on`` and
+        ``apps.reminders.services.remindable_reviewers`` say the same.
+        """
+        if not self.needs_review:
+            return False
+        if is_lead:
+            return True
+        if not self.is_reviewer(member):
+            return False
+        assigned = self.part_reviewer_ids(assignee)
+        return not assigned or member.pk in assigned
+
 
 class TaskLog(models.Model):
     """Audit trail of task assignment and completion events."""
@@ -975,6 +1025,65 @@ class AssigneeContributionType(models.Model):
         return (
             f"Contribution type {self.contribution_type} for member "
             f"{self.member_id} on task {self.task_id}"
+        )
+
+
+class AssigneeReviewer(models.Model):
+    """One reviewer a Lead assigned to one assignee's part of a task.
+
+    A part with any of these rows may be reviewed only by the reviewers they
+    name (and by Leads, who review any part); a part with none is open to
+    every one of the task's reviewers, as before. The reviewers named here
+    are always drawn from the task's own ``reviewers``, which stay the
+    task's single list of reviewers and what puts it under review at all
+    (``Task.needs_review``).
+
+    The rows belong to the assignment on both sides: taking the assignee off
+    the task, or the reviewer off its reviewers, deletes them
+    (``apps.tasks.signals``). A part whose last assigned reviewer goes falls
+    back to being open to every reviewer. A review already given stands
+    whatever happens here: these rows decide who may review next, not who
+    did.
+    """
+
+    task = models.ForeignKey(
+        Task, on_delete=models.CASCADE, related_name="assignee_reviewers"
+    )
+    member = models.ForeignKey(
+        "projects.ProjectMember",
+        on_delete=models.CASCADE,
+        related_name="part_reviewer_rows",
+        help_text="The assignee whose part this reviewer reviews.",
+    )
+    reviewer = models.ForeignKey(
+        "projects.ProjectMember",
+        on_delete=models.CASCADE,
+        related_name="assigned_part_reviews",
+        help_text="The reviewer assigned to the part. One of the task's reviewers.",
+    )
+    set_by = models.ForeignKey(
+        "projects.ProjectMember",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The Lead who assigned this reviewer to the part.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["task", "member", "reviewer"],
+                name="unique_assignee_reviewer",
+            )
+        ]
+        indexes = [models.Index(fields=["reviewer"])]
+
+    def __str__(self) -> str:
+        return (
+            f"Reviewer {self.reviewer_id} for member {self.member_id}'s part "
+            f"on task {self.task_id}"
         )
 
 

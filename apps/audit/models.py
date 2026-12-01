@@ -95,6 +95,10 @@ class AuditAction(models.TextChoices):
         "task.member_type_cleared",
         "Individual contribution type removed",
     )
+    TASK_PART_REVIEWERS_SET = (
+        "task.part_reviewers_set",
+        "Reviewers assigned to a task part",
+    )
 
     # ---- Wiki ---------------------------------------------------------------
     WIKI_PAGE_CREATED = "wiki.page_created", "Wiki page created"

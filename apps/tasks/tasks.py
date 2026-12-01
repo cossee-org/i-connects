@@ -83,6 +83,19 @@ def send_task_assigned_email_task(
     )
 
 
+def _parts_reviewed_by(task, user) -> list[str]:
+    """The names of the assignees whose parts ``user`` reviews on ``task``:
+    those a Lead assigned no reviewer to, and those assigned to one of the
+    reviewer memberships ``user`` stands behind."""
+    own_member_ids = set(task.reviewers.filter(users=user).values_list("pk", flat=True))
+    assigned = task.part_reviewers_by_member()
+    return [
+        member.name or member.display_name
+        for member in task.assigned_members.order_by("id")
+        if not assigned.get(member.pk) or assigned[member.pk] & own_member_ids
+    ]
+
+
 @shared_task(name="tasks.send_review_assigned_email")
 def send_review_assigned_email_task(
     user_id: int, task_id: int, assigned_by_id: int | None = None
@@ -122,11 +135,10 @@ def send_review_assigned_email_task(
         "assigned_by": assigned_by,
         "task": task,
         "project": task.project,
-        # Whose work they will review. A team goes by its own name.
-        "assignees": [
-            member.name or member.display_name
-            for member in task.assigned_members.order_by("id")
-        ],
+        # Whose work they will review: every assignee, less the parts a
+        # Lead assigned to other reviewers only (``AssigneeReviewer``). A
+        # team goes by its own name.
+        "assignees": _parts_reviewed_by(task, user),
         "url": absolute_url(
             reverse(
                 "tasks:detail",

@@ -19,6 +19,7 @@ from apps.tasks.models import (
     ActivityEvent,
     AssigneeContributionType,
     AssigneeDeadline,
+    AssigneeReviewer,
     MAX_ATTACHMENTS,
     KanbanBoard,
     Task,
@@ -1246,6 +1247,109 @@ def _notify_member_type(
         route="tasks:detail",
         route_kwargs={"project_pk": task.project_id, "pk": task.pk},
     )
+
+
+class PartReviewersInvalid(ValueError):
+    """Raised when a part's reviewers are not all reviewers on the task."""
+
+
+@transaction.atomic
+def set_part_reviewers(
+    *,
+    task: Task,
+    member: ProjectMember,
+    reviewers: Iterable[ProjectMember],
+    lead: ProjectMember | None,
+    assigned_by=None,
+) -> set[int]:
+    """A Lead assigns ``reviewers`` to ``member``'s part of ``task``,
+    replacing whoever was assigned before. An empty ``reviewers`` opens the
+    part to every one of the task's reviewers again.
+
+    Only the reviewers assigned to a part may review it, besides Leads
+    (``Task.may_review_part``). They have to be reviewers on the task
+    already, or :class:`PartReviewersInvalid` is raised and nothing changes.
+    Callers check that ``lead`` is a Lead and ``member`` is assigned
+    (``views.TaskMemberReviewersView``).
+
+    A review already given on the part stands, whoever gave it.
+
+    Writes an audit row naming who was added and who removed, and tells the
+    reviewers newly assigned, in-app and by email (``assigned_by``, a user,
+    is left out). A no-op, with nothing written, when nothing changes.
+    Returns the part's reviewer ids as they now stand.
+    """
+    wanted = {r.pk for r in reviewers}
+    task_reviewers = set(task.reviewers.values_list("pk", flat=True))
+    if not wanted <= task_reviewers:
+        raise PartReviewersInvalid(
+            "Choose reviewers from the task's reviewers."
+        )
+    rows = AssigneeReviewer.objects.filter(task=task, member=member)
+    current = set(rows.values_list("reviewer_id", flat=True))
+    if wanted == current:
+        return current
+    added = wanted - current
+    removed = current - wanted
+    rows.filter(reviewer_id__in=removed).delete()
+    AssigneeReviewer.objects.bulk_create(
+        [
+            AssigneeReviewer(task=task, member=member, reviewer_id=pk, set_by=lead)
+            for pk in sorted(added)
+        ]
+    )
+    log_action(
+        AuditAction.TASK_PART_REVIEWERS_SET,
+        actor=(
+            assigned_by
+            if assigned_by is not None
+            else (lead.users.first() if lead is not None else None)
+        ),
+        entity=task,
+        project=task.project,
+        metadata={
+            "task_name": task.name,
+            "assignee_member_id": member.pk,
+            "reviewer_member_ids": sorted(wanted),
+            "added_member_ids": sorted(added),
+            "removed_member_ids": sorted(removed),
+        },
+    )
+    _notify_part_reviewers(
+        task=task, member=member, reviewer_ids=added, assigned_by=assigned_by
+    )
+    return wanted
+
+
+def _notify_part_reviewers(
+    *, task: Task, member: ProjectMember, reviewer_ids: Iterable[int], assigned_by=None
+) -> None:
+    """Tell reviewers they were just assigned to review ``member``'s part,
+    in-app and by email (the review-assignment email, which names the parts
+    they review)."""
+    from apps.notifications.services import create_notification
+
+    user_ids = _member_user_ids(reviewer_ids, exclude=assigned_by)
+    if not user_ids:
+        return
+    whose = member.name or member.display_name
+    create_notification(
+        users=list(user_ids),
+        title=f"Assigned to review {whose}'s part: {task.name}",
+        body=(
+            f"In project {task.project.name}. You review and sign off "
+            f"{whose}'s submission."
+        ),
+        project=task.project,
+        route="tasks:detail",
+        route_kwargs={"project_pk": task.project_id, "pk": task.pk},
+    )
+    assigned_by_id = assigned_by.pk if assigned_by is not None else None
+    for user_id in user_ids:
+        transaction.on_commit(
+            _queue_review_email(user_id, task.pk, assigned_by_id),
+            robust=True,
+        )
 
 
 class TaskDateChange:

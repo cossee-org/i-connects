@@ -59,7 +59,9 @@ statement.
 - **Per-person dates and timezones**: a task has its own start date, deadline
   and timezone, and a lead can give individual assignees their own.
 - **Peer review**: tick *Require review* on a task and its reviewers check each
-  assignee's submission before a lead signs it off.
+  assignee's submission before a lead signs it off. A lead can assign one or
+  more of the reviewers to a particular assignee's part; only they can then
+  review it, while a part with none assigned is open to every reviewer.
 - **Bulk CSV import** for seeding a board with dozens of tasks at once.
 - **Calendar feed** (iCalendar) of project milestones for Google Calendar,
   Apple Calendar or Outlook.
