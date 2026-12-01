@@ -1,0 +1,118 @@
+{% comment %}
+Show / Sort controls for one of the dashboard's lists, on that list's
+heading row. Same Alpine dropdown the Tasks and Requests pages use, a size
+down, and the Show button names the choice it is on.
+
+  {% include "projects/partials/dashboard_list_controls.html" with section="task" type_options=task_type_options current_type=task_type current_sort=task_sort %}
+
+`section` is "task" or "request": it names this list's two query
+parameters (<section>_type, <section>_sort) and keeps the element ids
+apart from the other list's. The form carries all four parameters, so
+changing one list's controls leaves the other list as it was, and it
+lands back on this list's heading rather than the top of the page.
+{% endcomment %}
+<form method="get" action="#dashboard-{{ section }}s-heading" id="filter-form-{{ section }}s" class="ml-auto flex items-center gap-2">
+  <input type="hidden" name="task_type" id="task_type-input-{{ section }}s" value="{{ task_type }}">
+  <input type="hidden" name="task_sort" id="task_sort-input-{{ section }}s" value="{{ task_sort }}">
+  <input type="hidden" name="request_type" id="request_type-input-{{ section }}s" value="{{ request_type }}">
+  <input type="hidden" name="request_sort" id="request_sort-input-{{ section }}s" value="{{ request_sort }}">
+
+  <div x-data="{
+    open: false,
+    options: [{% for value, label in type_options %}{value: '{{ value|escapejs }}', label: '{{ label|escapejs }}'}{% if not forloop.last %}, {% endif %}{% endfor %}],
+    current: '{{ current_type|escapejs }}',
+    get label() {
+      const opt = this.options.find(o => o.value === this.current);
+      return this.current && opt ? opt.label : 'Show';
+    },
+    pick(val) {
+      this.current = val;
+      document.getElementById('{{ section }}_type-input-{{ section }}s').value = val;
+      this.open = false;
+      document.getElementById('filter-form-{{ section }}s').submit();
+    }
+  }" class="relative" @keydown.escape="open = false" @click.outside="open = false">
+    <button type="button" @click="open = !open" :aria-expanded="open"
+            :aria-label="'Show: ' + (current ? label : 'All')"
+            class="inline-flex items-center justify-between gap-1 bg-white border border-gray-200 hover:bg-gray-50 transition-colors rounded-md px-2 py-1 text-xs text-gray-600 shadow-sm">
+      <span x-text="label">Show</span>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3 h-3 text-brand-text/50 shrink-0" aria-hidden="true">
+        <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
+      </svg>
+    </button>
+    <div x-cloak x-show="open"
+         x-transition:enter="transition ease-out duration-100" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
+         x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
+         class="absolute right-0 mt-1 w-36 bg-white rounded-lg shadow-lg border border-gray-100 py-1 z-30">
+      <template x-for="opt in options" :key="opt.value">
+        <button type="button" @click="pick(opt.value)"
+                class="w-full text-left px-3 py-1.5 text-xs text-gray-900 hover:bg-gray-50 transition-colors whitespace-nowrap"
+                :class="opt.value === current ? 'font-semibold bg-gray-50' : 'font-normal'"
+                x-text="opt.label"></button>
+      </template>
+    </div>
+  </div>
+
+  <div x-data="{
+    open: false,
+    options: [
+      {value: 'oldest', label: 'Date (oldest first)', short: 'Oldest'},
+      {value: 'newest', label: 'Date (newest first)', short: 'Newest'}
+    ],
+    current: '{{ current_sort|escapejs }}',
+    get label() {
+      const opt = this.options.find(o => o.value === this.current);
+      return 'Sort: ' + (opt ? opt.short : 'Oldest');
+    },
+    pick(val) {
+      this.current = val;
+      document.getElementById('{{ section }}_sort-input-{{ section }}s').value = val;
+      this.open = false;
+      document.getElementById('filter-form-{{ section }}s').submit();
+    }
+  }" class="relative" @keydown.escape="open = false" @click.outside="open = false">
+    {% comment %}
+    Just the word: the sort has a default every list already reads in. The
+    open menu marks the current one, and the button keeps it in its
+    accessible name (A11Y_GUIDE #6).
+    {% endcomment %}
+    <button type="button" @click="open = !open" :aria-expanded="open" :aria-label="label"
+            class="inline-flex items-center justify-between gap-1 bg-white border border-gray-200 hover:bg-gray-50 transition-colors rounded-md px-2 py-1 text-xs text-gray-600 shadow-sm">
+      <span>Sort</span>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3 h-3 text-brand-text/50 shrink-0" aria-hidden="true">
+        <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
+      </svg>
+    </button>
+    <div x-cloak x-show="open"
+         x-transition:enter="transition ease-out duration-100" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
+         x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
+         class="absolute right-0 mt-1 w-40 bg-white rounded-lg shadow-lg border border-gray-100 py-1 z-30">
+      <template x-for="opt in options" :key="opt.value">
+        <button type="button" @click="pick(opt.value)"
+                class="w-full text-left px-3 py-1.5 text-xs text-gray-900 hover:bg-gray-50 transition-colors whitespace-nowrap"
+                :class="opt.value === current ? 'font-semibold bg-gray-50' : 'font-normal'"
+                x-text="opt.label"></button>
+      </template>
+    </div>
+  </div>
+
+  {% comment %}
+  Without JavaScript, real selects. Each shares its name with a hidden
+  input above and comes after it, so both are sent and the select wins:
+  Django's QueryDict.get reads the last value given for a name.
+  {% endcomment %}
+  <noscript>
+    <label class="sr-only" for="{{ section }}_type-select">Show</label>
+    <select id="{{ section }}_type-select" name="{{ section }}_type">
+      {% for value, label in type_options %}
+        <option value="{{ value }}" {% if value == current_type %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <label class="sr-only" for="{{ section }}_sort-select">Sort by</label>
+    <select id="{{ section }}_sort-select" name="{{ section }}_sort">
+      <option value="oldest" {% if current_sort == 'oldest' %}selected{% endif %}>Date (oldest first)</option>
+      <option value="newest" {% if current_sort == 'newest' %}selected{% endif %}>Date (newest first)</option>
+    </select>
+    <button type="submit" class="btn btn-xs">Apply</button>
+  </noscript>
+</form>

@@ -1,12 +1,12 @@
 {% comment %}
-The request rows of the dashboard's "Active tasks and requests" list —
+The rows of the dashboard's "Requests" section —
 join requests to projects the current user manages, plus invitations
-addressed to them, merged and tagged by kind, ordered by the section's
-Sort control. Capped at DashboardView.REQUEST_LIMIT; the Requests page
+addressed to them, merged and tagged by kind, narrowed and ordered by the
+section's Show and Sort controls. Capped at DashboardView.REQUEST_LIMIT; the Requests page
 carries the full, filterable list including outgoing ones.
 
 Rows share their shape with the task rows in
-dashboard_active_tasks.html so the two read as one list: line one names
+dashboard_active_tasks.html so the two sections read alike: line one names
 the thing at text-sm with the nouns in semibold navy and a pill cluster at
 the top right, then a text-xs meta line of dot-separated context with the
 date last behind a clock. Keep the two partials in step.
@@ -113,6 +113,8 @@ heading of its own.
     </a>
   {% endif %}
 {% else %}
-  {# One muted line, not a full panel: the other group's rows sit right above. #}
-  <p class="text-sm text-brand-text/60 px-1">No {{ incoming_requests_label }} waiting on you right now.</p>
+  {# A filtered-out list just says so; an empty one also says what would land here. #}
+  <p class="brand-panel text-sm text-brand-text/70 px-4 py-3">
+    No {{ incoming_requests_label }} waiting on you right now.{% if not request_type %} Join requests to the projects you lead and invitations you receive appear here.{% endif %}
+  </p>
 {% endif %}

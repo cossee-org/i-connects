@@ -1,13 +1,13 @@
 {% load task_tags %}
 {% comment %}
-The active-task rows of the dashboard's "Active tasks and requests"
-list — tasks assigned to the current user and tasks they review, merged,
-ordered by the section's Sort control. Capped at
+The rows of the dashboard's "Active tasks" section — tasks assigned to
+the current user and tasks they review, merged, narrowed and ordered by
+the section's Show and Sort controls. Capped at
 DashboardView.ACTIVE_TASK_LIMIT; the Tasks page carries the full,
 filterable list.
 
 Rows share their shape with the request rows in dashboard_requests.html
-so the two read as one list: line one names the thing at text-sm with the
+so the two sections read alike: line one names the thing at text-sm with the
 nouns in semibold navy and a pill cluster at the top right, then a text-xs
 meta line of dot-separated context with the date last behind a clock.
 Keep the two partials in step.
@@ -95,6 +95,8 @@ heading of its own.
     </a>
   {% endif %}
 {% else %}
-  {# One muted line, not a full panel: the other group's rows sit right below. #}
-  <p class="text-sm text-brand-text/60 px-1">No {{ active_tasks_label }} right now.</p>
+  {# A filtered-out list just says so; an empty one also says what would land here. #}
+  <p class="brand-panel text-sm text-brand-text/70 px-4 py-3">
+    No {{ active_tasks_label }} right now.{% if not task_type %} Tasks assigned to you or awaiting your review appear here.{% endif %}
+  </p>
 {% endif %}

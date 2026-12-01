@@ -1137,11 +1137,11 @@ def test_dashboard_active_task_list_orders_by_deadline_and_caps(client, user):
     undated.assigned_members.add(member)
 
     client.force_login(user)
-    response = client.get(reverse("projects:dashboard"), {"sort": "oldest"})
+    response = client.get(reverse("projects:dashboard"), {"task_sort": "oldest"})
     content = response.content.decode()
 
     assert response.status_code == 200
-    assert 'id="dashboard-open-work-heading"' in content
+    assert 'id="dashboard-tasks-heading"' in content
     # Oldest first, capped: the earliest deadlines are shown...
     for i in range(DashboardView.ACTIVE_TASK_LIMIT):
         assert f"Dated task {i}" in content
@@ -1262,11 +1262,12 @@ def test_dashboard_active_task_list_shows_an_empty_state(client, user):
     content = response.content.decode()
 
     assert response.status_code == 200
-    # Both halves of the section are empty, so it collapses to one panel
-    # rather than stacking a "no tasks" and a "no requests" one.
-    assert "Nothing waiting on you" in content
-    assert "No tasks right now" not in content
-    assert "No requests waiting" not in content
+    # Tasks and requests are separate sections, so each says it is empty
+    # and what would land in it.
+    assert 'id="dashboard-tasks-heading"' in content
+    assert 'id="dashboard-requests-heading"' in content
+    assert "No tasks right now. Tasks assigned to you" in content
+    assert "No requests waiting on you right now. Join requests" in content
     # Nothing is hidden, so there is no "view the rest" link to render.
     assert "All 0 tasks" not in content
 
@@ -1298,7 +1299,7 @@ def test_dashboard_request_list_merges_join_requests_and_invitations(client, use
     content = response.content.decode()
 
     assert response.status_code == 200
-    assert 'id="dashboard-open-work-heading"' in content
+    assert 'id="dashboard-requests-heading"' in content
     assert response.context["incoming_request_count"] == 2
     assert other_user.name in content
     assert "Invited" in content
@@ -1335,8 +1336,6 @@ def test_dashboard_request_list_ignores_requests_the_user_cannot_act_on(client, 
     create_join_request(
         project=theirs, user=user, requested_privilege=MemberPrivileges.CONTRIBUTOR
     )
-    # An active task keeps the section from collapsing to its combined
-    # empty state, so the requests column's own empty panel is what shows.
     member = ProjectMember.objects.filter(project=mine, users=user).first()
     _task(mine, member, "Something to do").assigned_members.add(member)
 
@@ -1351,15 +1350,23 @@ def test_dashboard_request_list_ignores_requests_the_user_cannot_act_on(client, 
 
 
 @pytest.mark.django_db
-def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_user):
-    """"Tasks only" drops the request rows and "Requests only" drops the
-    task rows, and the section's count follows what is left showing."""
+def test_dashboard_each_section_filters_and_sorts_on_its_own(client, user, other_user):
+    """The Active tasks and Requests sections read their own parameters, so
+    narrowing one leaves the other as it was -- and each section's form
+    carries the other's settings forward."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Filtered", "status": ProjectStatus.ACTIVE, "is_public": True},
     )
     member = ProjectMember.objects.filter(project=project, users=user).first()
-    _task(project, member, "A task of mine").assigned_members.add(member)
+    _task(
+        project, member, "A late task", deadline=timezone.now() - timedelta(days=1)
+    ).assigned_members.add(member)
+    _task(project, member, "A task to review").reviewers.add(member)
     create_join_request(
         project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
     )
@@ -1368,25 +1375,33 @@ def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_use
     url = reverse("projects:dashboard")
 
     both = client.get(url).content.decode()
-    assert "A task of mine" in both
+    assert "A late task" in both
+    assert "A task to review" in both
     assert other_user.name in both
 
-    tasks_only = client.get(url, {"type": "tasks"})
-    content = tasks_only.content.decode()
-    assert "A task of mine" in content
-    assert other_user.name not in content
-    # Not the "no requests" line either -- they were filtered out, not absent.
-    assert "No requests waiting" not in content
-    assert tasks_only.context["active_tasks_match_count"] == 1
-    assert tasks_only.context["incoming_request_match_count"] == 0
-
-    requests_only = client.get(url, {"type": "requests"})
-    content = requests_only.content.decode()
+    # Narrowing the tasks leaves the requests untouched...
+    overdue = client.get(url, {"task_type": "overdue"})
+    content = overdue.content.decode()
+    assert "A late task" in content
+    assert "A task to review" not in content
     assert other_user.name in content
-    assert "A task of mine" not in content
-    assert "No tasks right now" not in content
-    assert requests_only.context["incoming_request_match_count"] == 1
-    assert requests_only.context["active_tasks_match_count"] == 0
+    assert overdue.context["incoming_request_match_count"] == 1
+
+    # ...and narrowing the requests leaves the tasks untouched.
+    invitations = client.get(url, {"request_type": "invitations"})
+    content = invitations.content.decode()
+    assert "A late task" in content
+    assert "A task to review" in content
+    assert f"{other_user.name} requested to join" not in content
+    assert invitations.context["active_tasks_match_count"] == 2
+
+    # Each form carries the other section's settings as hidden inputs.
+    both_set = client.get(
+        url, {"task_type": "overdue", "request_sort": "newest"}
+    ).content.decode()
+    assert 'id="filter-form-requests"' in both_set
+    assert 'name="task_type" id="task_type-input-requests" value="overdue"' in both_set
+    assert 'name="request_sort" id="request_sort-input-tasks" value="newest"' in both_set
 
 
 @pytest.mark.django_db
@@ -1413,11 +1428,11 @@ def test_dashboard_sort_runs_tasks_by_deadline_in_both_directions(client, user):
     # Oldest first is the default: soonest due leads, undated trails.
     oldest = client.get(url)
     assert [t.name for t in oldest.context["active_tasks"]] == ["Soon", "Later", "Undated"]
-    assert oldest.context["current_sort"] == "oldest"
+    assert oldest.context["task_sort"] == "oldest"
 
-    newest = client.get(url, {"sort": "newest"})
+    newest = client.get(url, {"task_sort": "newest"})
     assert [t.name for t in newest.context["active_tasks"]] == ["Later", "Soon", "Undated"]
-    assert newest.context["current_sort"] == "newest"
+    assert newest.context["task_sort"] == "newest"
 
 
 @pytest.mark.django_db
@@ -1446,7 +1461,7 @@ def test_dashboard_sort_runs_requests_by_age_in_both_directions(client, user, ot
         item["obj"].project.name for item in oldest.context["incoming_requests"]
     ] == ["First Asked", "Second Asked"]
 
-    newest = client.get(url, {"sort": "newest"})
+    newest = client.get(url, {"request_sort": "newest"})
     assert [
         item["obj"].project.name for item in newest.context["incoming_requests"]
     ] == ["Second Asked", "First Asked"]
@@ -1465,12 +1480,21 @@ def test_dashboard_ignores_unknown_filter_and_sort_values(client, user):
 
     client.force_login(user)
     response = client.get(
-        reverse("projects:dashboard"), {"type": "bogus", "sort": "whatever"}
+        reverse("projects:dashboard"),
+        {
+            "task_type": "bogus",
+            "task_sort": "whatever",
+            # A Requests-only value is not a task filter.
+            "request_type": "overdue",
+            "request_sort": "sideways",
+        },
     )
 
     assert response.status_code == 200
-    assert response.context["current_type"] == ""
-    assert response.context["current_sort"] == "oldest"
+    assert response.context["task_type"] == ""
+    assert response.context["task_sort"] == "oldest"
+    assert response.context["request_type"] == ""
+    assert response.context["request_sort"] == "oldest"
     assert "Still listed" in response.content.decode()
 
 
@@ -1491,7 +1515,7 @@ def test_dashboard_overdue_type_keeps_only_tasks_past_their_deadline(client, use
     _task(project, member, "Undated task").assigned_members.add(member)
 
     client.force_login(user)
-    response = client.get(reverse("projects:dashboard"), {"type": "overdue"})
+    response = client.get(reverse("projects:dashboard"), {"task_type": "overdue"})
     content = response.content.decode()
 
     assert response.status_code == 200
@@ -1514,7 +1538,7 @@ def test_dashboard_review_type_keeps_only_tasks_the_user_reviews(client, user):
     _task(project, member, "Mine to review").reviewers.add(member)
 
     client.force_login(user)
-    response = client.get(reverse("projects:dashboard"), {"type": "review"})
+    response = client.get(reverse("projects:dashboard"), {"task_type": "review"})
     content = response.content.decode()
 
     assert response.status_code == 200
@@ -1546,13 +1570,13 @@ def test_dashboard_splits_requests_into_join_requests_and_invitations(client, us
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    joins = client.get(url, {"type": "join_requests"})
+    joins = client.get(url, {"request_type": "join_requests"})
     content = joins.content.decode()
     assert other_user.name in content
     assert "Invited Here" not in content
     assert joins.context["incoming_request_match_count"] == 1
 
-    invites = client.get(url, {"type": "invitations"})
+    invites = client.get(url, {"request_type": "invitations"})
     content = invites.content.decode()
     assert "Invited Here" in content
     assert f"{other_user.name} requested to join" not in content
@@ -1584,15 +1608,15 @@ def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    overdue = client.get(url, {"type": "overdue"}).content.decode()
+    overdue = client.get(url, {"task_type": "overdue"}).content.decode()
     assert f"All {overflow} overdue tasks" in overdue
 
     # Nothing is overdue for a user whose only task is undated.
     _task(project, member, "Someday").assigned_members.add(member)
-    review = client.get(url, {"type": "review"}).content.decode()
+    review = client.get(url, {"task_type": "review"}).content.decode()
     assert "No tasks to review right now" in review
 
-    invitations = client.get(url, {"type": "invitations"}).content.decode()
+    invitations = client.get(url, {"request_type": "invitations"}).content.decode()
     assert "No invitations waiting on you right now" in invitations
 
 
