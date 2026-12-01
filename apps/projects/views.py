@@ -129,6 +129,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     # Tasks and Requests pages are where the full, filterable lists live.
     ACTIVE_TASK_LIMIT = 5
     REQUEST_LIMIT = 5
+    RECENT_CONTRIBUTION_LIMIT = 4
 
     # Controls on the "Active tasks and requests" section. "" is no type
     # filter (both groups); "date" sort is the default reading order --
@@ -378,6 +379,29 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             matching_requests = []
         context["incoming_request_match_count"] = len(matching_requests)
         context["incoming_requests"] = matching_requests[: self.REQUEST_LIMIT]
+
+        # --- Stat-card breakdowns ------------------------------------------
+        # One muted line under each card's number, saying what the number is
+        # made of, so the row answers "what needs me?" without opening a page.
+        context["lead_project_count"] = len(pm_project_ids)
+        context["overdue_task_count"] = active_tasks_qs.filter(my_deadline__lt=now).count()
+        context["reviewing_task_count"] = active_tasks_qs.filter(is_reviewing=True).count()
+
+        # --- Contributions -------------------------------------------------
+        # The fourth card and the "Recent credit" panel beside the list. The
+        # same records the Contributions module reads, so the numbers match.
+        from apps.contributions.models import ContributionRecord
+        from apps.contributions.services import get_user_credit_projects
+
+        contribution_qs = ContributionRecord.objects.filter(user=user)
+        context["contribution_total"] = contribution_qs.count()
+        context["contribution_project_count"] = (
+            contribution_qs.values("project_id").distinct().count()
+        )
+        context["has_credit_projects"] = bool(get_user_credit_projects(user))
+        context["recent_contributions"] = list(
+            contribution_qs.select_related("task", "project")[: self.RECENT_CONTRIBUTION_LIMIT]
+        )
 
         # --- Notifications -------------------------------------------------
         context["recent_notifications"] = list(

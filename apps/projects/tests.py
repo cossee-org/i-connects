@@ -1035,6 +1035,55 @@ def test_dashboard_projects_card_links_to_projects_module_and_drops_old_sections
     assert 'id="invitations-heading"' not in content
 
 
+@pytest.mark.django_db
+def test_dashboard_contributions_card_counts_verified_credit_and_links_to_module(client, user):
+    from apps.contributions.services import add_contribution
+    from apps.core.enums import ContributionType
+    from apps.projects.models import ContributionTracking
+
+    project = create_project_with_owner(
+        user=user,
+        form_data={
+            "name": "Credit Project",
+            "status": ProjectStatus.ACTIVE,
+            "is_public": True,
+            "contribution_tracking": ContributionTracking.CREDIT,
+        },
+    )
+    for _ in range(2):
+        add_contribution(
+            user=user, project=project,
+            contribution_type=ContributionType.SOFTWARE, actor=user,
+        )
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+    content = response.content.decode()
+
+    assert response.context["contribution_total"] == 2
+    assert response.context["contribution_project_count"] == 1
+    assert reverse("contributions:contributions") in content
+    assert "Across 1 project" in content
+    # The Recent credit panel sits beside the list, newest first.
+    assert 'id="dashboard-credit-heading"' in content
+    assert len(response.context["recent_contributions"]) == 2
+
+
+@pytest.mark.django_db
+def test_dashboard_hides_recent_credit_without_a_credit_project(client, user):
+    create_project_with_owner(
+        user=user,
+        form_data={"name": "Plain Project", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+    content = response.content.decode()
+
+    # The card is always there; with nothing to credit, it says why it reads 0.
+    assert reverse("contributions:contributions") in content
+    assert "No CRediT projects" in content
+    assert 'id="dashboard-credit-heading"' not in content
+
+
 # ---------------------------------------------------------------------------
 # Dashboard: active-task and request lists
 # ---------------------------------------------------------------------------
