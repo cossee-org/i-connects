@@ -25,6 +25,12 @@ from django.views.decorators.http import require_GET
 
 from apps.audit.services import AuditAction, log_action
 from apps.communications.services import last_sent_by_user
+from apps.contributions.credit_statement import (
+    AUTHORS_CHOICES as STATEMENT_AUTHORS_CHOICES,
+    NAMES_CHOICES as STATEMENT_NAMES_CHOICES,
+    ORDER_CHOICES as STATEMENT_ORDER_CHOICES,
+    build_credit_statement,
+)
 from apps.contributions.services import (
     get_project_contributions,
     get_project_contributions_by_member,
@@ -1102,13 +1108,25 @@ class ContributionTrackingMixin(ProjectMemberRequiredMixin, ProjectContextMixin)
             context["member_groups"] = get_project_contributions_by_member(
                 self.project
             )
+            # The CRediT statement view. ``?order=``, ``?names=`` and
+            # ``?authors=`` pick how it is written; unknown values take
+            # the default, as the matrix's sort does.
+            context["statement"] = build_credit_statement(
+                self.project,
+                order=self.request.GET.get("order"),
+                names=self.request.GET.get("names"),
+                authors=self.request.GET.get("authors"),
+            )
+            context["statement_order_choices"] = STATEMENT_ORDER_CHOICES
+            context["statement_names_choices"] = STATEMENT_NAMES_CHOICES
+            context["statement_authors_choices"] = STATEMENT_AUTHORS_CHOICES
         return context
 
 
 class ContributionTrackingView(ContributionTrackingMixin, TemplateView):
-    """The project's credit ledger, in three views the section switches between.
+    """The project's credit ledger, in four views the section switches between.
 
-    Both ship in the first render, the way the board ships its three, so the
+    All ship in the first render, the way the board ships its three, so the
     switcher is instant; the partials below re-fetch whichever one is being
     switched to, so it is never stale.
     """
@@ -1132,6 +1150,12 @@ class EveryContributionPartialView(ContributionTrackingMixin, TemplateView):
     """HTMX partial: every contribution on the project, one row each."""
 
     template_name = "projects/partials/every_contribution.html"
+
+
+class CreditStatementPartialView(ContributionTrackingMixin, TemplateView):
+    """HTMX partial: the project's CRediT statement, under the chosen options."""
+
+    template_name = "projects/partials/credit_statement.html"
 
 
 class ProjectFormsView(

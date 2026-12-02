@@ -14,6 +14,7 @@ from itertools import chain
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import (
+    Http404,
     HttpResponse,
     HttpResponseForbidden,
     HttpResponseRedirect,
@@ -29,6 +30,7 @@ from django.views.generic import RedirectView, TemplateView
 from apps.core.enums import ContributionType, MemberPrivileges
 from apps.projects.models import Project, ProjectPrivilege
 
+from .credit_statement import build_credit_statement, credit_statement_jats
 from .forms import ContributionAddForm, ContributionEditForm
 from .models import ContributionRecord
 from .services import (
@@ -428,3 +430,60 @@ class MyContributionsCSVView(LoginRequiredMixin, View):
             (p for p in get_user_credit_projects(request.user) if p.pk == int(raw)),
             None,
         )
+
+
+# ---------------------------------------------------------------------------
+# CRediT statement — the ledger written up for a manuscript
+# ---------------------------------------------------------------------------
+
+#: ``format`` URL kwarg → (file extension, content type).
+STATEMENT_FORMATS = {
+    "txt": ("txt", "text/plain; charset=utf-8"),
+    "xml": ("xml", "application/xml; charset=utf-8"),
+}
+
+
+class CreditStatementDownloadView(LoginRequiredMixin, View):
+    """Download a project's CRediT statement, as text or as JATS XML.
+
+    Open to every project member, as the matrix is: it says no more than
+    the matrix does (who holds which role), plus the ORCID iD and
+    institution each person already shows on their public profile. The
+    text honours the options the page shows it under (``order``,
+    ``names``, ``authors``), so what you download is what you were reading.
+    """
+
+    def dispatch(self, request, *args, **kwargs):
+        self.project = get_object_or_404(Project, pk=kwargs.get("project_pk"))
+        if not request.user.is_authenticated:
+            return super().dispatch(request, *args, **kwargs)
+        if not ProjectPrivilege.objects.filter(
+            user=request.user, project=self.project
+        ).exists():
+            return HttpResponseForbidden(
+                "Only project members may download the CRediT statement."
+            )
+        return super().dispatch(request, *args, **kwargs)
+
+    def get(self, request, *args, **kwargs):
+        if not self.project.tracks_credit:
+            raise Http404("This project isn't tracking contributions.")
+        if kwargs["fmt"] not in STATEMENT_FORMATS:
+            raise Http404("No such format.")
+        extension, content_type = STATEMENT_FORMATS[kwargs["fmt"]]
+        statement = build_credit_statement(
+            self.project,
+            order=request.GET.get("order"),
+            names=request.GET.get("names"),
+            authors=request.GET.get("authors"),
+        )
+        if extension == "xml":
+            body = credit_statement_jats(statement)
+        else:
+            body = statement.text + ("\n" if statement else "")
+        response = HttpResponse(body, content_type=content_type)
+        filename = (
+            f"credit-statement-{slugify(self.project.name)}-{_stamp()}.{extension}"
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response

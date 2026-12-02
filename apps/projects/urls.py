@@ -49,6 +49,11 @@ urlpatterns = [
         name="every_contribution",
     ),
     path(
+        "projects/<int:pk>/contribution-tracking/statement/",
+        views.CreditStatementPartialView.as_view(),
+        name="credit_statement",
+    ),
+    path(
         "projects/<int:pk>/forms/",
         views.ProjectFormsView.as_view(),
         name="project_forms",

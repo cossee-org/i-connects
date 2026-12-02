@@ -27,8 +27,8 @@ and where getting authorship and credit right matters.
 Every task in a project can carry a [CRediT](https://credit.niso.org/)
 contributor role. When a project lead verifies someone's part of a task, that
 becomes a permanent, attributable entry in the project's contribution ledger,
-which you can download as a spreadsheet for your authorship or CRediT
-statement.
+which you can download as a spreadsheet or turn straight into a CRediT
+statement for your manuscript.
 
 <p align="center">
   <img src="documentation/screenshots/06_board_with_tasks.png" alt="A project's Kanban board of tasks" width="49%">
@@ -80,6 +80,12 @@ statement.
   withdraw an entry, or add one by hand for work done outside a task. Every
   change is audit-logged.
 - **CSV downloads**: a members × roles matrix, or one row per contribution.
+- **CRediT statement**: the ledger written up as the author-contribution
+  statement a journal asks for, in the manner of
+  [tenzing](https://marton-balazs-kovacs.github.io/tenzing/): one line per
+  role or per contributor, full names or initials, ready to copy, or download
+  as text or as JATS XML (with ORCID iDs and institutions) for a publisher's
+  submission system. "Other" is left out, since it is not a CRediT role.
 - **Researcher profiles** show a person's public projects and their CRediT
   contributions across the platform.
 
@@ -263,7 +269,7 @@ apps/
   accounts/        Users, sign-up and sign-in, ORCID, lockout, profiles
   projects/        Projects, members, privileges, invitations, join requests
   tasks/           Tasks, Kanban boards, milestones, dates and timezones, CSV import, iCal
-  contributions/   The CRediT contribution ledger and its CSV downloads
+  contributions/   The CRediT contribution ledger, its CSV downloads and CRediT statement
   comments/        Task comments and @mentions
   wiki/            Project wiki pages and revision history
   notes/           Project notes
