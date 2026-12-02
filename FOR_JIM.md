@@ -52,8 +52,9 @@ roles.
 
 A lead verifying a member's part is the ledger event. Each task's
 Completion table has a **Verified** column beside Done and Reviewed: a lead
-ticks it for one member, or uses **Verify all marked done** (or **Verify all
-marked reviewed**) under the progress bars, and a `ContributionRecord` is written for that
+ticks it for one member, or opens **Actions** beside the Completion heading
+and picks **Verify → All marked done** (or **All reviewed**), and a
+`ContributionRecord` is written for that
 member. A part must be marked done to be verified; a review is not required.
 Withdrawing the verification, or the assignee undoing their done mark,
 takes that credit back. Closing and reopening the task write and withdraw
@@ -302,9 +303,10 @@ reachable only by URL today.
 On an open task, a Lead can remind people, in-app and by email, from the
 Completion section:
 
-- **Remind all not done (N)**, beside the Verify buttons, reminds every
-  assignee who hasn't marked their part done. **Remind reviewers (N)**, on a
-  task under review, reminds every current reviewer while parts marked done
+- **Actions → Remind → Everyone not done**, in the menu beside the
+  Completion heading, reminds every assignee who hasn't marked their part
+  done. **Remind → Reviewers**, on a task under review, reminds every
+  current reviewer while parts marked done
   are waiting for a review (each is reminded of the waiting parts they may
   review, never their own; see item 22 for parts assigned to particular
   reviewers).
@@ -369,7 +371,7 @@ section and use **Assign reviewers** (**Change reviewers** once set) beside
      offering CRediT's 14 roles (it appears only on a CRediT project), and
      the "Require review" tickbox that reveals the Reviewers field.
    - Assign yourself, mark your own part done, tick Verified on your row
-     (or Verify all marked done), then close the task as lead.
+     (or Actions → Verify → All marked done), then close the task as lead.
    - With the task completed, Edit and Delete are gone and the header names
      who closed it and when; Mark Not Complete brings the buttons back and
      takes the attribution away.
@@ -424,7 +426,7 @@ section and use **Assign reviewers** (**Change reviewers** once set) beside
    - A non-member hitting `/projects/<id>/communications/` gets a 403.
 9. **Reminders**
    - As a lead, open a task with some assignees not done and a reviewer.
-     Click **Remind all not done**, add a note, send: each of them has a
+     Open **Actions** and click **Remind → Everyone not done**, add a note, send: each of them has a
      notification and an email (see the Email log), and their row says
      "Reminded … by" you.
    - Open the dialog again straight away: it marks them as reminded less

@@ -1998,6 +1998,35 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         is_project_manager=is_project_manager,
         viewer=viewer,
     )
+    # What the Lead's two batch verifications would verify, counted so each
+    # item in the Actions menu can say how many and drop out at none.
+    verify_done_count = sum(
+        1 for s in assignee_states if s["done"] and not s["verified"]
+    )
+    verify_reviewed_count = sum(
+        1 for s in assignee_states if s["done"] and s["reviewed"] and not s["verified"]
+    )
+    # The Lead's "Extend deadline" (for everyone not done) covers these members.
+    pending_dates_count = sum(1 for s in assignee_states if not s["done"])
+    show_review = needs_review or any(s["reviewed"] for s in assignee_states)
+    # Whether the Lead's Actions menu, in the Completion heading, has anything
+    # in it. Each item is listed only while it has someone to act on, so with
+    # nothing left anywhere the button is left out rather than opening empty.
+    has_completion_actions = bool(
+        is_project_manager
+        and (
+            verify_done_count
+            or (show_review and verify_reviewed_count)
+            or (can_set_dates and pending_dates_count)
+            or (
+                reminders["can_remind"]
+                and (
+                    reminders["remind_assignee_count"]
+                    or (needs_review and reminders["remind_reviewer_count"])
+                )
+            )
+        )
+    )
     return {
         **reminders,
         "task": task,
@@ -2007,20 +2036,11 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         "done_count": sum(1 for s in assignee_states if s["done"]),
         "reviewed_count": sum(1 for s in assignee_states if s["reviewed"]),
         "verified_count": sum(1 for s in assignee_states if s["verified"]),
-        # What the Lead's two batch actions would verify, counted so each
-        # button can say how many and switch off at none.
-        "verify_done_count": sum(
-            1 for s in assignee_states if s["done"] and not s["verified"]
-        ),
-        "verify_reviewed_count": sum(
-            1
-            for s in assignee_states
-            if s["done"] and s["reviewed"] and not s["verified"]
-        ),
+        "verify_done_count": verify_done_count,
+        "verify_reviewed_count": verify_reviewed_count,
+        "has_completion_actions": has_completion_actions,
         "assignee_count": len(assignee_states),
-        # The Lead's "Set deadline for all not done" covers these members.
-        # The Lead's "Set dates for all not done" covers these members.
-        "pending_dates_count": sum(1 for s in assignee_states if not s["done"]),
+        "pending_dates_count": pending_dates_count,
         "can_set_dates": can_set_dates,
         # The Lead's per-member contribution type dialog, on CRediT projects.
         "can_set_type": can_set_type,
@@ -2051,7 +2071,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         # comes off the task, because taking someone off the list does not
         # unsay what they signed. There are no buttons in it then — nobody
         # reviews on a task with no reviewers — just the standing record.
-        "show_review": needs_review or any(s["reviewed"] for s in assignee_states),
+        "show_review": show_review,
         # Named in the pane under the matrix, so it is clear who the Reviewed
         # column is waiting on. Read live, like everything else here: a
         # reviewer added or removed shows up on the next render.

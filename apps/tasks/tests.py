@@ -5656,12 +5656,11 @@ def test_the_batch_buttons_count_and_verify_their_parts(client, user, other_user
     detail = reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk})
     for url in (_pane_url(project, task), detail):
         page = client.get(url).content.decode()
-        batch = page[page.index("data-verify-batch") :]
-        batch = batch[: batch.index("</div>")]
-        assert "Verify all marked done (2)" in batch, url
-        assert "Verify all marked reviewed (1)" in batch, url
-        # Under the progress bars, which come first.
-        assert page.index("data-progress") < page.index("data-verify-batch"), url
+        menu = _actions_menu(page)
+        assert 'aria-label="Verify all marked done (2)"' in menu, url
+        assert 'aria-label="Verify all marked reviewed (1)"' in menu, url
+        # In the Completion heading, above the progress bars.
+        assert page.index("data-completion-actions") < page.index("data-progress"), url
         assert ">0 of 3</span>" in page, url  # the Verified bar's count
 
     swapped = client.post(
@@ -5669,8 +5668,10 @@ def test_the_batch_buttons_count_and_verify_their_parts(client, user, other_user
     ).content.decode()
     assert _current_log(task, contrib).is_verified
     assert not _current_log(task, third).is_verified
-    assert "Verify all marked done (1)" in swapped
-    assert "Verify all marked reviewed (0)" in swapped
+    menu = _actions_menu(swapped)
+    assert 'aria-label="Verify all marked done (1)"' in menu
+    # Nothing reviewed is left to verify, so that item drops out.
+    assert 'data-verify-scope="reviewed"' not in menu
 
     client.post(_verify_batch_url(task), {"scope": "done", "pane_mode": "1"}, HTTP_HX_REQUEST="true")
     assert _current_log(task, third).is_verified
@@ -5682,11 +5683,14 @@ def test_the_batch_buttons_count_and_verify_their_parts(client, user, other_user
 
 @pytest.mark.django_db
 def test_the_review_batch_button_needs_a_reviewed_task(client, user, other_user):
-    project, task, _lead, _contrib = _two_assignee_task(user, other_user)
+    from apps.tasks.services import mark_own_done
+
+    project, task, _lead, contrib = _two_assignee_task(user, other_user)
+    mark_own_done(task=task, member=contrib)
     client.force_login(user)
-    pane = client.get(_pane_url(project, task)).content.decode()
-    assert 'data-verify-scope="done"' in pane
-    assert 'data-verify-scope="reviewed"' not in pane
+    menu = _actions_menu(client.get(_pane_url(project, task)).content.decode())
+    assert 'data-verify-scope="done"' in menu
+    assert 'data-verify-scope="reviewed"' not in menu
 
 
 
@@ -5771,9 +5775,9 @@ def test_verify_all_marked_done_works_on_a_completed_task(client, user, other_us
     client.force_login(user)
     client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
 
-    pane = client.get(_pane_url(project, task)).content.decode()
-    assert "Verify all marked done (1)" in pane
-    assert "Verify all marked reviewed (0)" in pane
+    menu = _actions_menu(client.get(_pane_url(project, task)).content.decode())
+    assert 'aria-label="Verify all marked done (1)"' in menu
+    assert 'data-verify-scope="reviewed"' not in menu
 
     client.post(_verify_batch_url(task), {"scope": "reviewed", "pane_mode": "1"}, HTTP_HX_REQUEST="true")
     assert not _current_log(task, contrib).is_verified
@@ -5821,11 +5825,66 @@ def test_the_batch_buttons_confirm_in_the_standard_modal(client, user, other_use
         assert reverse("tasks:verify_batch", kwargs={"pk": task.pk}) in modal
         assert f'name="scope" value="{scope}"' in modal
 
-    # Nothing left to verify: the buttons switch off and no modal is drawn.
+    # Nothing left to verify: the Verify items drop out of the menu and no
+    # modal is drawn.
     client.post(_verify_batch_url(task), {"scope": "done", "pane_mode": "1"}, HTTP_HX_REQUEST="true")
     pane = client.get(_pane_url(project, task)).content.decode()
     assert "data-verify-modal" not in pane
-    assert "Verify all marked done (0)" in pane
+    assert "data-verify-scope" not in pane
+    assert 'data-actions-group="verify"' not in pane
+
+
+def _actions_menu(page):
+    """The Lead's Actions menu in the Completion heading, as rendered."""
+    start = page.index("data-completion-actions")
+    return page[start : page.index("</details>", start)]
+
+
+@pytest.mark.django_db
+def test_the_actions_menu_groups_its_items_and_lists_only_what_has_someone(
+    client, user, other_user, pm_user
+):
+    """One Actions button in the Completion heading opens Verify, Remind and
+    Deadline groups. An item is listed only while it has someone to act on,
+    a group with nothing in it loses its heading, and with nothing left the
+    button itself is left out."""
+    from apps.tasks.services import mark_own_done
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    third = _add_contributor(project, pm_user)
+    task.assigned_members.add(third)
+    mark_own_done(task=task, member=contrib)
+    client.force_login(user)
+
+    page = client.get(_pane_url(project, task)).content.decode()
+    menu = _actions_menu(page)
+    assert ">\n    Actions\n" in menu
+    for group in ("verify", "remind", "deadline"):
+        assert f'data-actions-group="{group}"' in menu
+    assert menu.index('data-actions-group="verify"') < menu.index('data-actions-group="remind"')
+    assert menu.index('data-actions-group="remind"') < menu.index('data-actions-group="deadline"')
+    assert "All marked done</span>" in menu
+    # Remind skips the Lead themself: just the third assignee is not done.
+    assert 'aria-label="Remind everyone not done (1)"' in menu
+    assert "data-dates-all>Extend deadline</button>" in menu
+    assert 'aria-label="Extend deadline for everyone not done (2)"' in menu
+    # No reviewers on this task: no reviewed items in either group.
+    assert 'data-verify-scope="reviewed"' not in menu
+    assert 'data-remind-all="reviewers"' not in menu
+    # The old row of buttons under the bars is gone.
+    assert "Set dates for all not done (" not in page
+
+    # Completed, with every part done verified: no reminders or dates on a
+    # completed task, nothing to verify, so no button at all.
+    mark_own_done(task=task, member=third)
+    client.post(_verify_batch_url(task), {"scope": "done", "pane_mode": "1"}, HTTP_HX_REQUEST="true")
+    client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
+    page = client.get(_pane_url(project, task)).content.decode()
+    assert "data-completion-actions" not in page
+
+    # An assignee never gets the menu.
+    client.force_login(other_user)
+    assert "data-completion-actions" not in client.get(_pane_url(project, task)).content.decode()
 
 
 @pytest.mark.django_db

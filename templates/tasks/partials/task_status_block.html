@@ -18,7 +18,7 @@
   pending_dates_count, can_set_dates, can_set_type, own_type_count,
   contribution_type_choices, can_set_part_reviewers, part_reviewer_choices,
   done_count, reviewed_count, verified_count, verify_done_count,
-  verify_reviewed_count, assignee_count, is_assignee, my_done, my_state,
+  verify_reviewed_count, has_completion_actions, assignee_count, is_assignee, my_done, my_state,
   marks_locked, needs_review, show_review, reviewers.
   Reminders (views._reminder_context): can_remind, remind_assignee_count,
   remind_reviewer_count, reviewer_states, reminder_cooldown_minutes,
@@ -77,7 +77,7 @@
           <ol class="mt-2 flex flex-col gap-2">
             <li><span class="font-semibold text-success">1. Done.</span> Each assignee ticks Done when their part is finished; it saves straight away. Add attachment then appears under it, to add a note and a list of links, which only the task's reviewers and Leads can see, through View attachment. A Lead can tick Done for anyone. Untick to undo: you are asked to confirm first, and told what else it clears. A comment goes with the review or verification it was left on. The attachments can be changed until the part is reviewed or verified; after that, untick Done to change them.</li>
             <li><span class="font-semibold text-violet-600">2. Reviewed.</span> On a task with reviewers, a reviewer or a Lead ticks Reviewed once a part is done. A Lead can assign one or more of the task's reviewers to a person's part, from Reviewers in that person's details; then only those reviewers (and Leads) can review it. A part with no reviewers assigned can be reviewed by any of the task's reviewers. Add comment under the tick leaves a comment on the review, which the assignee, the reviewers and Leads read through View comment. Whoever reviewed it, or a Lead, can untick it. Undoing a Done mark clears its review.</li>
-            <li><span class="font-semibold text-sky-700">3. Verified.</span> A Lead ticks Verified to confirm a member's contribution, and can add a comment under it the same way.{% if task.project.tracks_credit %} On this CRediT project, that is what credits them: it records their contribution under the task's CRediT role ({{ task.get_contribution_type_display }}) on Contribution Tracking — or under a member's own role, where a Lead gave them one — and nothing is credited until then.{% else %} This project doesn't track CRediT, so it records the sign-off only.{% endif %} Leads can verify one part at a time, or use Verify all marked done or Verify all marked reviewed. Undoing a Done mark clears its verification.</li>
+            <li><span class="font-semibold text-sky-700">3. Verified.</span> A Lead ticks Verified to confirm a member's contribution, and can add a comment under it the same way.{% if task.project.tracks_credit %} On this CRediT project, that is what credits them: it records their contribution under the task's CRediT role ({{ task.get_contribution_type_display }}) on Contribution Tracking — or under a member's own role, where a Lead gave them one — and nothing is credited until then.{% else %} This project doesn't track CRediT, so it records the sign-off only.{% endif %} Leads can verify one part at a time, or several at once from Actions, beside the heading: Verify all marked done, or all reviewed. Undoing a Done mark clears its verification.</li>
             <li><span class="font-semibold text-brand-navy">4. Closed.</span> A Lead closes the whole task with Close Task at the top. Assignees can still tick their own Done and Leads can still verify after that, and reviewers can review parts marked done after it was closed. Parts already marked when the task was closed stay as they were: a review given then is locked, and a part left unreviewed can no longer be reviewed. The Done marks a Lead sets for others are locked too; a Lead re-opens the task to change any of these. A review given after the task was closed can still be unticked, and an assignee can still untick their own Done, which clears its review and verification.</li>
           </ol>
           </div>
@@ -95,6 +95,15 @@
         <span class="text-xs text-brand-text/60">{{ done_count }} of {{ assignee_count }} done</span>
       {% endif %}
     </div>
+
+    {% comment %}
+      The Lead's Actions menu — verify, remind and extend the deadline in
+      bulk — at the right end of the heading, in the matrix layout only.
+      Left out while none of its items has anyone to act on.
+    {% endcomment %}
+    {% if pane_mode and assignee_states and has_completion_actions %}
+      {% include "tasks/partials/task_completion_actions.html" %}
+    {% endif %}
 
     {% comment %}
       In the matrix layout both completion actions live in the surrounding
@@ -157,62 +166,14 @@
       </div>
 
       {% comment %}
-        The Lead's batch verification, under the progress bars: Verify all
-        marked done, and (on a task under review) Verify all marked reviewed.
-        Each says how many parts it would verify and switches off at none;
-        a click opens its confirmation modal (task_verify_batch_modal.html),
-        which names the members and posts the batch. Parts already verified
-        are skipped, so it is safe to repeat. Open whether or not the task is
-        completed, like verifying one part.
+        The dialogs behind the Lead's Actions menu, which sits in the heading
+        (task_completion_actions.html): the reminder dialog, which a row's
+        own Remind link opens too, and one confirmation modal per batch
+        verification (task_verify_batch_modal.html), naming the members it
+        would verify. Parts already verified are skipped, so a batch is safe
+        to repeat.
       {% endcomment %}
       {% if is_project_manager %}
-        <div class="mt-3 flex flex-wrap items-center gap-2" data-verify-batch>
-          {% comment %}
-            Every assignee not yet done gets the same own start date and/or
-            deadline — earlier or later than the task's. Opens the dates
-            dialog at the end of this block (task_dates_modal.html).
-          {% endcomment %}
-          {% if can_set_dates %}
-            <button type="button" class="btn btn-xs btn-outline"
-                    @click="$dispatch('open-dates', { scope: 'pending', member: '', name: '', start: '', value: '', reason: '', hasPersonal: false, timezone: null })"
-                    aria-haspopup="dialog"
-                    {% if not pending_dates_count %}disabled{% endif %}
-                    data-dates-all>Set dates for all not done ({{ pending_dates_count }})</button>
-          {% endif %}
-          <button type="button" class="btn btn-xs btn-outline"
-                  onclick="document.getElementById('verify-done-modal-{{ task.pk }}').showModal()"
-                  aria-haspopup="dialog"
-                  {% if not verify_done_count %}disabled{% endif %}
-                  data-verify-scope="done">Verify all marked done ({{ verify_done_count }})</button>
-          {% if show_review %}
-            <button type="button" class="btn btn-xs btn-outline"
-                    onclick="document.getElementById('verify-reviewed-modal-{{ task.pk }}').showModal()"
-                    aria-haspopup="dialog"
-                    {% if not verify_reviewed_count %}disabled{% endif %}
-                    data-verify-scope="reviewed">Verify all marked reviewed ({{ verify_reviewed_count }})</button>
-          {% endif %}
-          {% comment %}
-            Reminders, in-app and by email, on an open task: to every
-            assignee not done, and (on a task under review) to the reviewers
-            while parts wait for a review. Each opens the reminder dialog
-            (task_remind_modal.html) with everyone ticked; a row's own Remind
-            link opens it with just that person.
-          {% endcomment %}
-          {% if can_remind %}
-            <button type="button" class="btn btn-xs btn-outline"
-                    @click="$dispatch('open-remind', { audience: 'assignees', scope: 'all', member: '' })"
-                    aria-haspopup="dialog"
-                    {% if not remind_assignee_count %}disabled{% endif %}
-                    data-remind-all="assignees">Remind all not done ({{ remind_assignee_count }})</button>
-            {% if needs_review %}
-              <button type="button" class="btn btn-xs btn-outline"
-                      @click="$dispatch('open-remind', { audience: 'reviewers', scope: 'all', member: '' })"
-                      aria-haspopup="dialog"
-                      {% if not remind_reviewer_count %}disabled{% endif %}
-                      data-remind-all="reviewers">Remind reviewers ({{ remind_reviewer_count }})</button>
-            {% endif %}
-          {% endif %}
-        </div>
         {% if can_remind %}
           {% include "tasks/partials/task_remind_modal.html" with task=task assignee_states=assignee_states reviewer_states=reviewer_states %}
         {% endif %}
