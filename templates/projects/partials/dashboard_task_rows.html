@@ -1,0 +1,52 @@
+{% load task_tags %}
+{% comment %}
+Task rows for one of the dashboard's lists (Overdue, Up next).
+
+    {% include "projects/partials/dashboard_task_rows.html" with tasks=overdue_tasks list_label="Overdue tasks" %}
+
+One card per row, linking to the task: its name, then the project and
+when it is due. The date is the reader's own deadline -- their
+individual one where a Lead set it ("(yours)"), else the task's. Text
+pills on the right say what the row needs from them beyond doing it.
+Keep the shape in step with dashboard_requests.html.
+{% endcomment %}
+<ul aria-label="{{ list_label }}" class="flex flex-col gap-2 list-none p-0 m-0">
+  {% for task in tasks %}
+    <li>
+      <a href="{% url 'tasks:detail' project_pk=task.project_id pk=task.pk %}"
+         class="brand-card px-3 py-2 hover:shadow-md transition flex items-start gap-3">
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <p class="text-sm leading-snug truncate font-semibold text-brand-navy">{{ task.name }}</p>
+          <p class="text-xs text-brand-text/60">
+            {{ task.project.name }}
+            {% if task.my_deadline %}
+              &middot;
+              {% if task.my_deadline < now %}
+                <span class="text-error font-medium whitespace-nowrap">Overdue since {{ task.my_deadline|in_zone:task.my_deadline_tz|date:"M j" }}</span>
+              {% else %}
+                Due {{ task.my_deadline|in_zone:task.my_deadline_tz|date:"M j" }}
+              {% endif %}
+              {% if task.my_deadline != task.deadline %}(yours){% endif %}
+            {% else %}
+              &middot; No due date
+            {% endif %}
+          </p>
+        </div>
+
+        {% if task.is_priority or task.has_to_review or task.has_to_verify %}
+          <div class="flex items-center gap-2 shrink-0 mt-0.5">
+            {% if task.is_priority %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-error/10 text-error">High priority</span>
+            {% endif %}
+            {% if task.has_to_review %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-brand-coral/10 text-brand-coral">To review</span>
+            {% endif %}
+            {% if task.has_to_verify %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-brand-navy/10 text-brand-navy">To verify</span>
+            {% endif %}
+          </div>
+        {% endif %}
+      </a>
+    </li>
+  {% endfor %}
+</ul>

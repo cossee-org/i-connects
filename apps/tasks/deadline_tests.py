@@ -397,14 +397,15 @@ def test_dashboard_overdue_follows_the_users_own_deadline(client, pm_user, user,
     dashboard = reverse("projects:dashboard")
 
     client.force_login(other_user)
-    response = client.get(dashboard, {"type": "overdue"})
-    assert response.context["active_tasks_match_count"] == 0
-    content = client.get(dashboard).content.decode()
-    assert "(yours)" in content
+    response = client.get(dashboard)
+    assert response.context["overdue_task_count"] == 0
+    assert response.context["overdue_tasks"] == []
+    assert "(yours)" in response.content.decode()
 
     client.force_login(user)
-    response = client.get(dashboard, {"type": "overdue"})
-    assert response.context["active_tasks_match_count"] == 1
+    response = client.get(dashboard)
+    assert response.context["overdue_task_count"] == 1
+    assert [t.pk for t in response.context["overdue_tasks"]] == [task.pk]
 
 
 @pytest.mark.django_db

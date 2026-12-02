@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% load project_tags %}
 
 {% block title %}Home &mdash; i&bull;CONNECTS{% endblock %}
 
@@ -7,151 +6,82 @@
 
 {% block content %}
 
-<div class="flex items-center justify-between mb-6">
-  <h1 class="page-title font-semibold text-brand-navy">Dashboard</h1>
-</div>
+<h1 class="page-title font-semibold text-brand-navy mb-6">Dashboard</h1>
 
-{% comment %}
-Summary tiles. Each counts one slice of what is waiting on the user and
-doubles as the filter for it: following a tile narrows the list below to
-exactly what it counted, and following the pressed one clears it. They
-replace a Type dropdown that did the same job one click deeper. The
-project count lives in the Projects panel's heading instead -- it is not
-work waiting on anyone, and a tile for it said nothing the panel does not.
-{% endcomment %}
-<nav aria-label="Filter what is waiting on you" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
-  {% include "projects/partials/dashboard_tile.html" with type="tasks" label="Open tasks" count=active_tasks_total icon="tasks" %}
-  {% include "projects/partials/dashboard_tile.html" with type="overdue" label="Overdue" count=overdue_task_count icon="clock" alert=True %}
-  {% include "projects/partials/dashboard_tile.html" with type="review" label="To review" count=review_task_count icon="review" %}
-  {% include "projects/partials/dashboard_tile.html" with type="requests" label="Requests" count=incoming_request_count icon="requests" %}
-</nav>
-
-<div class="grid gap-6 lg:grid-cols-3 items-start">
+<div class="flex flex-col gap-8">
 
   {% comment %}
-  Everything waiting on the user, in one card: their open tasks, then
-  the requests they can act on. A preview of each; the Tasks and Requests
-  pages carry the full, filterable lists. The page scrolls rather than
-  the list -- an inner scroll box here used to hide the requests below
-  the tasks behind a second scrollbar.
+  The counts, in the order the lists below run: what is late, who is
+  waiting on an answer, everything still open, and where it all lives.
+  Each links to the page with the full list.
   {% endcomment %}
-  <section id="dashboard-open-work" aria-labelledby="dashboard-open-work-heading"
-           class="lg:col-span-2 brand-card">
-    <div class="flex items-center gap-3 flex-wrap px-4 py-3 border-b border-brand-light/60">
-      <h2 id="dashboard-open-work-heading" class="text-sm font-semibold text-brand-navy">Waiting on you</h2>
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+    <a href="{% url 'tasks:my_list' %}?sort=deadline_asc"
+       class="brand-card px-4 py-3 flex flex-col gap-1 hover:ring-1 hover:ring-brand-navy/20 transition-shadow">
+      <span class="text-xs font-medium uppercase tracking-wide text-brand-text/50">Overdue</span>
+      <span class="text-2xl font-bold {% if overdue_task_count %}text-error{% else %}text-brand-navy{% endif %}">{{ overdue_task_count }}</span>
+    </a>
+    <a href="{% url 'projects:requests' %}"
+       class="brand-card px-4 py-3 flex flex-col gap-1 hover:ring-1 hover:ring-brand-navy/20 transition-shadow">
+      <span class="text-xs font-medium uppercase tracking-wide text-brand-text/50">Requests</span>
+      <span class="text-2xl font-bold text-brand-navy">{{ request_count }}</span>
+    </a>
+    <a href="{% url 'tasks:my_list' %}"
+       class="brand-card px-4 py-3 flex flex-col gap-1 hover:ring-1 hover:ring-brand-navy/20 transition-shadow">
+      <span class="text-xs font-medium uppercase tracking-wide text-brand-text/50">Open tasks</span>
+      <span class="text-2xl font-bold text-brand-navy">{{ open_task_count }}</span>
+    </a>
+    <a href="{% url 'projects:my_list' %}"
+       class="brand-card px-4 py-3 flex flex-col gap-1 hover:ring-1 hover:ring-brand-navy/20 transition-shadow">
+      <span class="text-xs font-medium uppercase tracking-wide text-brand-text/50">Projects</span>
+      <span class="text-2xl font-bold text-brand-navy">{{ project_count }}</span>
+    </a>
+  </div>
 
-      {% if current_type %}
-        {% comment %}
-        The filter a tile set, named, with the way back out of it -- the
-        pressed tile says the same, but sits out of sight on a phone once
-        the list is scrolled.
-        {% endcomment %}
-        <a href="?sort={{ current_sort }}"
-           class="inline-flex items-center gap-1 rounded-full bg-brand-navy/10 text-brand-navy text-xs font-medium pl-2.5 pr-1.5 py-0.5 hover:bg-brand-navy/15"
-           aria-label="Showing {% if shows_requests %}{{ incoming_requests_label }}{% else %}{{ active_tasks_label }}{% endif %} only. Show everything">
-          {% if shows_requests %}{{ incoming_requests_label|capfirst }}{% else %}{{ active_tasks_label|capfirst }}{% endif %}
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
-            <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" />
-          </svg>
-        </a>
-      {% endif %}
+  {% comment %}
+  What to act on, most urgent first. A list with nothing in it is left
+  out rather than shown empty, so the page only ever holds work.
+  {% endcomment %}
+  {% if overdue_tasks or requests or upcoming_tasks %}
 
-      {# Nothing to sort when the card shows only its empty state. #}
-      {% if active_tasks or incoming_requests or current_type %}
-      <form method="get" id="filter-form-open-work" class="ml-auto flex items-center gap-2">
-        <input type="hidden" name="type" value="{{ current_type }}">
-        <input type="hidden" name="sort" id="sort-input-open-work" value="{{ current_sort }}">
-
-        <div x-data="{
-          open: false,
-          options: [
-            {value: 'oldest', label: 'Date (oldest first)', short: 'Oldest'},
-            {value: 'newest', label: 'Date (newest first)', short: 'Newest'}
-          ],
-          current: '{{ current_sort }}',
-          get label() {
-            const opt = this.options.find(o => o.value === this.current);
-            return 'Sort: ' + (opt ? opt.short : 'Oldest');
-          },
-          pick(val) {
-            this.current = val;
-            document.getElementById('sort-input-open-work').value = val;
-            this.open = false;
-            document.getElementById('filter-form-open-work').submit();
-          }
-        }" class="relative" @keydown.escape="open = false" @click.outside="open = false">
-          {% comment %}
-          Just the word, where Type shows the choice it is on: the sort has
-          a default every list already reads in, so spelling it out on the
-          button said little and made the wider of the two controls. The
-          open menu still marks the current one, and the button keeps it in
-          its accessible name for anyone who cannot see that (A11Y_GUIDE #6).
-          {% endcomment %}
-          <button type="button" @click="open = !open" :aria-expanded="open" :aria-label="label"
-                  class="inline-flex items-center justify-between gap-1 bg-white border border-gray-200 hover:bg-gray-50 transition-colors rounded-md px-2 py-1 text-xs text-gray-600 shadow-sm">
-            <span>Sort</span>
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3 h-3 text-brand-text/50 shrink-0" aria-hidden="true">
-              <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
-            </svg>
-          </button>
-          <div x-cloak x-show="open"
-               x-transition:enter="transition ease-out duration-100" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
-               x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
-               class="absolute right-0 mt-1 w-40 bg-white rounded-lg shadow-lg border border-gray-100 py-1 z-30">
-            <template x-for="opt in options" :key="opt.value">
-              <button type="button" @click="pick(opt.value)"
-                      class="w-full text-left px-3 py-1.5 text-xs text-gray-900 hover:bg-gray-50 transition-colors whitespace-nowrap"
-                      :class="opt.value === current ? 'font-semibold bg-gray-50' : 'font-normal'"
-                      x-text="opt.label"></button>
-            </template>
-          </div>
-        </div>
-
-        <noscript>
-          <label class="sr-only" for="sort-select-open-work">Sort by</label>
-          <select id="sort-select-open-work" name="sort">
-            <option value="oldest" {% if current_sort == 'oldest' %}selected{% endif %}>Date (oldest first)</option>
-            <option value="newest" {% if current_sort == 'newest' %}selected{% endif %}>Date (newest first)</option>
-          </select>
-          <button type="submit" class="btn btn-xs">Apply</button>
-        </noscript>
-      </form>
-      {% endif %}
-    </div>
-
-    {% if active_tasks or incoming_requests or current_type %}
-      <div class="flex flex-col divide-y divide-brand-light/60">
-        {% if shows_tasks %}
-          <div>
-            {% if shows_requests %}
-              <h3 class="px-4 pt-3 text-[11px] font-semibold uppercase tracking-wide text-brand-text/50">
-                Tasks <span class="tabular-nums">&middot; {{ active_tasks_match_count }}</span>
-              </h3>
-            {% endif %}
-            {% include "projects/partials/dashboard_active_tasks.html" %}
-          </div>
+    {% if overdue_tasks %}
+      <section aria-labelledby="dashboard-overdue-heading" class="flex flex-col gap-3">
+        <h2 id="dashboard-overdue-heading" class="text-sm font-semibold uppercase tracking-wide text-brand-text/70">Overdue</h2>
+        {% include "projects/partials/dashboard_task_rows.html" with tasks=overdue_tasks list_label="Overdue tasks" %}
+        {% if overdue_task_count > overdue_tasks|length %}
+          <a href="{% url 'tasks:my_list' %}?sort=deadline_asc" class="self-start text-sm text-brand-navy hover:text-brand-coral">All {{ overdue_task_count }} overdue tasks &rarr;</a>
         {% endif %}
-        {% if shows_requests %}
-          <div>
-            {% if shows_tasks %}
-              <h3 class="px-4 pt-3 text-[11px] font-semibold uppercase tracking-wide text-brand-text/50">
-                Requests <span class="tabular-nums">&middot; {{ incoming_request_match_count }}</span>
-              </h3>
-            {% endif %}
-            {% include "projects/partials/dashboard_requests.html" %}
-          </div>
-        {% endif %}
-      </div>
-    {% else %}
-      <div class="p-4">
-        {% include "_components/empty_state.html" with title="Nothing waiting on you" body="Tasks assigned to you or awaiting your review, join requests to the projects you manage, and invitations you've received will all appear here." %}
-      </div>
+      </section>
     {% endif %}
-  </section>
 
-  <aside class="flex flex-col gap-6">
-    {% include "projects/partials/dashboard_projects.html" %}
-  </aside>
+    {% if requests %}
+      <section aria-labelledby="dashboard-requests-heading" class="flex flex-col gap-3">
+        <h2 id="dashboard-requests-heading" class="text-sm font-semibold uppercase tracking-wide text-brand-text/70">Requests</h2>
+        {% include "projects/partials/dashboard_requests.html" %}
+        {% if request_count > requests|length %}
+          <a href="{% url 'projects:requests' %}" class="self-start text-sm text-brand-navy hover:text-brand-coral">All {{ request_count }} requests &rarr;</a>
+        {% endif %}
+      </section>
+    {% endif %}
+
+    {% if upcoming_tasks %}
+      <section aria-labelledby="dashboard-upcoming-heading" class="flex flex-col gap-3">
+        <h2 id="dashboard-upcoming-heading" class="text-sm font-semibold uppercase tracking-wide text-brand-text/70">Up next</h2>
+        {% include "projects/partials/dashboard_task_rows.html" with tasks=upcoming_tasks list_label="Upcoming tasks" %}
+        {% if upcoming_task_count > upcoming_tasks|length %}
+          <a href="{% url 'tasks:my_list' %}?sort=deadline_asc" class="self-start text-sm text-brand-navy hover:text-brand-coral">All {{ upcoming_task_count }} upcoming tasks &rarr;</a>
+        {% endif %}
+      </section>
+    {% endif %}
+
+  {% else %}
+    <div class="brand-card px-6 py-10 text-center">
+      <p class="text-base font-semibold text-brand-navy">Nothing waiting on you</p>
+      <p class="text-sm text-brand-text/70 mt-1 max-w-md mx-auto">
+        Tasks assigned to you or awaiting your review, join requests to the projects you lead, and invitations you receive will appear here.
+      </p>
+    </div>
+  {% endif %}
 
 </div>
 

@@ -121,94 +121,40 @@ from .services import (
 
 
 class DashboardView(LoginRequiredMixin, TemplateView):
-    """Personal dashboard — summary tiles, everything waiting on the user, their projects."""
+    """Personal dashboard: what the user should act on, most urgent first.
+
+    A short row of counts, then up to three lists -- overdue tasks,
+    requests waiting on the user's answer, and the tasks due next. Each
+    list is a preview; the Tasks and Requests pages carry the full,
+    filterable ones. A list with nothing in it is left off the page.
+    """
 
     template_name = "dashboard.html"
 
-    # The dashboard shows a preview of each list, not the whole thing — the
-    # Tasks and Requests pages are where the full, filterable lists live.
-    ACTIVE_TASK_LIMIT = 5
-    REQUEST_LIMIT = 5
-    PROJECT_LIMIT = 5
-
-    # Controls on the "Active tasks and requests" section. "" is no type
-    # filter (both groups); "date" sort is the default reading order --
-    # tasks by how soon they are due, requests newest first.
-    #
-    # Each type narrows to one group and, for the finer ones, to a slice of
-    # it. Which map a type appears in is what decides whether that group
-    # renders at all; the value is the noun its "All N ..." link and its
-    # empty line use, so both say what was actually filtered to.
-    _TASK_TYPE_LABELS = {
-        "": "tasks",
-        "tasks": "tasks",
-        "overdue": "overdue tasks",
-        "review": "tasks to review",
-    }
-    _REQUEST_TYPE_LABELS = {
-        "": "requests",
-        "requests": "requests",
-        "join_requests": "join requests",
-        "invitations": "invitations",
-    }
-    _TYPES = tuple(
-        t for t in (*_TASK_TYPE_LABELS, *_REQUEST_TYPE_LABELS) if t
-    )
-    # Both sorts key off the date each row already shows -- a task's
-    # deadline, a request's age -- so the order always matches what is on
-    # screen. A task with no deadline has nothing to compare, so it sorts
-    # last either way rather than leading the "oldest" list.
-    #
-    # "oldest" is the default: this list is capped at a handful of rows, and
-    # newest-first pushes the overdue and the imminent off the end of it --
-    # exactly the rows the dashboard exists to surface.
-    _SORTS = ("oldest", "newest")
+    # Rows shown per list. The rest is one "All N ..." link away.
+    LIST_LIMIT = 5
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         user = self.request.user
-
-        from collections import Counter
 
         from django.db.models import Exists, F, OuterRef, Subquery, Q
         from django.utils import timezone
         from apps.core.enums import TaskStatus, MemberPrivileges
         from apps.tasks.models import Task, TaskLog
 
-        # --- "Active tasks and requests" controls --------------------------
-        current_type = self.request.GET.get("type", "")
-        if current_type not in self._TYPES:
-            current_type = ""
-        current_sort = self.request.GET.get("sort", "")
-        if current_sort not in self._SORTS:
-            current_sort = "oldest"
-        context["current_type"] = current_type
-        context["current_sort"] = current_sort
-        # The summary tile that shows as pressed: the Requests tile stands
-        # for its finer types too, which are reachable by URL only.
-        context["active_tile"] = (
-            "requests" if current_type in ("join_requests", "invitations") else current_type
-        )
-        shows_tasks = current_type in self._TASK_TYPE_LABELS
-        shows_requests = current_type in self._REQUEST_TYPE_LABELS
-        context["shows_tasks"] = shows_tasks
-        context["shows_requests"] = shows_requests
-        context["active_tasks_label"] = self._TASK_TYPE_LABELS.get(current_type, "tasks")
-        context["incoming_requests_label"] = self._REQUEST_TYPE_LABELS.get(
-            current_type, "requests"
+        now = timezone.now()
+        context["now"] = now
+
+        context["project_count"] = (
+            Project.objects.filter(privileges__user=user).distinct().count()
         )
 
-        # --- Privilege map -------------------------------------------------
-        privs = ProjectPrivilege.objects.filter(user=user).select_related("project")
-        privs_map = {p.project_id: p.privilege for p in privs}
-        pm_project_ids = [
-            pid for pid, priv in privs_map.items()
-            if priv == MemberPrivileges.PROJECT_MANAGER
-        ]
-
-        # --- Task querysets ------------------------------------------------
+        # --- Open tasks ----------------------------------------------------
+        # Every task still open for the user, whether they are assigned to it
+        # or reviewing it. A task the user is both assigned to and reviewing
+        # appears once, matching the Tasks page's merged total.
         user_member_qs = ProjectMember.objects.filter(users=user)
-
         latest_log_status = Subquery(
             TaskLog.objects.filter(
                 task=OuterRef("pk"),
@@ -217,14 +163,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             .order_by("-created_at")
             .values("status")[:1]
         )
-
-        # Every task still open for the user, whether they are assigned to it
-        # or reviewing it -- the source of both the "Tasks" tile count and the
-        # active-task list below it. A task the user is both assigned to and
-        # reviewing appears once, matching the Tasks page's and sidebar's
-        # merged total (summing active_task_count + review_task_count would
-        # double-count those).
-        active_tasks_qs = (
+        open_tasks = (
             Task.objects.filter(
                 Q(assigned_members__users=user) | Q(reviewers__users=user),
                 status=TaskStatus.NOT_COMPLETED,
@@ -234,134 +173,66 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             # row mean for this user.
             .with_my_deadline(user)
             # has_to_review / has_to_verify: the rows' To review and To
-            # verify marks, by the All tasks page's rules — a row waiting on
-            # both carries both.
+            # verify marks, by the All tasks page's rules.
             .with_waiting_on(user)
             .annotate(
                 user_log_status=latest_log_status,
                 is_assigned=Exists(user_member_qs.filter(assigned_tasks=OuterRef("pk"))),
-                is_reviewing=Exists(user_member_qs.filter(reviewed_tasks=OuterRef("pk"))),
             )
+            # Drop the parts the user has already marked done. NULL-safe: a
+            # task with no log yet has user_log_status NULL, which a bare
+            # ~Q(...=COMPLETED) would drop too.
             .filter(
                 Q(is_assigned=False)
                 | Q(user_log_status__isnull=True)
                 | ~Q(user_log_status=TaskStatus.COMPLETED)
             )
             .distinct()
-        )
-
-        now = timezone.now()
-        context["now"] = now
-
-        # One pass over the open tasks feeds every count on the page: the
-        # summary tiles (each the size of the list its filter shows) and the
-        # per-project counts in the Projects panel. Reading the rows once
-        # beats a COUNT query per tile, and keeps the numbers in step with
-        # each other by construction.
-        open_rows = list(
-            active_tasks_qs.values_list("pk", "project_id", "my_deadline", "is_reviewing")
-        )
-        open_by_project = Counter(project_id for _, project_id, _, _ in open_rows)
-        context["active_tasks_total"] = len(open_rows)
-        context["overdue_task_count"] = sum(
-            1 for _, _, deadline, _ in open_rows if deadline is not None and deadline < now
-        )
-        context["review_task_count"] = sum(1 for *_, reviewing in open_rows if reviewing)
-
-        # --- Projects ------------------------------------------------------
-        # The side panel previews the most recently touched few, each with
-        # how much of the reader's own open work sits in it; the Projects
-        # page carries the rest.
-        user_projects = list(
-            Project.objects.filter(privileges__user=user)
-            .distinct()
-            .order_by("-updated_at")
-        )
-        context["project_count"] = len(user_projects)
-        for project in user_projects[: self.PROJECT_LIMIT]:
-            project.my_open_task_count = open_by_project.get(project.pk, 0)
-        context["recent_projects"] = user_projects[: self.PROJECT_LIMIT]
-
-        # The finer task types narrow the same queryset; the count follows,
-        # so the section's badge and the "All N ..." link below the rows
-        # both describe the filtered set rather than the whole one.
-        if current_type == "overdue":
-            matching_tasks_qs = active_tasks_qs.filter(my_deadline__lt=now)
-        elif current_type == "review":
-            matching_tasks_qs = active_tasks_qs.filter(is_reviewing=True)
-        else:
-            matching_tasks_qs = active_tasks_qs
-
-        # nulls_last keeps undated tasks at the end in both directions
-        # (SQLite orders NULLs before everything by default, Postgres after).
-        if current_sort == "newest":
-            task_order = (F("my_deadline").desc(nulls_last=True), "-created_at", "id")
-        else:
-            task_order = (F("my_deadline").asc(nulls_last=True), "created_at", "id")
-
-        if not shows_tasks:
-            context["active_tasks"] = []
-            context["active_tasks_match_count"] = 0
-        else:
-            context["active_tasks"] = list(
-                matching_tasks_qs.select_related("project", "container")
-                .prefetch_related("assigned_members")
-                .order_by(*task_order)[: self.ACTIVE_TASK_LIMIT]
-            )
-            # Already counted above, by the same rules the filters apply.
-            context["active_tasks_match_count"] = {
-                "overdue": context["overdue_task_count"],
-                "review": context["review_task_count"],
-            }.get(current_type, context["active_tasks_total"])
-
-        # --- Pending join requests (PM only) ----------------------------------
-        if pm_project_ids:
-            pending_join_requests = list(
-                JoinRequest.objects.filter(
-                    project_id__in=pm_project_ids,
-                    status=JoinRequestStatus.PENDING,
-                )
-                .select_related("user", "project")
-                .order_by("-created_at")
-            )
-        else:
-            pending_join_requests = []
-        context["pending_join_requests"] = pending_join_requests
-        context["pending_join_request_count"] = len(pending_join_requests)
-
-        # --- Invitation requests (invitations addressed to the current user) ---
-        invitation_requests = list(
-            Invitation.objects.addressed_to(user)
             .select_related("project")
-            .order_by("-created_at")
         )
-        context["invitation_requests"] = invitation_requests
-        context["invitation_request_count"] = len(invitation_requests)
+        overdue = open_tasks.filter(my_deadline__lt=now)
+        # Spelled out rather than exclude(my_deadline__lt=now): in SQL,
+        # NOT (NULL < now) is NULL, which would drop every undated task.
+        upcoming = open_tasks.filter(Q(my_deadline__isnull=True) | Q(my_deadline__gte=now))
 
-        # --- Incoming requests list -------------------------------------------
-        # Join requests awaiting the user's review plus invitations addressed
-        # to them, merged and tagged by kind so a single list can render both
-        # -- the same item shape the Requests page's "Incoming" tab uses.
-        incoming_requests = [
-            {"kind": "join_request", "obj": jr} for jr in pending_join_requests
-        ] + [{"kind": "invitation", "obj": inv} for inv in invitation_requests]
-        incoming_requests.sort(
-            key=lambda item: item["obj"].created_at,
-            reverse=current_sort == "newest",
+        context["open_task_count"] = open_tasks.count()
+        context["overdue_task_count"] = overdue.count()
+        context["upcoming_task_count"] = context["open_task_count"] - context["overdue_task_count"]
+        # Longest overdue first: the most pressing row leads.
+        context["overdue_tasks"] = list(
+            overdue.order_by("my_deadline", "id")[: self.LIST_LIMIT]
         )
-        context["incoming_request_count"] = len(incoming_requests)
+        # Soonest first; a task with no deadline has nothing to compare, so
+        # it waits at the end (nulls_last: SQLite and Postgres disagree on
+        # where NULLs go by default).
+        context["upcoming_tasks"] = list(
+            upcoming.order_by(F("my_deadline").asc(nulls_last=True), "created_at", "id")[
+                : self.LIST_LIMIT
+            ]
+        )
 
-        if current_type == "join_requests":
-            matching_requests = [i for i in incoming_requests if i["kind"] == "join_request"]
-        elif current_type == "invitations":
-            matching_requests = [i for i in incoming_requests if i["kind"] == "invitation"]
-        else:
-            matching_requests = incoming_requests
-
-        if not shows_requests:
-            matching_requests = []
-        context["incoming_request_match_count"] = len(matching_requests)
-        context["incoming_requests"] = matching_requests[: self.REQUEST_LIMIT]
+        # --- Requests waiting on the user's answer -------------------------
+        # Join requests to projects the user leads, plus invitations
+        # addressed to them -- the same item shape the Requests page's
+        # "Incoming" tab uses. Oldest first: whoever has waited longest is
+        # answered first.
+        pm_project_ids = ProjectPrivilege.objects.filter(
+            user=user, privilege=MemberPrivileges.PROJECT_MANAGER
+        ).values_list("project_id", flat=True)
+        join_requests = (
+            JoinRequest.objects.filter(
+                project_id__in=pm_project_ids,
+                status=JoinRequestStatus.PENDING,
+            )
+            .select_related("user", "project")
+        )
+        invitations = Invitation.objects.addressed_to(user).select_related("project")
+        requests = [{"kind": "join_request", "obj": jr} for jr in join_requests] + [
+            {"kind": "invitation", "obj": inv} for inv in invitations
+        ]
+        requests.sort(key=lambda item: item["obj"].created_at)
+        context["request_count"] = len(requests)
+        context["requests"] = requests[: self.LIST_LIMIT]
 
         return context
 
