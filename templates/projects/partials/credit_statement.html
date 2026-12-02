@@ -4,7 +4,7 @@
   (https://marton-balazs-kovacs.github.io/tenzing/).
 
   The body of the CRediT statement modal, opened from the page's Export
-  menu; the modal's own header names it.
+  menu, header included.
 
   Three choices over it: one line per role or per person; full names or
   initials; people listed by most roles or alphabetically. Changing one
@@ -17,6 +17,16 @@
   the statement_*_choices lists.
 {% endcomment %}
 
+{% comment %}
+  The modal's header lives here rather than on the page, so its popover can
+  say what this statement leaves out. The popover opens downward over the
+  options, inside the modal box, where it can be seen.
+{% endcomment %}
+<div class="flex items-center gap-2 mb-4">
+  <h3 id="credit-statement-title" class="text-lg font-semibold text-brand-navy">CRediT statement</h3>
+  {% include "_components/info_popover.html" with label="CRediT statement" body="Written from the verified credit on this project: everyone credited with a role is named under it once, however many tasks they earned it on. The order people are listed in is a starting point; set it to your author order once you paste it. JATS (XML) has the same people and roles in the form journals' submission systems read, with each person's ORCID iD and institution where their profile has them." link_href="https://credit.niso.org/" link_text="What is CRediT?" note=statement.left_out_note %}
+</div>
+
 {% if not statement %}
   {% if statement.left_out %}
     {% include "_components/empty_state.html" with title="No CRediT roles to state yet" body="Every contribution on this project is recorded as Other, which is not a CRediT role. A lead can give each one a role under Every contribution." %}
@@ -26,7 +36,7 @@
 {% else %}
   {% url 'projects:credit_statement' pk=project.pk as statement_url %}
   <form id="credit-statement-options"
-        class="flex flex-wrap gap-x-8 gap-y-3 mb-4"
+        class="flex flex-wrap gap-6 mb-4"
         hx-get="{{ statement_url }}"
         hx-trigger="change"
         hx-target="#credit-statement-body"
@@ -86,7 +96,7 @@
         </div>
       {% endif %}
 
-      <div class="space-y-1 text-brand-text leading-relaxed rounded-lg border border-brand-light/60 bg-brand-lighter/30 p-4 max-h-[50vh] overflow-y-auto" data-testid="credit-statement">
+      <div class="space-y-1 text-brand-text leading-relaxed rounded-lg border border-brand-light/60 bg-brand-lighter/40 p-4 max-h-96 overflow-y-auto" data-testid="credit-statement">
         {% if statement.options.order == "contributor" %}
           {% for c in statement.contributors %}
             <p><span class="font-semibold text-brand-navy">{{ c.label }}:</span> {{ c.roles_text }}</p>
@@ -98,16 +108,7 @@
         {% endif %}
       </div>
 
-      <p class="text-xs text-brand-text/60 mt-3">
-        Written from the verified credit on this project: everyone credited with a role is named under it once, however many tasks they earned it on.
-        The order people are listed in is a starting point; set it to your author order once you paste it.
-        {% if statement.left_out %}
-          {{ statement.left_out }} contribution{{ statement.left_out|pluralize }} recorded as Other {{ statement.left_out|pluralize:"is,are" }} left out, since Other is not a CRediT role.
-        {% endif %}
-      </p>
-
-      <div class="flex flex-wrap items-center justify-end gap-2 mt-5">
-        {% include "_components/info_popover.html" with label="JATS XML" body="The same people and roles as a JATS contrib-group, with each person's ORCID iD and institution where their profile has them. Journals' submission systems read CRediT roles from it." link_href="https://credit.niso.org/" link_text="About CRediT" %}
+      <div class="flex flex-wrap items-center justify-end gap-2 mt-4">
         <a href="{{ txt_url }}{{ query }}" class="btn btn-outline btn-primary btn-sm"
            aria-label="Download the CRediT statement as text">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
@@ -126,7 +127,7 @@
           </svg>
           JATS (XML)
         </a>
-        <button type="button" class="btn btn-sm bg-brand-navy hover:bg-brand-navy/90 text-white border-0"
+        <button type="button" class="btn btn-primary btn-sm"
                 @click="navigator.clipboard.writeText(text).then(() => { copied = true; setTimeout(() => copied = false, 1500) })">
           {# clipboard-document #}
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"

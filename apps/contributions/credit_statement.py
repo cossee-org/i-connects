@@ -228,6 +228,21 @@ class CreditStatement:
         return [f"{role.label}: {role.names_text}" for role in self.roles]
 
     @property
+    def left_out_note(self) -> str:
+        """What the statement leaves out, said in a sentence; empty if nothing."""
+        if not self.left_out:
+            return ""
+        if self.left_out == 1:
+            return (
+                "1 contribution recorded as Other is left out, since Other "
+                "is not a CRediT role."
+            )
+        return (
+            f"{self.left_out} contributions recorded as Other are left out, "
+            "since Other is not a CRediT role."
+        )
+
+    @property
     def text(self) -> str:
         return "\n".join(self.lines)
 
