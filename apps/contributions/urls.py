@@ -45,6 +45,11 @@ urlpatterns = [
         name="project_contributions_csv",
     ),
     path(
+        "projects/<int:project_pk>/credit-statement.<str:fmt>",
+        views.CreditStatementDownloadView.as_view(),
+        name="credit_statement_download",
+    ),
+    path(
         "my/contributions.csv",
         views.MyContributionsCSVView.as_view(),
         name="my_contributions_csv",

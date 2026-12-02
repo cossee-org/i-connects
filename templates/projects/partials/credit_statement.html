@@ -1,0 +1,143 @@
+{% comment %}
+  Contribution Tracking → CRediT statement: the ledger written up as the
+  author-contribution statement a journal asks for, after tenzing
+  (https://marton-balazs-kovacs.github.io/tenzing/).
+
+  The body of the CRediT statement modal, opened from the page's Export
+  menu, header included.
+
+  Three choices over it: one line per role or per person; full names or
+  initials; people listed by most roles or alphabetically. Changing one
+  re-fetches this partial with the form's values and swaps only the
+  statement (hx-select), so the radio keeps focus. The downloads carry the
+  same choices, so the .txt is the text on screen; the JATS XML is the same
+  people and roles in the structure a publisher's system reads.
+
+  Swapped into #credit-statement-modal-body. Needs statement, project and
+  the statement_*_choices lists.
+{% endcomment %}
+
+{% comment %}
+  The modal's header lives here rather than on the page, so its popover can
+  say what this statement leaves out. The popover opens downward over the
+  options, inside the modal box, where it can be seen.
+{% endcomment %}
+<div class="flex items-center gap-2 mb-4">
+  <h3 id="credit-statement-title" class="text-lg font-semibold text-brand-navy">CRediT statement</h3>
+  {% include "_components/info_popover.html" with label="CRediT statement" body="Written from the verified credit on this project: everyone credited with a role is named under it once, however many tasks they earned it on. The order people are listed in is a starting point; set it to your author order once you paste it. JATS (XML) has the same people and roles in the form journals' submission systems read, with each person's ORCID iD and institution where their profile has them." link_href="https://credit.niso.org/" link_text="What is CRediT?" note=statement.left_out_note %}
+</div>
+
+{% if not statement %}
+  {% if statement.left_out %}
+    {% include "_components/empty_state.html" with title="No CRediT roles to state yet" body="Every contribution on this project is recorded as Other, which is not a CRediT role. A lead can give each one a role under Every contribution." %}
+  {% else %}
+    {% include "_components/empty_state.html" with title="No contributions yet" body="The statement is written from the credit on this project, which appears as a lead verifies members' parts on tasks." %}
+  {% endif %}
+{% else %}
+  {% url 'projects:credit_statement' pk=project.pk as statement_url %}
+  <form id="credit-statement-options"
+        class="flex flex-wrap gap-6 mb-4"
+        hx-get="{{ statement_url }}"
+        hx-trigger="change"
+        hx-target="#credit-statement-body"
+        hx-select="#credit-statement-body"
+        hx-swap="outerHTML">
+    <fieldset>
+      <legend class="text-xs font-semibold uppercase tracking-wide text-brand-text/60 mb-1">Arrange</legend>
+      <div class="flex flex-wrap gap-x-4 gap-y-1">
+        {% for value, label in statement_order_choices %}
+          <label class="flex items-center gap-2 text-sm cursor-pointer">
+            <input type="radio" class="radio radio-sm" name="order" value="{{ value }}"
+                   {% if statement.options.order == value %}checked{% endif %}>
+            <span>{{ label }}</span>
+          </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend class="text-xs font-semibold uppercase tracking-wide text-brand-text/60 mb-1">Names</legend>
+      <div class="flex flex-wrap gap-x-4 gap-y-1">
+        {% for value, label in statement_names_choices %}
+          <label class="flex items-center gap-2 text-sm cursor-pointer">
+            <input type="radio" class="radio radio-sm" name="names" value="{{ value }}"
+                   {% if statement.options.names == value %}checked{% endif %}>
+            <span>{{ label }}</span>
+          </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend class="text-xs font-semibold uppercase tracking-wide text-brand-text/60 mb-1">List people</legend>
+      <div class="flex flex-wrap gap-x-4 gap-y-1">
+        {% for value, label in statement_authors_choices %}
+          <label class="flex items-center gap-2 text-sm cursor-pointer">
+            <input type="radio" class="radio radio-sm" name="authors" value="{{ value }}"
+                   {% if statement.options.authors == value %}checked{% endif %}>
+            <span>{{ label }}</span>
+          </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+  </form>
+
+  <div id="credit-statement-body" aria-live="polite">
+    {% url 'contributions:credit_statement_download' project_pk=project.pk fmt='txt' as txt_url %}
+    {% url 'contributions:credit_statement_download' project_pk=project.pk fmt='xml' as xml_url %}
+    {% with query="?order="|add:statement.options.order|add:"&names="|add:statement.options.names|add:"&authors="|add:statement.options.authors %}
+    <div x-data="{ copied: false, text: '{{ statement.text|escapejs }}' }">
+      {% if statement.ambiguous_initials %}
+        <div role="alert" class="alert alert-warning text-sm mb-4">
+          <span>
+            {% for initials, people in statement.ambiguous_initials.items %}
+              <strong>{{ initials }}</strong> stands for {{ people|join:" and " }}.
+            {% endfor %}
+            Use full names, or tell readers apart by hand once you paste it.
+          </span>
+        </div>
+      {% endif %}
+
+      <div class="space-y-1 text-brand-text leading-relaxed rounded-lg border border-brand-light/60 bg-brand-lighter/40 p-4 max-h-96 overflow-y-auto" data-testid="credit-statement">
+        {% if statement.options.order == "contributor" %}
+          {% for c in statement.contributors %}
+            <p><span class="font-semibold text-brand-navy">{{ c.label }}:</span> {{ c.roles_text }}</p>
+          {% endfor %}
+        {% else %}
+          {% for role in statement.roles %}
+            <p><span class="font-semibold text-brand-navy">{{ role.label }}:</span> {{ role.names_text }}</p>
+          {% endfor %}
+        {% endif %}
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-2 mt-4">
+        <a href="{{ txt_url }}{{ query }}" class="btn btn-outline btn-primary btn-sm"
+           aria-label="Download the CRediT statement as text">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="1.8" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round"
+                  d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+          </svg>
+          Text (TXT)
+        </a>
+        <a href="{{ xml_url }}{{ query }}" class="btn btn-outline btn-primary btn-sm"
+           aria-label="Download the contributors and their CRediT roles as JATS XML">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="1.8" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round"
+                  d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+          </svg>
+          JATS (XML)
+        </a>
+        <button type="button" class="btn btn-primary btn-sm"
+                @click="navigator.clipboard.writeText(text).then(() => { copied = true; setTimeout(() => copied = false, 1500) })">
+          {# clipboard-document #}
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="1.8" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.666 3.888A2.25 2.25 0 0 0 13.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 0 1-.75.75H9a.75.75 0 0 1-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 0 1-2.25 2.25H6.75A2.25 2.25 0 0 1 4.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 0 1 1.927-.184" />
+          </svg>
+          <span x-text="copied ? 'Copied' : 'Copy statement'">Copy statement</span>
+        </button>
+      </div>
+    </div>
+    {% endwith %}
+  </div>
+{% endif %}
