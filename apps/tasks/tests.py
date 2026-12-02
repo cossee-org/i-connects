@@ -5659,10 +5659,8 @@ def test_the_batch_buttons_count_and_verify_their_parts(client, user, other_user
         menu = _actions_menu(page)
         assert 'aria-label="Verify all marked done (2)"' in menu, url
         assert 'aria-label="Verify all marked reviewed (1)"' in menu, url
-        # In the summary strip, between the progress bars and the matrix.
-        assert page.index("data-progress") < page.index("data-completion-summary"), url
-        assert page.index("data-completion-summary") < page.index("data-completion-actions"), url
-        assert page.index("data-completion-actions") < page.index("data-assignee-rows"), url
+        # In the Completion heading, above the progress bars.
+        assert page.index("data-completion-actions") < page.index("data-progress"), url
         assert ">0 of 3</span>" in page, url  # the Verified bar's count
 
     swapped = client.post(
@@ -5670,11 +5668,6 @@ def test_the_batch_buttons_count_and_verify_their_parts(client, user, other_user
     ).content.decode()
     assert _current_log(task, contrib).is_verified
     assert not _current_log(task, third).is_verified
-    strip = swapped[swapped.index("data-completion-summary") : swapped.index("data-completion-actions")]
-    # The third part is done and still waits for a review; the Lead's is not done.
-    assert ">1</span> waiting for review" in strip
-    assert ">1</span> to verify" in strip
-    assert ">1</span> not done" in strip
     menu = _actions_menu(swapped)
     assert 'aria-label="Verify all marked done (1)"' in menu
     # Nothing reviewed is left to verify, so that item drops out.
@@ -5842,7 +5835,7 @@ def test_the_batch_buttons_confirm_in_the_standard_modal(client, user, other_use
 
 
 def _actions_menu(page):
-    """The Lead's Actions menu, at the end of the summary strip, as rendered."""
+    """The Lead's Actions menu in the Completion heading, as rendered."""
     start = page.index("data-completion-actions")
     return page[start : page.index("</details>", start)]
 
@@ -5851,8 +5844,8 @@ def _actions_menu(page):
 def test_the_actions_menu_groups_its_items_and_lists_only_what_has_someone(
     client, user, other_user, pm_user
 ):
-    """One Actions button, at the end of the summary strip, opens Verify,
-    Remind and Deadline groups. An item is listed only while it has someone to act on,
+    """One Actions button in the Completion heading opens Verify, Remind and
+    Deadline groups. An item is listed only while it has someone to act on,
     a group with nothing in it loses its heading, and with nothing left the
     button itself is left out."""
     from apps.tasks.services import mark_own_done
@@ -5881,27 +5874,17 @@ def test_the_actions_menu_groups_its_items_and_lists_only_what_has_someone(
     # The old row of buttons under the bars is gone.
     assert "Set dates for all not done (" not in page
 
-    # The strip says what is waiting: one part to verify, two not done, and
-    # nothing about reviews on a task that takes none.
-    strip = page[page.index("data-completion-summary") : page.index("data-completion-actions")]
-    assert 'data-summary="verify"' in strip and ">1</span> to verify" in strip
-    assert 'data-summary="not-done"' in strip and ">2</span> not done" in strip
-    assert 'data-summary="review"' not in strip
-
     # Completed, with every part done verified: no reminders or dates on a
-    # completed task, nothing to verify, so no strip and no button at all.
+    # completed task, nothing to verify, so no button at all.
     mark_own_done(task=task, member=third)
     client.post(_verify_batch_url(task), {"scope": "done", "pane_mode": "1"}, HTTP_HX_REQUEST="true")
     client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
     page = client.get(_pane_url(project, task)).content.decode()
-    assert "data-completion-summary" not in page
     assert "data-completion-actions" not in page
 
-    # An assignee never gets the strip or the menu.
+    # An assignee never gets the menu.
     client.force_login(other_user)
-    page = client.get(_pane_url(project, task)).content.decode()
-    assert "data-completion-summary" not in page
-    assert "data-completion-actions" not in page
+    assert "data-completion-actions" not in client.get(_pane_url(project, task)).content.decode()
 
 
 @pytest.mark.django_db

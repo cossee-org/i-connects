@@ -1,7 +1,7 @@
 {% comment %}
-  The Lead's Actions menu, at the right end of the summary strip under the
-  progress bars in the matrix layout (the pane and the task page). One navy
-  button opens a menu of the batch actions, grouped by what they do:
+  The Lead's Actions menu, at the right end of the Completion heading in the
+  matrix layout (the pane and the task page). One outlined button opens a
+  menu of the batch actions, grouped by what they do:
 
     Verify    All marked done (n), and on a task under review All reviewed (n)
     Remind    Everyone not done (n), and on a task under review Reviewers (n)
@@ -28,12 +28,12 @@
   swap after a mark closes it, which is fine for a menu.
   Needs the status block's context.
 {% endcomment %}
-<details class="dropdown dropdown-end ml-auto"
+<details class="dropdown dropdown-end"
          x-data
          @click.outside="$el.removeAttribute('open')"
          @keydown.escape.stop="$el.removeAttribute('open')"
          data-verify-batch data-completion-actions>
-  <summary class="btn btn-primary btn-xs gap-1 list-none">
+  <summary class="btn btn-outline btn-xs gap-1 list-none text-brand-navy border-brand-light hover:bg-brand-lighter hover:text-brand-navy hover:border-brand-light">
     Actions
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
       <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />

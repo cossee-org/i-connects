@@ -2006,19 +2006,12 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     verify_reviewed_count = sum(
         1 for s in assignee_states if s["done"] and s["reviewed"] and not s["verified"]
     )
-    # The Lead's "Extend deadline" (for everyone not done) covers these members,
-    # and the summary strip above the matrix counts them as "not done".
+    # The Lead's "Extend deadline" (for everyone not done) covers these members.
     pending_dates_count = sum(1 for s in assignee_states if not s["done"])
-    # Parts marked done that still wait for a review, for the summary strip;
-    # none on a task that takes no review.
-    awaiting_review_count = (
-        sum(1 for s in assignee_states if s["awaiting_review"]) if needs_review else 0
-    )
     show_review = needs_review or any(s["reviewed"] for s in assignee_states)
-    # Whether the Lead's summary strip and Actions menu, under the progress
-    # bars, have anything in them. Each menu item is listed only while it has
-    # someone to act on, so with nothing left anywhere the strip is left out
-    # rather than offering an empty menu.
+    # Whether the Lead's Actions menu, in the Completion heading, has anything
+    # in it. Each item is listed only while it has someone to act on, so with
+    # nothing left anywhere the button is left out rather than opening empty.
     has_completion_actions = bool(
         is_project_manager
         and (
@@ -2046,7 +2039,6 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         "verify_done_count": verify_done_count,
         "verify_reviewed_count": verify_reviewed_count,
         "has_completion_actions": has_completion_actions,
-        "awaiting_review_count": awaiting_review_count,
         "assignee_count": len(assignee_states),
         "pending_dates_count": pending_dates_count,
         "can_set_dates": can_set_dates,
