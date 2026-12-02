@@ -588,6 +588,29 @@ def get_project_contributions_matrix(
     }
 
 
+def get_project_contributions_by_member(project: Project) -> list[dict]:
+    """Each member's contributions on a project, member by member.
+
+    Returns ``[{"user": User, "records": [ContributionRecord], "total": int}]``
+    sorted by member name, each member's records newest first. Like the
+    matrix, every current member gets an entry whether or not they have
+    earned anything, and anyone who earned credit before leaving the project
+    keeps theirs.
+    """
+    users_by_id: dict[int, User] = {u.pk: u for u in project_member_users(project)}
+    per_user: dict[int, list[ContributionRecord]] = {uid: [] for uid in users_by_id}
+    for rec in get_project_contributions(project).order_by("-closed_at", "-id"):
+        users_by_id.setdefault(rec.user_id, rec.user)
+        per_user.setdefault(rec.user_id, []).append(rec)
+
+    groups = [
+        {"user": users_by_id[uid], "records": recs, "total": len(recs)}
+        for uid, recs in per_user.items()
+    ]
+    groups.sort(key=lambda g: (user_sort_key(g["user"]), g["user"].pk))
+    return groups
+
+
 def _sort_matrix_rows(rows: list[dict], *, sort: str, direction: str) -> None:
     """Order the matrix rows in place, names breaking every tie.
 

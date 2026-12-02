@@ -66,33 +66,11 @@
             <td class="whitespace-nowrap">{{ record.closed_at|date:"M j, Y" }}</td>
             <td class="{% if not record.verified_by %}text-brand-text/50 italic{% endif %}">{{ record|closed_by|capfirst }}</td>
             <td class="text-sm">
-              {% if record.added_by_hand %}
-                <p class="font-bold whitespace-nowrap"
-                   title="Entered by a project lead rather than earned on a task closing">Added manually</p>
-              {% endif %}
-              {% if record.is_review_credit %}
-                <p class="font-bold whitespace-nowrap"
-                   title="Validation earned for reviewing a part of this task that a lead has verified">Reviewer credit</p>
-              {% endif %}
-              {% if is_project_manager and record.notes %}
-                <p class="{% if record.added_by_hand or record.is_review_credit %}mt-1 {% endif %}max-w-xs whitespace-pre-line break-words">{{ record.notes }}</p>
-              {% endif %}
+              {% include "projects/partials/_contribution_notes.html" %}
             </td>
             {% if is_project_manager %}
               <td class="text-right">
-                <button type="button" class="btn btn-ghost btn-xs gap-1"
-                        hx-get="{% url 'contributions:contribution_edit' project_pk=project.pk pk=record.pk %}"
-                        hx-target="#contribution-modal-body"
-                        hx-swap="innerHTML"
-                        onclick="document.getElementById('contribution-modal').showModal()"
-                        aria-label="Edit {{ record.user|display_name }}'s contribution{% if record.task %} on {{ record.task.name }}{% endif %}">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                       stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round"
-                          d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
-                  </svg>
-                  Edit
-                </button>
+                {% include "projects/partials/_contribution_edit_button.html" %}
               </td>
             {% endif %}
           </tr>

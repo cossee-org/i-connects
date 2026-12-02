@@ -7,6 +7,8 @@ helpers behind the contributions pages.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from django.urls import reverse
 
@@ -17,6 +19,7 @@ from apps.contributions.services import (
     add_contribution,
     sync_contribution_type,
     user_display_name,
+    get_project_contributions_by_member,
     get_project_contributions_matrix,
     get_user_contributions,
 )
@@ -1846,7 +1849,99 @@ def test_both_views_are_closed_to_non_members(client, user, other_user):
     project, _col, _pm = _make_project(user)
     client.force_login(other_user)
     assert client.get(_by_member_url(project)).status_code == 403
+    assert client.get(_member_list_url(project)).status_code == 403
     assert client.get(_every_url(project)).status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Contributions by member: each member, expandable to their list
+# ---------------------------------------------------------------------------
+
+
+def _member_list_url(project):
+    return reverse("projects:member_contributions", kwargs={"pk": project.pk})
+
+
+@pytest.mark.django_db
+def test_the_section_offers_the_member_list_view(client, user):
+    project, col, pm = _make_project(user)
+    _credit(project, col, pm, pm, ContributionType.SOFTWARE)
+
+    client.force_login(user)
+    body = client.get(
+        reverse("projects:contribution_tracking", kwargs={"pk": project.pk})
+    ).content.decode()
+    assert "$store.credit.setView('members')" in body
+    assert 'id="member-contributions-container"' in body
+    # The grid keeps its own, distinct name beside it.
+    assert "Contribution matrix" in body
+
+
+@pytest.mark.django_db
+def test_get_project_contributions_by_member(user, other_user, pm_user):
+    project, col, pm = _make_project(user)
+    other = _member_for(project, other_user)
+    _member_for(project, pm_user)
+    first = _credit(project, col, pm, other, ContributionType.SOFTWARE)
+    second = _credit(project, col, pm, other, ContributionType.DATA_CURATION)
+    _credit(project, col, pm, pm, ContributionType.METHODOLOGY)
+
+    groups = get_project_contributions_by_member(project)
+    by_user = {g["user"]: g for g in groups}
+    # Every current member, credited or not, sorted by name.
+    assert [g["user"] for g in groups] == sorted(
+        by_user, key=lambda u: u.display_name.lower()
+    )
+    assert by_user[pm_user]["total"] == 0
+    assert by_user[pm_user]["records"] == []
+    assert by_user[user]["total"] == 1
+    # A member's records, newest first.
+    assert by_user[other_user]["total"] == 2
+    assert [r.task_id for r in by_user[other_user]["records"]] == [
+        second.pk,
+        first.pk,
+    ]
+
+
+@pytest.mark.django_db
+def test_the_member_list_keeps_a_former_member_with_credit(
+    client, user, other_user
+):
+    project, col, pm = _make_project(user)
+    other = _member_for(project, other_user)
+    _credit(project, col, pm, other, ContributionType.SOFTWARE)
+    other.deleted = True
+    other.save(update_fields=["deleted"])
+
+    groups = get_project_contributions_by_member(project)
+    assert other_user in [g["user"] for g in groups]
+
+
+@pytest.mark.django_db
+def test_the_member_list_view_renders_each_member_expandable(
+    client, user, other_user
+):
+    project, col, pm = _make_project(user)
+    _member_for(project, other_user)
+    task = _credit(project, col, pm, pm, ContributionType.SOFTWARE)
+
+    client.force_login(user)
+    body = client.get(_member_list_url(project)).content.decode()
+    assert "<!DOCTYPE html>" not in body
+    assert "<h2" not in body
+    assert body.count("<details data-member") == 2
+    assert "Alice" in body and "Bob" in body
+    assert re.search(r"\b1 contribution\s*</span>", body)
+    assert re.search(r"\b0 contributions\s*</span>", body)
+    assert task.name in body
+    assert "Software" in body
+    # A lead can correct a record from here too.
+    assert 'hx-target="#contribution-modal-body"' in body
+
+    client.force_login(other_user)
+    body = client.get(_member_list_url(project)).content.decode()
+    assert task.name in body
+    assert 'hx-target="#contribution-modal-body"' not in body
 
 
 # ---------------------------------------------------------------------------

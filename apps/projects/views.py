@@ -27,6 +27,7 @@ from apps.audit.services import AuditAction, log_action
 from apps.communications.services import last_sent_by_user
 from apps.contributions.services import (
     get_project_contributions,
+    get_project_contributions_by_member,
     get_project_contributions_matrix,
 )
 from apps.core.enums import MemberPrivileges
@@ -1098,11 +1099,14 @@ class ContributionTrackingMixin(ProjectMemberRequiredMixin, ProjectContextMixin)
             context["records"] = get_project_contributions(self.project).order_by(
                 "-closed_at", "-id"
             )
+            context["member_groups"] = get_project_contributions_by_member(
+                self.project
+            )
         return context
 
 
 class ContributionTrackingView(ContributionTrackingMixin, TemplateView):
-    """The project's credit ledger, in two views the section switches between.
+    """The project's credit ledger, in three views the section switches between.
 
     Both ship in the first render, the way the board ships its three, so the
     switcher is instant; the partials below re-fetch whichever one is being
@@ -1116,6 +1120,12 @@ class ContributionsByMemberPartialView(ContributionTrackingMixin, TemplateView):
     """HTMX partial: the members x CRediT-role matrix, freshly counted."""
 
     template_name = "projects/partials/contributions_by_member.html"
+
+
+class MemberContributionsPartialView(ContributionTrackingMixin, TemplateView):
+    """HTMX partial: each member, expandable to the list of their credit."""
+
+    template_name = "projects/partials/member_contributions.html"
 
 
 class EveryContributionPartialView(ContributionTrackingMixin, TemplateView):
