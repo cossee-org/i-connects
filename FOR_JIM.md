@@ -52,8 +52,8 @@ roles.
 
 A lead verifying a member's part is the ledger event. Each task's
 Completion table has a **Verified** column beside Done and Reviewed: a lead
-ticks it for one member, or opens **Actions** beside the Completion heading
-and picks **Verify → All marked done** (or **All reviewed**), and a
+ticks it for one member, or opens **Actions**, at the end of the summary strip
+under the progress bars, and picks **Verify → All marked done** (or **All reviewed**), and a
 `ContributionRecord` is written for that
 member. A part must be marked done to be verified; a review is not required.
 Withdrawing the verification, or the assignee undoing their done mark,
@@ -303,8 +303,8 @@ reachable only by URL today.
 On an open task, a Lead can remind people, in-app and by email, from the
 Completion section:
 
-- **Actions → Remind → Everyone not done**, in the menu beside the
-  Completion heading, reminds every assignee who hasn't marked their part
+- **Actions → Remind → Everyone not done**, in the menu at the end of the
+  summary strip under the progress bars, reminds every assignee who hasn't marked their part
   done. **Remind → Reviewers**, on a task under review, reminds every
   current reviewer while parts marked done
   are waiting for a review (each is reminded of the waiting parts they may

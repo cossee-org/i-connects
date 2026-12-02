@@ -77,7 +77,7 @@
           <ol class="mt-2 flex flex-col gap-2">
             <li><span class="font-semibold text-success">1. Done.</span> Each assignee ticks Done when their part is finished; it saves straight away. Add attachment then appears under it, to add a note and a list of links, which only the task's reviewers and Leads can see, through View attachment. A Lead can tick Done for anyone. Untick to undo: you are asked to confirm first, and told what else it clears. A comment goes with the review or verification it was left on. The attachments can be changed until the part is reviewed or verified; after that, untick Done to change them.</li>
             <li><span class="font-semibold text-violet-600">2. Reviewed.</span> On a task with reviewers, a reviewer or a Lead ticks Reviewed once a part is done. A Lead can assign one or more of the task's reviewers to a person's part, from Reviewers in that person's details; then only those reviewers (and Leads) can review it. A part with no reviewers assigned can be reviewed by any of the task's reviewers. Add comment under the tick leaves a comment on the review, which the assignee, the reviewers and Leads read through View comment. Whoever reviewed it, or a Lead, can untick it. Undoing a Done mark clears its review.</li>
-            <li><span class="font-semibold text-sky-700">3. Verified.</span> A Lead ticks Verified to confirm a member's contribution, and can add a comment under it the same way.{% if task.project.tracks_credit %} On this CRediT project, that is what credits them: it records their contribution under the task's CRediT role ({{ task.get_contribution_type_display }}) on Contribution Tracking — or under a member's own role, where a Lead gave them one — and nothing is credited until then.{% else %} This project doesn't track CRediT, so it records the sign-off only.{% endif %} Leads can verify one part at a time, or several at once from Actions, beside the heading: Verify all marked done, or all reviewed. Undoing a Done mark clears its verification.</li>
+            <li><span class="font-semibold text-sky-700">3. Verified.</span> A Lead ticks Verified to confirm a member's contribution, and can add a comment under it the same way.{% if task.project.tracks_credit %} On this CRediT project, that is what credits them: it records their contribution under the task's CRediT role ({{ task.get_contribution_type_display }}) on Contribution Tracking — or under a member's own role, where a Lead gave them one — and nothing is credited until then.{% else %} This project doesn't track CRediT, so it records the sign-off only.{% endif %} Leads can verify one part at a time, or several at once from Actions, under the progress bars: Verify all marked done, or all reviewed. Undoing a Done mark clears its verification.</li>
             <li><span class="font-semibold text-brand-navy">4. Closed.</span> A Lead closes the whole task with Close Task at the top. Assignees can still tick their own Done and Leads can still verify after that, and reviewers can review parts marked done after it was closed. Parts already marked when the task was closed stay as they were: a review given then is locked, and a part left unreviewed can no longer be reviewed. The Done marks a Lead sets for others are locked too; a Lead re-opens the task to change any of these. A review given after the task was closed can still be unticked, and an assignee can still untick their own Done, which clears its review and verification.</li>
           </ol>
           </div>
@@ -96,14 +96,6 @@
       {% endif %}
     </div>
 
-    {% comment %}
-      The Lead's Actions menu — verify, remind and extend the deadline in
-      bulk — at the right end of the heading, in the matrix layout only.
-      Left out while none of its items has anyone to act on.
-    {% endcomment %}
-    {% if pane_mode and assignee_states and has_completion_actions %}
-      {% include "tasks/partials/task_completion_actions.html" %}
-    {% endif %}
 
     {% comment %}
       In the matrix layout both completion actions live in the surrounding
@@ -166,12 +158,47 @@
       </div>
 
       {% comment %}
-        The dialogs behind the Lead's Actions menu, which sits in the heading
-        (task_completion_actions.html): the reminder dialog, which a row's
-        own Remind link opens too, and one confirmation modal per batch
-        verification (task_verify_batch_modal.html), naming the members it
-        would verify. Parts already verified are skipped, so a batch is safe
-        to repeat.
+        The Lead's summary strip, between the bars and the matrix: what is
+        waiting on the task — parts to verify (sky, like the Verified bar),
+        parts waiting for a review (violet, on a task under review) and parts
+        not done (grey) — and, at its right end, the Actions menu that acts
+        on them (task_completion_actions.html). A count of none is left out;
+        the colours repeat the bars and the words carry the meaning. The
+        whole strip is left out while the menu would have nothing in it.
+      {% endcomment %}
+      {% if has_completion_actions %}
+        <div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-brand-light/60 bg-brand-lighter/40 py-2 pl-3 pr-2" data-completion-summary>
+          <ul class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-brand-text/80">
+            {% if verify_done_count %}
+              <li class="inline-flex items-center gap-1.5" data-summary="verify">
+                <span class="w-2 h-2 rounded-full bg-sky-700 shrink-0" aria-hidden="true"></span>
+                <span><span class="font-semibold text-brand-text">{{ verify_done_count }}</span> to verify</span>
+              </li>
+            {% endif %}
+            {% if awaiting_review_count %}
+              <li class="inline-flex items-center gap-1.5" data-summary="review">
+                <span class="w-2 h-2 rounded-full bg-violet-600 shrink-0" aria-hidden="true"></span>
+                <span><span class="font-semibold text-brand-text">{{ awaiting_review_count }}</span> waiting for review</span>
+              </li>
+            {% endif %}
+            {% if pending_dates_count %}
+              <li class="inline-flex items-center gap-1.5" data-summary="not-done">
+                <span class="w-2 h-2 rounded-full bg-gray-400 shrink-0" aria-hidden="true"></span>
+                <span><span class="font-semibold text-brand-text">{{ pending_dates_count }}</span> not done</span>
+              </li>
+            {% endif %}
+          </ul>
+          {% include "tasks/partials/task_completion_actions.html" %}
+        </div>
+      {% endif %}
+
+      {% comment %}
+        The dialogs behind the Lead's Actions menu, at the end of the
+        summary strip above (task_completion_actions.html): the reminder
+        dialog, which a row's own Remind link opens too, and one
+        confirmation modal per batch verification
+        (task_verify_batch_modal.html), naming the members it would verify.
+        Parts already verified are skipped, so a batch is safe to repeat.
       {% endcomment %}
       {% if is_project_manager %}
         {% if can_remind %}
