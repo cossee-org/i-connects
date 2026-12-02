@@ -1,0 +1,100 @@
+{% comment %}
+  Contribution Tracking → Contributions by member: one row per member,
+  name-sorted, each expandable to the list of their contributions, newest
+  first. Every current member is listed, credited or not, as on the
+  matrix; anyone who earned credit before leaving keeps their row.
+
+  A native <details> per member, so expanding needs no script and works
+  from the keyboard; "Expand all" / "Collapse all" just toggle them.
+
+  Swapped into #member-contributions-container. Needs member_groups,
+  is_project_manager, project.
+{% endcomment %}
+{% load contribution_tags %}
+
+{# No heading: the view switcher above already names this view. #}
+
+{% if not member_groups %}
+  {% include "_components/empty_state.html" with title="Nobody on this project yet" body="Invite members and they will be listed here, each with the credit they earn as a lead verifies their parts on tasks." %}
+{% else %}
+  <div x-data="{ setAll(open) { $root.querySelectorAll('details[data-member]').forEach(d => d.open = open) } }">
+    <div class="flex justify-end gap-1 mb-2">
+      <button type="button" class="btn btn-ghost btn-xs" @click="setAll(true)">Expand all</button>
+      <button type="button" class="btn btn-ghost btn-xs" @click="setAll(false)">Collapse all</button>
+    </div>
+
+    <ul class="brand-card divide-y divide-brand-light/60" aria-label="Contributions by member">
+      {% for group in member_groups %}
+        <li>
+          <details data-member class="group">
+            <summary class="flex items-center gap-3 px-4 py-3 cursor-pointer list-none hover:bg-brand-lighter/50 transition-colors">
+              {# chevron-right, turned down while open #}
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"
+                   class="w-4 h-4 shrink-0 text-brand-text/50 transition-transform group-open:rotate-90" aria-hidden="true">
+                <path fill-rule="evenodd" d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
+              </svg>
+              <span class="w-7 h-7 rounded-full bg-brand-navy text-white flex items-center justify-center text-xs font-semibold shrink-0" aria-hidden="true">
+                {{ group.user|display_name|slice:":1"|upper }}
+              </span>
+              <span class="flex-1 min-w-0 truncate font-medium text-brand-navy">{{ group.user|display_name }}</span>
+              <span class="text-sm whitespace-nowrap {% if group.total %}text-brand-text/70{% else %}text-brand-text/40{% endif %}">
+                {{ group.total }} contribution{{ group.total|pluralize }}
+              </span>
+            </summary>
+
+            <div class="px-4 pb-4 pl-11">
+              {% if group.records %}
+                <div class="overflow-x-auto border border-brand-light/60 rounded-lg">
+                  <table class="table table-sm">
+                    <caption class="sr-only">{{ group.user|display_name }}'s contributions</caption>
+                    <thead class="bg-brand-lighter text-brand-navy">
+                      <tr>
+                        <th scope="col">Task</th>
+                        <th scope="col">Role</th>
+                        <th scope="col">Verified</th>
+                        <th scope="col">Verified by</th>
+                        <th scope="col">Notes</th>
+                        {% if is_project_manager %}<th scope="col" class="text-right">Actions</th>{% endif %}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for record in group.records %}
+                        <tr>
+                          <td>
+                            {% if record.task %}
+                              <a href="{% url 'tasks:detail' project_pk=project.pk pk=record.task_id %}"
+                                 class="text-brand-navy hover:text-brand-coral">{{ record.task.name }}</a>
+                            {% else %}
+                              <span class="text-brand-text/50 italic">No task</span>
+                            {% endif %}
+                          </td>
+                          <td>{{ record.get_contribution_type_display }}</td>
+                          <td class="whitespace-nowrap">{{ record.closed_at|date:"M j, Y" }}</td>
+                          <td class="{% if not record.verified_by %}text-brand-text/50 italic{% endif %}">{{ record|closed_by|capfirst }}</td>
+                          <td class="text-sm">
+                            {% include "projects/partials/_contribution_notes.html" %}
+                          </td>
+                          {% if is_project_manager %}
+                            <td class="text-right">
+                              {% include "projects/partials/_contribution_edit_button.html" %}
+                            </td>
+                          {% endif %}
+                        </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              {% else %}
+                <p class="text-sm text-brand-text/60">No contributions yet.</p>
+              {% endif %}
+              <p class="mt-2 text-sm text-right">
+                <a href="{% url 'public_profile' pk=group.user.pk %}"
+                   class="text-brand-navy hover:text-brand-coral">View {{ group.user|display_name }}'s profile</a>
+              </p>
+            </div>
+          </details>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endif %}

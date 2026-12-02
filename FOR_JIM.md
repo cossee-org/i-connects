@@ -92,12 +92,14 @@ being withdrawn. Every correction is audit-logged.
 
 Two pages show it:
 - **Contribution Tracking** on the project (`/projects/<id>/contribution-tracking/`)
-  — two views the section switches between, the same way the Tasks board
-  switches Kanban / List / Calendar: **Contributions by member** (a grid of
+  — three views the section switches between, the same way the Tasks board
+  switches Kanban / List / Calendar: **Contribution matrix** (a grid of
   every member against all 14 CRediT roles, sortable by any column and with
-  a filter to narrow it to the roles and members that have contributions)
-  and **Every contribution** (one row per record, naming its task and the
-  lead who verified it). Visible to every project member.
+  a filter to narrow it to the roles and members that have contributions),
+  **Contributions by member** (each member's name, expandable to the list of
+  their contributions) and **Every contribution** (one row per record,
+  naming its task and the lead who verified it). Visible to every project
+  member.
 - **Contributions** in the sidebar (`/contributions/`) — your own credit
   across every project, filterable by project.
 

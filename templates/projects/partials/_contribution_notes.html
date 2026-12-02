@@ -1,0 +1,17 @@
+{% comment %}
+  A contribution's Notes cell contents: "Added manually" on a record a lead
+  entered by hand, "Reviewer credit" on the Validation an assigned reviewer
+  earned, then the record's notes, for a lead's eyes only. Needs record,
+  is_project_manager.
+{% endcomment %}
+{% if record.added_by_hand %}
+  <p class="font-bold whitespace-nowrap"
+     title="Entered by a project lead rather than earned on a task closing">Added manually</p>
+{% endif %}
+{% if record.is_review_credit %}
+  <p class="font-bold whitespace-nowrap"
+     title="Validation earned for reviewing a part of this task that a lead has verified">Reviewer credit</p>
+{% endif %}
+{% if is_project_manager and record.notes %}
+  <p class="{% if record.added_by_hand or record.is_review_credit %}mt-1 {% endif %}max-w-xs whitespace-pre-line break-words">{{ record.notes }}</p>
+{% endif %}

@@ -39,6 +39,11 @@ urlpatterns = [
         name="contributions_by_member",
     ),
     path(
+        "projects/<int:pk>/contribution-tracking/members/",
+        views.MemberContributionsPartialView.as_view(),
+        name="member_contributions",
+    ),
+    path(
         "projects/<int:pk>/contribution-tracking/every/",
         views.EveryContributionPartialView.as_view(),
         name="every_contribution",

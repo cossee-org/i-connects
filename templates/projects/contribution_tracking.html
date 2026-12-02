@@ -7,19 +7,24 @@
 <script>
   document.addEventListener('alpine:init', function () {
     Alpine.store('credit', {
-      viewMode: localStorage.getItem('creditViewMode') || 'by-member',
+      viewMode: ['by-member', 'members', 'every'].indexOf(localStorage.getItem('creditViewMode')) >= 0
+        ? localStorage.getItem('creditViewMode') : 'by-member',
       setView: function (next) {
         if (next === this.viewMode) return;
         this.viewMode = next;
         localStorage.setItem('creditViewMode', next);
         {% comment %}
-          Re-fetch whichever view is being switched to. Both ship in the
+          Re-fetch whichever view is being switched to. All three ship in the
           first render so the switch is instant; this keeps the one you land
           on current after a correction elsewhere.
         {% endcomment %}
         if (next === 'every') {
           htmx.ajax('GET', '{% url "projects:every_contribution" pk=project.pk %}', {
             target: '#every-contribution-container', swap: 'innerHTML'
+          });
+        } else if (next === 'members') {
+          htmx.ajax('GET', '{% url "projects:member_contributions" pk=project.pk %}', {
+            target: '#member-contributions-container', swap: 'innerHTML'
           });
         } else {
           htmx.ajax('GET', '{% url "projects:contributions_by_member" pk=project.pk %}', {
@@ -63,10 +68,12 @@
   {% comment %}
     One row, as on Tasks: the view switcher on the left; downloads
     ("Matrix (CSV)", "List (CSV)") and a lead's "Add contribution" on the
-    right. Narrower than a laptop screen, it wraps. The two
-    downloads line up with the two views: the matrix is Contributions by
-    member, the list is Every contribution. Adding is here rather than inside
-    one view so it is there in both; saving reloads the page.
+    right. Narrower than a laptop screen, it wraps. The views are the
+    Contribution matrix (store key 'by-member', its original name),
+    Contributions by member (each member, expandable to their list) and
+    Every contribution; the matrix download matches the first, the list the
+    last. Adding is here rather than inside one view so it is there in all
+    three; saving reloads the page.
   {% endcomment %}
   <div x-data class="flex flex-wrap items-center gap-2 justify-between mb-4">
     <div class="flex flex-wrap items-center gap-2">
@@ -78,6 +85,16 @@
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
                stroke-width="1.8" stroke="currentColor" class="w-4 h-4 shrink-0" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" d="M3.375 19.5h17.25m-17.25 0a1.125 1.125 0 0 1-1.125-1.125M3.375 19.5h7.5c.621 0 1.125-.504 1.125-1.125m-9.75 0V5.625m0 12.75v-1.5c0-.621.504-1.125 1.125-1.125m18.375 2.625V5.625m0 12.75c0 .621-.504 1.125-1.125 1.125m1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125m0 3.75h-7.5A1.125 1.125 0 0 1 12 18.375m9.75-12.75c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125m19.5 0v1.5c0 .621-.504 1.125-1.125 1.125M2.25 5.625v1.5c0 .621.504 1.125 1.125 1.125m0 0h17.25m-17.25 0h7.5c.621 0 1.125.504 1.125 1.125M3.375 8.25c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125m17.25-3.75h-7.5c-.621 0-1.125.504-1.125 1.125m8.625-1.125c.621 0 1.125.504 1.125 1.125v1.5c0 .621-.504 1.125-1.125 1.125m0 0h-7.5m-9 0h7.5m0 0c.621 0 1.125.504 1.125 1.125M12 10.875v-1.5m0 1.5c0 .621-.504 1.125-1.125 1.125M12 10.875c0 .621.504 1.125 1.125 1.125m-2.25 0c.621 0 1.125.504 1.125 1.125M13.125 12h7.5m-7.5 0c-.621 0-1.125.504-1.125 1.125M20.625 12c.621 0 1.125.504 1.125 1.125v1.5c0 .621-.504 1.125-1.125 1.125m-17.25 0h7.5M12 14.625v-1.5m0 1.5c0 .621-.504 1.125-1.125 1.125M12 14.625c0 .621.504 1.125 1.125 1.125m-2.25 0c.621 0 1.125.504 1.125 1.125m0 1.5v-1.5m0 0c0-.621.504-1.125 1.125-1.125m0 0h7.5" />
+          </svg>
+          Contribution matrix
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm join-item"
+                :class="{ 'bg-brand-navy/10 text-brand-navy hover:bg-brand-navy/15': $store.credit.viewMode === 'members' }"
+                @click="$store.credit.setView('members')">
+          {# user-group #}
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="1.8" stroke="currentColor" class="w-4 h-4 shrink-0" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M18 18.72a9.094 9.094 0 0 0 3.741-.479 3 3 0 0 0-4.682-2.72m.94 3.198.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0 1 12 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 0 1 6 18.719m12 0a5.971 5.971 0 0 0-.941-3.197m0 0A5.995 5.995 0 0 0 12 12.75a5.995 5.995 0 0 0-5.058 2.772m0 0a3 3 0 0 0-4.681 2.72 8.986 8.986 0 0 0 3.74.477m.94-3.197a5.971 5.971 0 0 0-.94 3.197M15 6.75a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm6 3a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 0 1 4.5 0Zm-13.5 0a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 0 1 4.5 0Z" />
           </svg>
           Contributions by member
         </button>
@@ -109,10 +126,17 @@
   </div>
 
   <div x-data>
-    {# ── Contributions by member ── #}
+    {# ── Contribution matrix ── #}
     <div x-show="$store.credit.viewMode === 'by-member'" x-cloak>
       <div id="contributions-by-member-container">
         {% include "projects/partials/contributions_by_member.html" %}
+      </div>
+    </div>
+
+    {# ── Contributions by member: each member, expandable ── #}
+    <div x-show="$store.credit.viewMode === 'members'" x-cloak>
+      <div id="member-contributions-container">
+        {% include "projects/partials/member_contributions.html" %}
       </div>
     </div>
 
