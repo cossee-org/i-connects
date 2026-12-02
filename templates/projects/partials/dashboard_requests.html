@@ -5,8 +5,11 @@ addressed to them, merged and tagged by kind, ordered by the section's
 Sort control. Capped at DashboardView.REQUEST_LIMIT; the Requests page
 carries the full, filterable list including outgoing ones.
 
-Rows share their shape with the task rows in
-dashboard_active_tasks.html so the two read as one list: line one names
+Rows are flat, divided lines inside the section's one card, and share
+their shape with the task rows in dashboard_active_tasks.html so the two
+read as one list (a request's sentence may take two lines rather than
+lose the project's name, and on a phone its pills and Review button drop
+below it): line one names
 the thing at text-sm with the nouns in semibold navy and a pill cluster at
 the top right, then a text-xs meta line of dot-separated context with the
 date last behind a clock. Keep the two partials in step.
@@ -17,13 +20,13 @@ heading of its own.
 {% endcomment %}
 
 {% if incoming_requests %}
-  <ul aria-label="Requests" class="flex flex-col gap-2 list-none p-0 m-0">
+  <ul aria-label="Requests" class="flex flex-col divide-y divide-brand-light/40 list-none p-0 m-0">
     {% for item in incoming_requests %}
-      <li class="brand-card px-3 py-2 flex items-start gap-3 hover:shadow-md transition">
+      <li class="px-4 py-3 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-3 hover:bg-brand-lighter/60 transition-colors">
         {% if item.kind == 'join_request' %}
           {% with jr=item.obj %}
             <div class="flex-1 min-w-0 flex flex-col gap-0.5">
-              <p class="text-sm leading-snug truncate">
+              <p class="text-sm leading-snug line-clamp-2">
                 <span class="font-semibold text-brand-navy">{{ jr.user.name|default:jr.user.email }}</span>
                 <span class="text-brand-text/70">requested to join</span>
                 <span class="font-semibold text-brand-navy">{{ jr.project.name }}</span>
@@ -62,7 +65,7 @@ heading of its own.
         {% else %}
           {% with inv=item.obj %}
             <div class="flex-1 min-w-0 flex flex-col gap-0.5">
-              <p class="text-sm leading-snug truncate">
+              <p class="text-sm leading-snug line-clamp-2">
                 <span class="font-semibold text-brand-navy">{{ inv.added_by }}</span>
                 <span class="text-brand-text/70">invited you to join</span>
                 <span class="font-semibold text-brand-navy">{{ inv.project.name }}</span>
@@ -104,7 +107,7 @@ heading of its own.
   </ul>
   {% if incoming_request_match_count > incoming_requests|length %}
     <a href="{% url 'projects:requests' %}"
-       class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
+       class="flex items-center gap-1 px-4 pb-3 pt-1 text-sm font-medium text-brand-navy hover:text-brand-coral">
       All {{ incoming_request_match_count }} {{ incoming_requests_label }}
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
            stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
@@ -114,5 +117,5 @@ heading of its own.
   {% endif %}
 {% else %}
   {# One muted line, not a full panel: the other group's rows sit right above. #}
-  <p class="text-sm text-brand-text/60 px-1">No {{ incoming_requests_label }} waiting on you right now.</p>
+  <p class="text-sm text-brand-text/60 px-4 py-3">No {{ incoming_requests_label }} waiting on you right now.</p>
 {% endif %}

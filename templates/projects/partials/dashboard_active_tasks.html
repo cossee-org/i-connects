@@ -6,8 +6,9 @@ ordered by the section's Sort control. Capped at
 DashboardView.ACTIVE_TASK_LIMIT; the Tasks page carries the full,
 filterable list.
 
-Rows share their shape with the request rows in dashboard_requests.html
-so the two read as one list: line one names the thing at text-sm with the
+Rows are flat, divided lines inside the section's one card rather than
+cards of their own, and share their shape with the request rows in
+dashboard_requests.html so the two read as one list: line one names the thing at text-sm with the
 nouns in semibold navy and a pill cluster at the top right, then a text-xs
 meta line of dot-separated context with the date last behind a clock.
 Keep the two partials in step.
@@ -18,11 +19,11 @@ heading of its own.
 {% endcomment %}
 
 {% if active_tasks %}
-  <ul aria-label="Active tasks" class="flex flex-col gap-2 list-none p-0 m-0">
+  <ul aria-label="Active tasks" class="flex flex-col divide-y divide-brand-light/40 list-none p-0 m-0">
     {% for task in active_tasks %}
       <li>
         <a href="{% url 'tasks:detail' project_pk=task.project_id pk=task.pk %}"
-           class="brand-card px-3 py-2 hover:shadow-md transition flex items-start gap-3">
+           class="px-4 py-3 hover:bg-brand-lighter/60 transition-colors flex items-start gap-3">
           <div class="flex-1 min-w-0 flex flex-col gap-0.5">
             <p class="text-sm leading-snug truncate">
               <span class="font-semibold text-brand-navy">{{ task.name }}</span>
@@ -65,10 +66,12 @@ heading of its own.
 
                 Icon alone: the wording moves to the tooltip and to an
                 aria-label. tooltip_left, because this list is a scroll
-                box -- its computed overflow-x is auto, and a bubble
+                box -- its computed overflow-x was auto, and a bubble
                 centred under a flag this close to the right edge pushed
-                scrollWidth 15px past clientWidth. Hung off the flag's
-                left it opens across the row's own width instead.
+                scrollWidth 15px past clientWidth. The scroll box is gone,
+                but the flag still sits at the card's right edge, so it
+                stays hung off the flag's left, opening across the row's
+                own width.
                 {% endcomment %}
                 {% include "_components/priority_flag.html" with icon_only=True tooltip=True tooltip_left=True %}
               {% endif %}
@@ -86,7 +89,7 @@ heading of its own.
   </ul>
   {% if active_tasks_match_count > active_tasks|length %}
     <a href="{% url 'tasks:my_list' %}"
-       class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
+       class="flex items-center gap-1 px-4 pb-3 pt-1 text-sm font-medium text-brand-navy hover:text-brand-coral">
       All {{ active_tasks_match_count }} {{ active_tasks_label }}
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
            stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
@@ -96,5 +99,5 @@ heading of its own.
   {% endif %}
 {% else %}
   {# One muted line, not a full panel: the other group's rows sit right below. #}
-  <p class="text-sm text-brand-text/60 px-1">No {{ active_tasks_label }} right now.</p>
+  <p class="text-sm text-brand-text/60 px-4 py-3">No {{ active_tasks_label }} right now.</p>
 {% endif %}

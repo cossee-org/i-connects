@@ -11,130 +11,56 @@
   <h1 class="page-title font-semibold text-brand-navy">Dashboard</h1>
 </div>
 
-<div class="flex flex-col gap-6">
+{% comment %}
+Summary tiles. Each counts one slice of what is waiting on the user and
+doubles as the filter for it: following a tile narrows the list below to
+exactly what it counted, and following the pressed one clears it. They
+replace a Type dropdown that did the same job one click deeper. The
+project count lives in the Projects panel's heading instead -- it is not
+work waiting on anyone, and a tile for it said nothing the panel does not.
+{% endcomment %}
+<nav aria-label="Filter what is waiting on you" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+  {% include "projects/partials/dashboard_tile.html" with type="tasks" label="Open tasks" count=active_tasks_total icon="tasks" %}
+  {% include "projects/partials/dashboard_tile.html" with type="overdue" label="Overdue" count=overdue_task_count icon="clock" alert=True %}
+  {% include "projects/partials/dashboard_tile.html" with type="review" label="To review" count=review_task_count icon="review" %}
+  {% include "projects/partials/dashboard_tile.html" with type="requests" label="Requests" count=incoming_request_count icon="requests" %}
+</nav>
 
-  {# Stats bar #}
-  <div class="flex flex-row flex-wrap gap-4">
-    <a href="{% url 'projects:my_list' %}"
-       class="brand-card p-4 flex flex-col gap-1 cursor-pointer transition-shadow hover:ring-1 hover:ring-brand-navy/20 overflow-hidden"
-       style="flex: 1 1 160px">
-      <div class="flex items-center gap-2">
-        <span class="stat-icon flex items-center justify-center text-brand-text/50 shrink-0">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-               stroke-width="1.8" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round"
-                  d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.379a1.5 1.5 0 0 1 1.06.44l1.122 1.12a1.5 1.5 0 0 0 1.06.44H19.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-10Z" />
-          </svg>
-        </span>
-        <span class="stat-label text-xs font-medium uppercase tracking-wide text-brand-text/50">Projects</span>
-      </div>
-      <span class="stat-number text-4xl font-bold text-brand-navy self-end">{{ project_count }}</span>
-    </a>
-    <a href="{% url 'tasks:my_list' %}"
-       class="brand-card p-4 flex flex-col gap-1 cursor-pointer transition-shadow hover:ring-1 hover:ring-brand-navy/20 overflow-hidden"
-       style="flex: 1 1 160px">
-      <div class="flex items-center gap-2">
-        <span class="stat-icon flex items-center justify-center text-brand-text/50 shrink-0">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-               stroke-width="1.8" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round"
-                  d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75 2.25 2.25 0 0 0-.1-.664m-5.8 0A2.251 2.251 0 0 1 13.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25ZM6.75 12h.008v.008H6.75V12Zm0 3h.008v.008H6.75V15Zm0 3h.008v.008H6.75V18Z" />
-          </svg>
-        </span>
-        <span class="stat-label text-xs font-medium uppercase tracking-wide text-brand-text/50">Tasks</span>
-      </div>
-      <span class="stat-number text-4xl font-bold text-brand-navy self-end">{{ active_tasks_total }}</span>
-    </a>
-    <a href="{% url 'projects:requests' %}"
-       class="brand-card p-4 flex flex-col gap-1 cursor-pointer transition-shadow hover:ring-1 hover:ring-brand-navy/20 overflow-hidden"
-       style="flex: 1 1 160px">
-      <div class="flex items-center gap-2">
-        <span class="stat-icon flex items-center justify-center text-brand-text/50 shrink-0">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-               stroke-width="1.8" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M5 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 21v-2a4 4 0 0 1 4 -4h4c.96 0 1.84 .338 2.53 .901" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M16 3.13a4 4 0 0 1 0 7.75" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M16 19h6" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M19 16v6" />
-          </svg>
-        </span>
-        <span class="stat-label text-xs font-medium uppercase tracking-wide text-brand-text/50">Requests</span>
-      </div>
-      <span class="stat-number text-4xl font-bold text-brand-navy self-end">{{ incoming_request_count }}</span>
-    </a>
-  </div>
+<div class="grid gap-6 lg:grid-cols-3 items-start">
 
   {% comment %}
-  Everything waiting on the user, under one heading — their active tasks
-  followed by the requests they can act on, in one scrolling column. A
-  preview of each; the Tasks and Requests pages carry the full,
-  filterable lists.
+  Everything waiting on the user, in one card: their open tasks, then
+  the requests they can act on. A preview of each; the Tasks and Requests
+  pages carry the full, filterable lists. The page scrolls rather than
+  the list -- an inner scroll box here used to hide the requests below
+  the tasks behind a second scrollbar.
   {% endcomment %}
-  <section aria-labelledby="dashboard-open-work-heading" class="flex flex-col gap-3">
-    <div class="flex items-center gap-3 flex-wrap">
-      {# Small-uppercase grey, the app's label treatment for a heading over a #}
-      {# list (the Kanban column heads, the task pane's section heads). Still an #}
-      {# <h2>: this labels a real section, only its type has changed. #}
-      <h2 id="dashboard-open-work-heading" class="text-sm font-semibold uppercase tracking-wide text-brand-text/70">Active tasks and requests</h2>
+  <section id="dashboard-open-work" aria-labelledby="dashboard-open-work-heading"
+           class="lg:col-span-2 brand-card">
+    <div class="flex items-center gap-3 flex-wrap px-4 py-3 border-b border-brand-light/60">
+      <h2 id="dashboard-open-work-heading" class="text-sm font-semibold text-brand-navy">Waiting on you</h2>
 
-      {% comment %}
-      Type / Sort controls. Same Alpine dropdown the Tasks and Requests
-      pages use, except the Type button shows the choice it is on: those
-      pages spell the active filters out in a results-summary line, and
-      this section has no room for one.
+      {% if current_type %}
+        {% comment %}
+        The filter a tile set, named, with the way back out of it -- the
+        pressed tile says the same, but sits out of sight on a phone once
+        the list is scrolled.
+        {% endcomment %}
+        <a href="?sort={{ current_sort }}"
+           class="inline-flex items-center gap-1 rounded-full bg-brand-navy/10 text-brand-navy text-xs font-medium pl-2.5 pr-1.5 py-0.5 hover:bg-brand-navy/15"
+           aria-label="Showing {% if shows_requests %}{{ incoming_requests_label }}{% else %}{{ active_tasks_label }}{% endif %} only. Show everything">
+          {% if shows_requests %}{{ incoming_requests_label|capfirst }}{% else %}{{ active_tasks_label|capfirst }}{% endif %}
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
+            <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" />
+          </svg>
+        </a>
+      {% endif %}
 
-      A size down from that shared trigger, too. There the dropdowns are
-      w-full in a filter panel of their own; here two of them sit on the
-      section's heading row, where the full-size control outweighed the
-      heading it was attached to.
-      {% endcomment %}
+      {# Nothing to sort when the card shows only its empty state. #}
+      {% if active_tasks or incoming_requests or current_type %}
       <form method="get" id="filter-form-open-work" class="ml-auto flex items-center gap-2">
-        <input type="hidden" name="type" id="type-input-open-work" value="{{ current_type }}">
+        <input type="hidden" name="type" value="{{ current_type }}">
         <input type="hidden" name="sort" id="sort-input-open-work" value="{{ current_sort }}">
-
-        <div x-data="{
-          open: false,
-          options: [
-            {value: '', label: 'All'},
-            {value: 'tasks', label: 'Tasks'},
-            {value: 'overdue', label: 'Overdue'},
-            {value: 'review', label: 'To Review'},
-            {value: 'requests', label: 'Requests'},
-            {value: 'join_requests', label: 'Join Requests'},
-            {value: 'invitations', label: 'Invitations'}
-          ],
-          current: '{{ current_type }}',
-          get label() {
-            const opt = this.options.find(o => o.value === this.current);
-            return this.current && opt ? opt.label : 'Type';
-          },
-          pick(val) {
-            this.current = val;
-            document.getElementById('type-input-open-work').value = val;
-            this.open = false;
-            document.getElementById('filter-form-open-work').submit();
-          }
-        }" class="relative" @keydown.escape="open = false" @click.outside="open = false">
-          <button type="button" @click="open = !open" :aria-expanded="open"
-                  class="inline-flex items-center justify-between gap-1 bg-white border border-gray-200 hover:bg-gray-50 transition-colors rounded-md px-2 py-1 text-xs text-gray-600 shadow-sm">
-            <span x-text="label"></span>
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3 h-3 text-brand-text/50 shrink-0" aria-hidden="true">
-              <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
-            </svg>
-          </button>
-          <div x-cloak x-show="open"
-               x-transition:enter="transition ease-out duration-100" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
-               x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
-               class="absolute right-0 mt-1 w-36 bg-white rounded-lg shadow-lg border border-gray-100 py-1 z-30">
-            <template x-for="opt in options" :key="opt.value">
-              <button type="button" @click="pick(opt.value)"
-                      class="w-full text-left px-3 py-1.5 text-xs text-gray-900 hover:bg-gray-50 transition-colors whitespace-nowrap"
-                      :class="opt.value === current ? 'font-semibold bg-gray-50' : 'font-normal'"
-                      x-text="opt.label"></button>
-            </template>
-          </div>
-        </div>
 
         <div x-data="{
           open: false,
@@ -182,16 +108,6 @@
         </div>
 
         <noscript>
-          <label class="sr-only" for="type-select-open-work">Show</label>
-          <select id="type-select-open-work" name="type">
-            <option value="" {% if not current_type %}selected{% endif %}>All</option>
-            <option value="tasks" {% if current_type == 'tasks' %}selected{% endif %}>Tasks</option>
-            <option value="overdue" {% if current_type == 'overdue' %}selected{% endif %}>Overdue</option>
-            <option value="review" {% if current_type == 'review' %}selected{% endif %}>To Review</option>
-            <option value="requests" {% if current_type == 'requests' %}selected{% endif %}>Requests</option>
-            <option value="join_requests" {% if current_type == 'join_requests' %}selected{% endif %}>Join Requests</option>
-            <option value="invitations" {% if current_type == 'invitations' %}selected{% endif %}>Invitations</option>
-          </select>
           <label class="sr-only" for="sort-select-open-work">Sort by</label>
           <select id="sort-select-open-work" name="sort">
             <option value="oldest" {% if current_sort == 'oldest' %}selected{% endif %}>Date (oldest first)</option>
@@ -200,28 +116,43 @@
           <button type="submit" class="btn btn-xs">Apply</button>
         </noscript>
       </form>
+      {% endif %}
     </div>
 
     {% if active_tasks or incoming_requests or current_type %}
-      {% comment %}
-      One scrolling column: tasks first, then requests. tabindex makes the
-      scroll box reachable by keyboard, which a scrollable region needs
-      whenever its content overflows.
-      {% endcomment %}
-      <div tabindex="0" role="group" aria-label="Active tasks and requests"
-           class="flex flex-col gap-3 max-h-96 overflow-y-auto pr-2">
+      <div class="flex flex-col divide-y divide-brand-light/60">
         {% if shows_tasks %}
-          {% include "projects/partials/dashboard_active_tasks.html" %}
+          <div>
+            {% if shows_requests %}
+              <h3 class="px-4 pt-3 text-[11px] font-semibold uppercase tracking-wide text-brand-text/50">
+                Tasks <span class="tabular-nums">&middot; {{ active_tasks_match_count }}</span>
+              </h3>
+            {% endif %}
+            {% include "projects/partials/dashboard_active_tasks.html" %}
+          </div>
         {% endif %}
         {% if shows_requests %}
-          {% include "projects/partials/dashboard_requests.html" %}
+          <div>
+            {% if shows_tasks %}
+              <h3 class="px-4 pt-3 text-[11px] font-semibold uppercase tracking-wide text-brand-text/50">
+                Requests <span class="tabular-nums">&middot; {{ incoming_request_match_count }}</span>
+              </h3>
+            {% endif %}
+            {% include "projects/partials/dashboard_requests.html" %}
+          </div>
         {% endif %}
       </div>
     {% else %}
-      {% include "_components/empty_state.html" with title="Nothing waiting on you" body="Tasks assigned to you or awaiting your review, join requests to the projects you manage, and invitations you've received will all appear here." %}
+      <div class="p-4">
+        {% include "_components/empty_state.html" with title="Nothing waiting on you" body="Tasks assigned to you or awaiting your review, join requests to the projects you manage, and invitations you've received will all appear here." %}
+      </div>
     {% endif %}
   </section>
 
-</div>{# end main content #}
+  <aside class="flex flex-col gap-6">
+    {% include "projects/partials/dashboard_projects.html" %}
+  </aside>
+
+</div>
 
 {% endblock %}

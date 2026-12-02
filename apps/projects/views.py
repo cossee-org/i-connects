@@ -121,7 +121,7 @@ from .services import (
 
 
 class DashboardView(LoginRequiredMixin, TemplateView):
-    """Personal dashboard — active tasks, overdue, pending approvals, stats."""
+    """Personal dashboard — summary tiles, everything waiting on the user, their projects."""
 
     template_name = "dashboard.html"
 
@@ -129,6 +129,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     # Tasks and Requests pages are where the full, filterable lists live.
     ACTIVE_TASK_LIMIT = 5
     REQUEST_LIMIT = 5
+    PROJECT_LIMIT = 5
 
     # Controls on the "Active tasks and requests" section. "" is no type
     # filter (both groups); "date" sort is the default reading order --
@@ -167,11 +168,12 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         user = self.request.user
 
-        from django.db.models import Count, Exists, F, OuterRef, Subquery, Q
+        from collections import Counter
+
+        from django.db.models import Exists, F, OuterRef, Subquery, Q
         from django.utils import timezone
         from apps.core.enums import TaskStatus, MemberPrivileges
         from apps.tasks.models import Task, TaskLog
-        from apps.notifications.models import Notification
 
         # --- "Active tasks and requests" controls --------------------------
         current_type = self.request.GET.get("type", "")
@@ -182,6 +184,11 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             current_sort = "oldest"
         context["current_type"] = current_type
         context["current_sort"] = current_sort
+        # The summary tile that shows as pressed: the Requests tile stands
+        # for its finer types too, which are reachable by URL only.
+        context["active_tile"] = (
+            "requests" if current_type in ("join_requests", "invitations") else current_type
+        )
         shows_tasks = current_type in self._TASK_TYPE_LABELS
         shows_requests = current_type in self._REQUEST_TYPE_LABELS
         context["shows_tasks"] = shows_tasks
@@ -199,15 +206,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             if priv == MemberPrivileges.PROJECT_MANAGER
         ]
 
-        # --- Projects ------------------------------------------------------
-        user_projects = (
-            Project.objects.filter(privileges__user=user)
-            .distinct()
-            .order_by("-updated_at")
-        )
-        context["project_count"] = user_projects.count()
-        context["recent_projects"] = list(user_projects)
-
         # --- Task querysets ------------------------------------------------
         user_member_qs = ProjectMember.objects.filter(users=user)
 
@@ -218,31 +216,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             )
             .order_by("-created_at")
             .values("status")[:1]
-        )
-
-        assigned_tasks = (
-            Task.objects.filter(
-                assigned_members__users=user,
-                status=TaskStatus.NOT_COMPLETED,
-            )
-            .annotate(_user_log_status=latest_log_status)
-            # NULL-safe: a task with no TaskLog yet has _user_log_status=NULL,
-            # and `exclude(_user_log_status=COMPLETED)` would silently drop it
-            # too (NOT (NULL = COMPLETED) is NULL/false in SQL), so it must be
-            # explicitly kept.
-            .filter(Q(_user_log_status__isnull=True) | ~Q(_user_log_status=TaskStatus.COMPLETED))
-            .select_related("project", "container")
-            .order_by("deadline", "id")
-            .distinct()
-        )
-
-        context["active_task_count"] = assigned_tasks.count()
-
-        # --- Tasks assigned to the user to review --------------------------
-        context["review_task_count"] = (
-            Task.objects.filter(reviewers__users=user, status=TaskStatus.NOT_COMPLETED)
-            .distinct()
-            .count()
         )
 
         # Every task still open for the user, whether they are assigned to it
@@ -277,9 +250,37 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             .distinct()
         )
 
-        context["active_tasks_total"] = active_tasks_qs.count()
         now = timezone.now()
         context["now"] = now
+
+        # One pass over the open tasks feeds every count on the page: the
+        # summary tiles (each the size of the list its filter shows) and the
+        # per-project counts in the Projects panel. Reading the rows once
+        # beats a COUNT query per tile, and keeps the numbers in step with
+        # each other by construction.
+        open_rows = list(
+            active_tasks_qs.values_list("pk", "project_id", "my_deadline", "is_reviewing")
+        )
+        open_by_project = Counter(project_id for _, project_id, _, _ in open_rows)
+        context["active_tasks_total"] = len(open_rows)
+        context["overdue_task_count"] = sum(
+            1 for _, _, deadline, _ in open_rows if deadline is not None and deadline < now
+        )
+        context["review_task_count"] = sum(1 for *_, reviewing in open_rows if reviewing)
+
+        # --- Projects ------------------------------------------------------
+        # The side panel previews the most recently touched few, each with
+        # how much of the reader's own open work sits in it; the Projects
+        # page carries the rest.
+        user_projects = list(
+            Project.objects.filter(privileges__user=user)
+            .distinct()
+            .order_by("-updated_at")
+        )
+        context["project_count"] = len(user_projects)
+        for project in user_projects[: self.PROJECT_LIMIT]:
+            project.my_open_task_count = open_by_project.get(project.pk, 0)
+        context["recent_projects"] = user_projects[: self.PROJECT_LIMIT]
 
         # The finer task types narrow the same queryset; the count follows,
         # so the section's badge and the "All N ..." link below the rows
@@ -307,28 +308,11 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 .prefetch_related("assigned_members")
                 .order_by(*task_order)[: self.ACTIVE_TASK_LIMIT]
             )
-            context["active_tasks_match_count"] = (
-                matching_tasks_qs.count()
-                if matching_tasks_qs is not active_tasks_qs
-                else context["active_tasks_total"]
-            )
-
-        # --- Pending approvals (PM only) -----------------------------------
-        if pm_project_ids:
-            pending_logs = list(
-                TaskLog.objects.filter(
-                    status=TaskStatus.COMPLETED,
-                    approved__isnull=True,
-                    task__project_id__in=pm_project_ids,
-                )
-                .select_related("task", "task__project", "assigned_to")
-                .order_by("-created_at")
-            )
-        else:
-            pending_logs = []
-        context["pending_logs"] = pending_logs
-        context["pending_count"] = len(pending_logs)
-        context["is_pm_anywhere"] = bool(pm_project_ids)
+            # Already counted above, by the same rules the filters apply.
+            context["active_tasks_match_count"] = {
+                "overdue": context["overdue_task_count"],
+                "review": context["review_task_count"],
+            }.get(current_type, context["active_tasks_total"])
 
         # --- Pending join requests (PM only) ----------------------------------
         if pm_project_ids:
@@ -378,16 +362,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             matching_requests = []
         context["incoming_request_match_count"] = len(matching_requests)
         context["incoming_requests"] = matching_requests[: self.REQUEST_LIMIT]
-
-        # --- Notifications -------------------------------------------------
-        context["recent_notifications"] = list(
-            Notification.objects.unread_for_user(user)
-            .select_related("project")
-            .order_by("-created_at")[:8]
-        )
-        context["unread_notification_count"] = (
-            Notification.objects.unread_for_user(user).count()
-        )
 
         return context
 

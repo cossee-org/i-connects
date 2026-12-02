@@ -1576,6 +1576,128 @@ def test_dashboard_request_rows_pill_lead_requests_only(client, user, other_user
 
 
 # ---------------------------------------------------------------------------
+# Dashboard: summary tiles and the Projects panel
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_dashboard_tiles_count_what_each_filter_shows(client, user, other_user):
+    """Each tile's count is the length of the list its filter opens, and
+    each links to that filter."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Tiled", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    now = timezone.now()
+    for name, days in (("Late one", -2), ("Late two", -1), ("Soon", 3)):
+        _task(project, member, name, deadline=now + timedelta(days=days)).assigned_members.add(member)
+    _task(project, member, "Reviewing").reviewers.add(member)
+    create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+    content = response.content.decode()
+
+    assert response.context["active_tasks_total"] == 4
+    assert response.context["overdue_task_count"] == 2
+    assert response.context["review_task_count"] == 1
+    assert response.context["incoming_request_count"] == 1
+    for tile_type in ("tasks", "overdue", "review", "requests"):
+        assert f'href="?type={tile_type}&amp;sort=oldest"' in content
+    # No filter on, so no tile is pressed.
+    assert 'aria-current="true"' not in content
+
+    # Each filtered list is as long as its tile said.
+    overdue = client.get(reverse("projects:dashboard"), {"type": "overdue"})
+    assert overdue.context["active_tasks_match_count"] == 2
+    review = client.get(reverse("projects:dashboard"), {"type": "review"})
+    assert review.context["active_tasks_match_count"] == 1
+
+
+@pytest.mark.django_db
+def test_dashboard_pressed_tile_clears_its_filter(client, user):
+    """The tile for the filter in force shows as pressed and links back to
+    the unfiltered list, keeping the sort; the finer request types press
+    the Requests tile."""
+    create_project_with_owner(
+        user=user,
+        form_data={"name": "Pressed", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    client.force_login(user)
+
+    content = client.get(
+        reverse("projects:dashboard"), {"type": "overdue", "sort": "newest"}
+    ).content.decode()
+    assert content.count('aria-current="true"') == 1
+    pressed = content.split('aria-current="true"', 1)[0].rsplit("<a ", 1)[1]
+    assert 'href="?sort=newest"' in pressed
+    # The other tiles still switch to their own filter.
+    assert 'href="?type=review&amp;sort=newest"' in content
+
+    response = client.get(reverse("projects:dashboard"), {"type": "invitations"})
+    assert response.context["active_tile"] == "requests"
+
+
+@pytest.mark.django_db
+def test_dashboard_projects_panel_counts_my_open_tasks(client, user, other_user):
+    """The Projects panel lists the user's projects with their status and
+    how many of the user's own open tasks each holds, and leaves out
+    projects the user is not on."""
+    busy = create_project_with_owner(
+        user=user,
+        form_data={"name": "Busy Project", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    create_project_with_owner(
+        user=user,
+        form_data={"name": "Quiet Project", "status": ProjectStatus.PLANNING, "is_public": True},
+    )
+    create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Not Mine", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=busy, users=user).first()
+    for name in ("One", "Two"):
+        _task(busy, member, name).assigned_members.add(member)
+
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+    content = response.content.decode()
+    start = content.index('id="dashboard-projects-heading"')
+    panel = content[start : content.index("</section>", start)]
+
+    assert response.context["project_count"] == 2
+    assert "Busy Project" in panel and "Quiet Project" in panel
+    assert "Not Mine" not in panel
+    assert "2 open tasks" in panel
+    assert "Planning" in panel
+    assert reverse("projects:detail", kwargs={"pk": busy.pk}) in panel
+    assert reverse("projects:my_list") in panel
+
+
+@pytest.mark.django_db
+def test_dashboard_projects_panel_caps_its_rows(client, user):
+    from apps.projects.views import DashboardView
+
+    for i in range(DashboardView.PROJECT_LIMIT + 2):
+        create_project_with_owner(
+            user=user,
+            form_data={"name": f"Capped {i}", "status": ProjectStatus.ACTIVE, "is_public": True},
+        )
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+
+    assert len(response.context["recent_projects"]) == DashboardView.PROJECT_LIMIT
+    assert response.context["project_count"] == DashboardView.PROJECT_LIMIT + 2
+
+
+# ---------------------------------------------------------------------------
 # Discover projects: the projects you are already in
 # ---------------------------------------------------------------------------
 
