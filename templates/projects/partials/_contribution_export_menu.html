@@ -11,6 +11,10 @@
   the choices last made in it: hx-include of the modal body sends the
   options form's radios once it has loaded, and nothing before.
 
+  The menu is as wide as its longest item (w-max), and each item carries
+  whitespace-nowrap itself: daisyUI's menu resets white-space on items, so
+  nowrap on the list alone lets them wrap whenever the menu is narrow.
+
   A daisyUI <details> dropdown, like the Completion card's Actions menu
   (tasks/partials/task_completion_actions.html): reachable from the
   keyboard through its <summary>, closed by Escape, a click outside, or
@@ -36,9 +40,9 @@
       <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
     </svg>
   </summary>
-  <ul class="dropdown-content menu menu-sm z-30 mt-1 w-60 p-1 whitespace-nowrap bg-base-100 border border-brand-light rounded-box shadow">
+  <ul class="dropdown-content menu menu-sm z-30 mt-1 w-max p-1 bg-base-100 border border-brand-light rounded-box shadow">
     <li>
-      <button type="button" class="text-brand-navy"
+      <button type="button" class="text-brand-navy whitespace-nowrap"
               hx-get="{% url 'projects:credit_statement' pk=project.pk %}"
               hx-include="#credit-statement-modal-body"
               hx-target="#credit-statement-modal-body"
@@ -55,7 +59,7 @@
       </button>
     </li>
     <li class="border-t border-brand-light/60 mt-1 pt-1">
-      <a href="{{ csv_url }}?format=matrix" class="text-brand-navy"
+      <a href="{{ csv_url }}?format=matrix" class="text-brand-navy whitespace-nowrap"
          aria-label="Download the contribution matrix as CSV"
          @click="$el.closest('details').removeAttribute('open')">
         {# table-cells #}
@@ -68,7 +72,7 @@
     </li>
     {% if is_project_manager %}
       <li>
-        <a href="{{ csv_url }}?format=list" class="text-brand-navy"
+        <a href="{{ csv_url }}?format=list" class="text-brand-navy whitespace-nowrap"
            aria-label="Download the contribution list as CSV"
            @click="$el.closest('details').removeAttribute('open')">
           {# list-bullet #}
