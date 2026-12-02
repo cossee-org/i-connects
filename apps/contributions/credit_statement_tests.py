@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+import re
+
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
@@ -210,14 +212,15 @@ def test_jats_escapes_and_falls_back_to_a_string_name(db):
 # ---------------------------------------------------------------------------
 
 
-def test_the_download_menu_opens_the_statement_modal(client, team):
-    """One Download menu: the statement first, then the CSVs."""
+def test_the_export_menu_opens_the_statement_modal(client, team):
+    """One Export menu: the statement first, then the CSVs."""
     project, _ada, alan, _grace = team
     client.force_login(alan)
     body = client.get(
         reverse("projects:contribution_tracking", args=[project.pk])
     ).content.decode()
-    assert body.count("data-download-menu") == 1
+    assert body.count("data-export-menu") == 1
+    assert re.search(r"</svg>\s*Export\s*<svg", body)
     assert 'id="credit-statement-modal"' in body
     assert (
         body.index("CRediT statement…")

@@ -1143,7 +1143,7 @@ class EveryContributionPartialView(ContributionTrackingMixin, TemplateView):
 class CreditStatementPartialView(ContributionTrackingMixin, TemplateView):
     """HTMX partial: the CRediT statement modal's body, under the chosen options.
 
-    Fetched when the modal opens (from the page's Download menu), and again
+    Fetched when the modal opens (from the page's Export menu), and again
     as an option changes, so it is not counted on the page's first render.
     ``?order=``, ``?names=`` and ``?authors=`` pick how it is written;
     unknown values take the default, as the matrix's sort does.

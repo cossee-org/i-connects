@@ -84,7 +84,7 @@ statement for your manuscript.
   statement a journal asks for, in the manner of
   [tenzing](https://marton-balazs-kovacs.github.io/tenzing/): one line per
   role or per contributor, full names or initials, in a modal from the
-  Download menu, ready to copy, or download
+  Export menu, ready to copy, or download
   as text or as JATS XML (with ORCID iDs and institutions) for a publisher's
   submission system. "Other" is left out, since it is not a CRediT role.
 - **Researcher profiles** show a person's public projects and their CRediT

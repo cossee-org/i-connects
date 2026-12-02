@@ -1,5 +1,5 @@
 {% comment %}
-  Contribution Tracking's Download menu: every way to take the project's
+  Contribution Tracking's Export menu: every way to take the project's
   credit away, in one outlined button at the right of the toolbar.
 
     CRediT statement…   opens the statement modal, where it is arranged,
@@ -23,15 +23,15 @@
          x-data
          @click.outside="$el.removeAttribute('open')"
          @keydown.escape.stop="$el.removeAttribute('open')"
-         data-download-menu>
+         data-export-menu>
   <summary class="btn btn-outline btn-primary btn-sm gap-1 list-none">
-    {# arrow-down-tray #}
+    {# arrow-up-tray #}
     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
          stroke-width="1.8" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
       <path stroke-linecap="round" stroke-linejoin="round"
-            d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+            d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
     </svg>
-    Download
+    Export
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
       <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
     </svg>

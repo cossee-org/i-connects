@@ -71,7 +71,7 @@
     right. Narrower than a laptop screen, it wraps. The views are the
     Contribution matrix (store key 'by-member', its original name),
     Contributions by member (each member, expandable to their list) and
-    Every contribution. Downloads are one Download menu: the CRediT
+    Every contribution. Downloads are one Export menu: the CRediT
     statement (a modal, to arrange, copy, or take as text or JATS XML), the
     matrix CSV, which matches the first view, and the list CSV, the last. Adding is here rather than inside one view so it is there in all
     three; saving reloads the page.
@@ -113,7 +113,7 @@
     </div>
     <div class="flex flex-wrap items-center gap-2">
       {% if matrix.totals.grand_total > 0 %}
-        {% include "projects/partials/_contribution_download_menu.html" %}
+        {% include "projects/partials/_contribution_export_menu.html" %}
       {% endif %}
       {% if is_project_manager %}
         {% include "contributions/partials/add_button.html" %}
@@ -145,7 +145,7 @@
   </div>
 
   {% if matrix.totals.grand_total > 0 %}
-    {# ── CRediT statement modal — filled by HTMX from the Download menu ── #}
+    {# ── CRediT statement modal — filled by HTMX from the Export menu ── #}
     <dialog id="credit-statement-modal" class="modal" aria-labelledby="credit-statement-title">
       <div class="modal-box max-w-3xl bg-base-100 border border-brand-light/60">
         <form method="dialog">
