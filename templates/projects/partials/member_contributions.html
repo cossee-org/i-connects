@@ -87,9 +87,9 @@
               {% else %}
                 <p class="text-sm text-brand-text/60">No contributions yet.</p>
               {% endif %}
-              <p class="mt-2 text-xs">
+              <p class="mt-2 text-sm text-right">
                 <a href="{% url 'public_profile' pk=group.user.pk %}"
-                   class="text-brand-coral hover:underline">View {{ group.user|display_name }}'s profile</a>
+                   class="text-brand-navy hover:text-brand-coral">View {{ group.user|display_name }}'s profile</a>
               </p>
             </div>
           </details>
