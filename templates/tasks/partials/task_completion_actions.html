@@ -1,0 +1,124 @@
+{% comment %}
+  The Lead's Actions menu, at the right end of the Completion heading in the
+  matrix layout (the pane and the task page). One outlined button opens a
+  menu of the batch actions, grouped by what they do:
+
+    Verify    All marked done (n), and on a task under review All reviewed (n)
+    Remind    Everyone not done (n), and on a task under review Reviewers (n)
+    Deadline  Extend deadline (for every assignee not done)
+
+  Each item is listed only while it has someone to act on, and a group with
+  no items left loses its heading too; the status block leaves the whole
+  menu out when nothing is left (``has_completion_actions``). Verify stays
+  open once the task is completed, like verifying one part; Remind and
+  Extend deadline go with it, as the reminder and dates endpoints refuse a
+  completed task.
+
+  An item opens the same dialog its old button did — the verify modals
+  (task_verify_batch_modal.html), the reminder dialog
+  (task_remind_modal.html), the dates dialog (task_dates_modal.html) — and
+  closes the menu as it goes. Each count sits at the item's right edge; the
+  item's aria-label says the whole action, so it reads the same without the
+  group heading above it.
+
+  A daisyUI <details> dropdown, like the task's own ⋯ menu
+  (task_lead_actions.html): keyboard-reachable through its <summary>, closed
+  again by Escape or a click outside. It sits inside the status block, so a
+  swap after a mark closes it, which is fine for a menu.
+  Needs the status block's context.
+{% endcomment %}
+<details class="dropdown dropdown-end"
+         x-data
+         @click.outside="$el.removeAttribute('open')"
+         @keydown.escape.stop="$el.removeAttribute('open')"
+         data-verify-batch data-completion-actions>
+  <summary class="btn btn-outline btn-xs gap-1 list-none text-brand-navy border-brand-light hover:bg-brand-lighter hover:text-brand-navy hover:border-brand-light">
+    Actions
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+      <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
+    </svg>
+  </summary>
+  <ul class="dropdown-content menu menu-sm z-30 mt-1 w-60 p-1 bg-base-100 border border-brand-light rounded-box shadow">
+    {% if verify_done_count or show_review and verify_reviewed_count %}
+      <li class="menu-title flex-row items-center gap-1.5 text-xs uppercase tracking-wider font-semibold text-brand-text/60 border-t border-brand-light/60 mt-1 pt-2 first:border-t-0 first:mt-0 first:pt-1" data-actions-group="verify">
+        {# check-badge #}
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 shrink-0 text-brand-navy" aria-hidden="true">
+          <path fill-rule="evenodd" d="M16.403 12.652a3 3 0 0 0 0-5.304 3 3 0 0 0-3.75-3.751 3 3 0 0 0-5.305 0 3 3 0 0 0-3.751 3.75 3 3 0 0 0 0 5.305 3 3 0 0 0 3.75 3.751 3 3 0 0 0 5.305 0 3 3 0 0 0 3.751-3.75Zm-2.546-4.46a.75.75 0 0 0-1.214-.883l-3.483 4.79-1.88-1.88a.75.75 0 1 0-1.06 1.061l2.5 2.5a.75.75 0 0 0 1.137-.089l4-5.5Z" clip-rule="evenodd" />
+        </svg>
+        Verify
+      </li>
+      {% if verify_done_count %}
+        <li>
+          <button type="button" class="justify-between text-brand-navy"
+                  onclick="this.closest('details').removeAttribute('open'); document.getElementById('verify-done-modal-{{ task.pk }}').showModal()"
+                  aria-haspopup="dialog"
+                  aria-label="Verify all marked done ({{ verify_done_count }})"
+                  data-verify-scope="done">
+            <span>All marked done</span><span class="text-brand-text/60">{{ verify_done_count }}</span>
+          </button>
+        </li>
+      {% endif %}
+      {% if show_review and verify_reviewed_count %}
+        <li>
+          <button type="button" class="justify-between text-brand-navy"
+                  onclick="this.closest('details').removeAttribute('open'); document.getElementById('verify-reviewed-modal-{{ task.pk }}').showModal()"
+                  aria-haspopup="dialog"
+                  aria-label="Verify all marked reviewed ({{ verify_reviewed_count }})"
+                  data-verify-scope="reviewed">
+            <span>All reviewed</span><span class="text-brand-text/60">{{ verify_reviewed_count }}</span>
+          </button>
+        </li>
+      {% endif %}
+    {% endif %}
+
+    {% if can_remind and remind_assignee_count or can_remind and needs_review and remind_reviewer_count %}
+      <li class="menu-title flex-row items-center gap-1.5 text-xs uppercase tracking-wider font-semibold text-brand-text/60 border-t border-brand-light/60 mt-1 pt-2 first:border-t-0 first:mt-0 first:pt-1" data-actions-group="remind">
+        {# bell #}
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 shrink-0 text-brand-navy" aria-hidden="true">
+          <path fill-rule="evenodd" d="M10 2a6 6 0 0 0-6 6c0 1.887-.454 3.665-1.257 5.234a.75.75 0 0 0 .515 1.076 32.91 32.91 0 0 0 3.256.508 3.5 3.5 0 0 0 6.972 0 32.903 32.903 0 0 0 3.256-.508.75.75 0 0 0 .515-1.076A11.448 11.448 0 0 1 16 8a6 6 0 0 0-6-6ZM8.05 14.943a33.54 33.54 0 0 0 3.9 0 2 2 0 0 1-3.9 0Z" clip-rule="evenodd" />
+        </svg>
+        Remind
+      </li>
+      {% if remind_assignee_count %}
+        <li>
+          <button type="button" class="justify-between text-brand-navy"
+                  @click="$el.closest('details').removeAttribute('open'); $dispatch('open-remind', { audience: 'assignees', scope: 'all', member: '' })"
+                  aria-haspopup="dialog"
+                  aria-label="Remind everyone not done ({{ remind_assignee_count }})"
+                  data-remind-all="assignees">
+            <span>Everyone not done</span><span class="text-brand-text/60">{{ remind_assignee_count }}</span>
+          </button>
+        </li>
+      {% endif %}
+      {% if needs_review and remind_reviewer_count %}
+        <li>
+          <button type="button" class="justify-between text-brand-navy"
+                  @click="$el.closest('details').removeAttribute('open'); $dispatch('open-remind', { audience: 'reviewers', scope: 'all', member: '' })"
+                  aria-haspopup="dialog"
+                  aria-label="Remind reviewers ({{ remind_reviewer_count }})"
+                  data-remind-all="reviewers">
+            <span>Reviewers</span><span class="text-brand-text/60">{{ remind_reviewer_count }}</span>
+          </button>
+        </li>
+      {% endif %}
+    {% endif %}
+
+    {% if can_set_dates and pending_dates_count %}
+      <li class="menu-title flex-row items-center gap-1.5 text-xs uppercase tracking-wider font-semibold text-brand-text/60 border-t border-brand-light/60 mt-1 pt-2 first:border-t-0 first:mt-0 first:pt-1" data-actions-group="deadline">
+        {# calendar #}
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 shrink-0 text-brand-navy" aria-hidden="true">
+          <path fill-rule="evenodd" d="M5.75 2a.75.75 0 0 1 .75.75V4h7V2.75a.75.75 0 0 1 1.5 0V4h.25A2.75 2.75 0 0 1 18 6.75v8.5A2.75 2.75 0 0 1 15.25 18H4.75A2.75 2.75 0 0 1 2 15.25v-8.5A2.75 2.75 0 0 1 4.75 4H5V2.75A.75.75 0 0 1 5.75 2Zm-1 5.5c-.69 0-1.25.56-1.25 1.25v6.5c0 .69.56 1.25 1.25 1.25h10.5c.69 0 1.25-.56 1.25-1.25v-6.5c0-.69-.56-1.25-1.25-1.25H4.75Z" clip-rule="evenodd" />
+        </svg>
+        Deadline
+      </li>
+      <li>
+        {# Every assignee not done gets the same own start date and/or deadline — earlier or later than the task's. #}
+        <button type="button" class="text-brand-navy"
+                @click="$el.closest('details').removeAttribute('open'); $dispatch('open-dates', { scope: 'pending', member: '', name: '', start: '', value: '', reason: '', hasPersonal: false, timezone: null })"
+                aria-haspopup="dialog"
+                aria-label="Extend deadline for everyone not done ({{ pending_dates_count }})"
+                data-dates-all>Extend deadline</button>
+      </li>
+    {% endif %}
+  </ul>
+</details>

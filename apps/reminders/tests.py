@@ -557,8 +557,8 @@ def _status_block(client, task):
 def test_the_lead_sees_the_remind_actions_with_counts(setup, client):
     client.force_login(setup["lead_user"])
     content = _status_block(client, setup["task"])
-    assert "Remind all not done (1)" in content
-    assert "Remind reviewers (2)" in content
+    assert 'aria-label="Remind everyone not done (1)"' in content
+    assert 'aria-label="Remind reviewers (2)"' in content
     assert f'data-remind-member="{setup["members"]["dan"].pk}"' in content
     assert f'data-remind-reviewer="{setup["members"]["rita"].pk}"' in content
     assert "data-remind-modal" in content
