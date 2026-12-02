@@ -1108,23 +1108,11 @@ class ContributionTrackingMixin(ProjectMemberRequiredMixin, ProjectContextMixin)
             context["member_groups"] = get_project_contributions_by_member(
                 self.project
             )
-            # The CRediT statement view. ``?order=``, ``?names=`` and
-            # ``?authors=`` pick how it is written; unknown values take
-            # the default, as the matrix's sort does.
-            context["statement"] = build_credit_statement(
-                self.project,
-                order=self.request.GET.get("order"),
-                names=self.request.GET.get("names"),
-                authors=self.request.GET.get("authors"),
-            )
-            context["statement_order_choices"] = STATEMENT_ORDER_CHOICES
-            context["statement_names_choices"] = STATEMENT_NAMES_CHOICES
-            context["statement_authors_choices"] = STATEMENT_AUTHORS_CHOICES
         return context
 
 
 class ContributionTrackingView(ContributionTrackingMixin, TemplateView):
-    """The project's credit ledger, in four views the section switches between.
+    """The project's credit ledger, in three views the section switches between.
 
     All ship in the first render, the way the board ships its three, so the
     switcher is instant; the partials below re-fetch whichever one is being
@@ -1153,9 +1141,29 @@ class EveryContributionPartialView(ContributionTrackingMixin, TemplateView):
 
 
 class CreditStatementPartialView(ContributionTrackingMixin, TemplateView):
-    """HTMX partial: the project's CRediT statement, under the chosen options."""
+    """HTMX partial: the CRediT statement modal's body, under the chosen options.
+
+    Fetched when the modal opens (from the page's Download menu), and again
+    as an option changes, so it is not counted on the page's first render.
+    ``?order=``, ``?names=`` and ``?authors=`` pick how it is written;
+    unknown values take the default, as the matrix's sort does.
+    """
 
     template_name = "projects/partials/credit_statement.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        if self.project.tracks_credit:
+            context["statement"] = build_credit_statement(
+                self.project,
+                order=self.request.GET.get("order"),
+                names=self.request.GET.get("names"),
+                authors=self.request.GET.get("authors"),
+            )
+            context["statement_order_choices"] = STATEMENT_ORDER_CHOICES
+            context["statement_names_choices"] = STATEMENT_NAMES_CHOICES
+            context["statement_authors_choices"] = STATEMENT_AUTHORS_CHOICES
+        return context
 
 
 class ProjectFormsView(

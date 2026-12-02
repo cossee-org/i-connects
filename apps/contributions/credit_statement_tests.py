@@ -210,13 +210,39 @@ def test_jats_escapes_and_falls_back_to_a_string_name(db):
 # ---------------------------------------------------------------------------
 
 
-def test_the_tracking_page_shows_the_statement_to_a_member(client, team):
+def test_the_download_menu_opens_the_statement_modal(client, team):
+    """One Download menu: the statement first, then the CSVs."""
     project, _ada, alan, _grace = team
     client.force_login(alan)
-    resp = client.get(reverse("projects:contribution_tracking", args=[project.pk]))
-    assert resp.status_code == 200
-    assert "CRediT statement" in resp.content.decode()
-    assert "Software:</span> Alan Turing and Grace Hopper." in resp.content.decode()
+    body = client.get(
+        reverse("projects:contribution_tracking", args=[project.pk])
+    ).content.decode()
+    assert body.count("data-download-menu") == 1
+    assert 'id="credit-statement-modal"' in body
+    assert (
+        body.index("CRediT statement…")
+        < body.index('aria-label="Download the contribution matrix as CSV"')
+    )
+    # Not a view of its own any more, and fetched only when opened.
+    assert "$store.credit.viewMode === 'statement'" not in body
+    assert 'data-testid="credit-statement"' not in body
+
+
+def test_the_statement_modal_body(client, team):
+    project, _ada, alan, _grace = team
+    client.force_login(alan)
+    body = client.get(
+        reverse("projects:credit_statement", args=[project.pk])
+    ).content.decode()
+    assert "Software:</span> Alan Turing and Grace Hopper." in body
+    assert "Copy statement" in body and "JATS (XML)" in body
+
+
+def test_the_statement_modal_refuses_a_non_member(client, team):
+    project, *_ = team
+    client.force_login(_person("out@test.com", "Out", "Sider"))
+    resp = client.get(reverse("projects:credit_statement", args=[project.pk]))
+    assert resp.status_code in (302, 403, 404)
 
 
 def test_the_statement_partial_honours_the_options(client, team):
