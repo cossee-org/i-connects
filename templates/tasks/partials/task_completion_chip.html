@@ -5,10 +5,13 @@
 {# Pass oob=True to re-render it out of band alongside a #task-status-block swap, which every mark, #}
 {# review, close and reopen does, so the figure keeps step with the Completion card's bars. #}
 {# An open task past its deadline also carries the shared Overdue pill here, inside the chip, so the #}
-{# out-of-band swap that follows a Lead closing or re-opening the task adds or drops it in step. #}
+{# out-of-band swap that follows a Lead closing or re-opening the task adds or drops it in step. It comes #}
+{# ahead of the state, so the row above the task's details reads Priority, Overdue, then the state. #}
 {% with p=task.progress %}
 <span id="task-completion-chip"{% if oob %} hx-swap-oob="true"{% endif %} data-task-state="{{ p.state }}"
-      class="inline-flex items-center gap-1.5 text-sm font-medium {% if p.is_closed %}text-success{% elif p.is_in_progress %}text-blue-600{% else %}text-brand-text/70{% endif %}">
+      class="inline-flex flex-wrap items-center gap-2">
+  {% if not p.is_closed %}{% include "_components/overdue_badge.html" with task=task text_size="text-sm" %}{% endif %}
+  <span class="inline-flex items-center gap-1.5 text-sm font-medium {% if p.is_closed %}text-success{% elif p.is_in_progress %}text-blue-600{% else %}text-brand-text/70{% endif %}">
   {% if p.is_closed %}
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" class="w-3.5 h-3.5 shrink-0" fill="currentColor" aria-hidden="true">
       <path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm4.7-9.3a1 1 0 0 0-1.4-1.4L9 11.6 6.7 9.3a1 1 0 0 0-1.4 1.4l3 3a1 1 0 0 0 1.4 0l5-5Z" clip-rule="evenodd" />
@@ -27,13 +30,12 @@
     <span>In progress</span>
     <span class="tabular-nums" data-task-progress="{{ p.percent }}"
           title="{{ p.done }} of {{ p.assignees }} marked done{% if p.counts_review %}, {{ p.reviewed }} of {{ p.assignees }} reviewed{% endif %}, {{ p.verified }} of {{ p.assignees }} verified">{{ p.percent }}%</span>
-    {% include "_components/overdue_badge.html" with task=task text_size="text-sm" %}
   {% else %}
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <circle cx="10" cy="10" r="7.5" />
     </svg>
     <span>Open</span>
-    {% include "_components/overdue_badge.html" with task=task text_size="text-sm" %}
   {% endif %}
+  </span>
 </span>
 {% endwith %}
