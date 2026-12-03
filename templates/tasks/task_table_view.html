@@ -56,14 +56,13 @@
               {% endif %}
             </td>
             <td class="text-xs whitespace-nowrap">
-              {% if task.status == "COMPLETED" %}
-                <span class="inline-flex items-center gap-1 text-blue-600 font-medium">
-                  {% include "_components/completion_check.html" with task=task %}
-                  Closed
+              {# The state icon, then its name, with the figure for a task in progress. #}
+              {% with p=task.progress %}
+                <span class="inline-flex items-center gap-1.5 {% if p.is_closed %}text-blue-600 font-medium{% elif p.is_in_progress %}text-sky-700 font-medium{% else %}text-brand-text/60{% endif %}">
+                  {% include "_components/task_state_icon.html" with task=task progress=p %}
+                  {% if p.is_closed %}Closed{% elif p.is_in_progress %}In progress <span class="tabular-nums">{{ p.percent }}%</span>{% else %}Open{% endif %}
                 </span>
-              {% else %}
-                <span class="text-brand-text/60">Open</span>
-              {% endif %}
+              {% endwith %}
             </td>
           </tr>
         {% endfor %}
