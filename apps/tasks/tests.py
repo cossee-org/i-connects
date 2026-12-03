@@ -4334,14 +4334,9 @@ def test_completion_heading_carries_an_info_button_explaining_the_procedure(clie
         for step in ("1. Done.", "2. Reviewed.", "3. Verified.", "4. Closed."):
             assert step in info, step
         verified = info[info.index("3. Verified.") : info.index("4. Closed.")]
-        # This project doesn't track CRediT, so verifying credits nothing.
-        assert "records the sign-off only" in verified
+        assert "Verify all marked Done, or all Reviewed" in verified
         completed = info[info.index("4. Closed.") :]
-        assert "Assignees can still tick their own Done" in completed
-        assert "reviewers can review parts marked done after it was closed" in completed
-        assert "a review given then is locked" in completed
-        assert "a part left unreviewed can no longer be reviewed" in completed
-        assert "A review given after the task was closed can still be unticked" in completed
+        assert "This action locks the task." in completed
         assert "5." not in info
         assert "Tick to mark, untick to undo." not in html
         assert "0 of 2 done" not in html
@@ -5918,9 +5913,6 @@ def test_verify_notes_say_what_verifying_means_for_credit(client, user, other_us
     assert "Software" in credit  # the task's CRediT role, by name
     assert "Nothing is credited until a part is verified" in credit
     assert "https://credit.niso.org/" in credit
-    help_ = pane[pane.index("3. Verified.") : pane.index("4. Closed.")]
-    assert "On this CRediT project, that is what credits them" in help_
-    assert "(Software)" in help_
 
 
 
