@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from django.db import models
 from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
@@ -272,6 +274,40 @@ def pending_assignments():
         through.objects.annotate(current_status=Subquery(current_status))
         .filter(Q(current_status__isnull=True) | ~Q(current_status=TaskStatus.COMPLETED))
     )
+
+
+@dataclass(frozen=True)
+class TaskProgress:
+    """A task's state and how far along it is — see :attr:`Task.progress`.
+
+    ``percent`` is the share of steps taken: parts marked done, parts
+    reviewed where ``counts_review``, and parts verified. It is 0 while
+    nobody is assigned.
+    """
+
+    OPEN = "open"
+    IN_PROGRESS = "in_progress"
+    CLOSED = "closed"
+
+    state: str
+    percent: int
+    assignees: int
+    done: int
+    reviewed: int
+    verified: int
+    counts_review: bool
+
+    @property
+    def is_open(self) -> bool:
+        return self.state == self.OPEN
+
+    @property
+    def is_in_progress(self) -> bool:
+        return self.state == self.IN_PROGRESS
+
+    @property
+    def is_closed(self) -> bool:
+        return self.state == self.CLOSED
 
 
 class Task(models.Model):
@@ -623,6 +659,57 @@ class Task(models.Model):
             1
             for member in self.assigned_members.all()
             if (log := current.get(member.id)) is not None and log.is_reviewed
+        )
+
+    @property
+    def progress(self) -> "TaskProgress":
+        """How far along the task is, for its Open / In progress / Closed icon.
+
+        The percentage counts the steps the parts have taken out of the steps
+        they have to take: every assignee's part is marked done, on a task
+        under review (:attr:`needs_review`) reviewed, and verified by a Lead,
+        so each part is two steps, or three. Only a part still marked done
+        counts its review and verification, as undoing the mark clears them.
+        A task the Lead has closed is
+        Closed whatever the figure; an open one is In progress once any step
+        is taken, and Open before that or while nobody is assigned.
+
+        Reads the prefetched ``assigned_members``, ``task_logs`` and
+        ``reviewers`` when a view has them. Not cached, for the reason
+        ``_deadline_state`` gives.
+        """
+        current = self._current_logs_by_member()
+        assignees = list(self.assigned_members.all())
+        counts_review = self.needs_review
+        done = reviewed = verified = 0
+        for member in assignees:
+            log = current.get(member.id)
+            if log is None or log.status != TaskStatus.COMPLETED:
+                continue
+            done += 1
+            if log.is_reviewed:
+                reviewed += 1
+            if log.is_verified:
+                verified += 1
+        total = len(assignees) * (3 if counts_review else 2)
+        taken = done + (reviewed if counts_review else 0) + verified
+        # Floored, so 100% means every step is taken, but never down to 0%
+        # once one is.
+        percent = max(1, taken * 100 // total) if taken else 0
+        if self.status == TaskStatus.COMPLETED:
+            state = TaskProgress.CLOSED
+        elif taken:
+            state = TaskProgress.IN_PROGRESS
+        else:
+            state = TaskProgress.OPEN
+        return TaskProgress(
+            state=state,
+            percent=percent,
+            assignees=len(assignees),
+            done=done,
+            reviewed=reviewed,
+            verified=verified,
+            counts_review=counts_review,
         )
 
     # -- Review helpers -----------------------------------------------------

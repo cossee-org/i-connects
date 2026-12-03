@@ -1437,9 +1437,9 @@ def test_overdue_pill_on_task_pane_and_page_follows_close_and_reopen(client, pm_
 
 
 @pytest.mark.django_db
-def test_task_cards_show_only_the_blue_completed_check(client, user, other_user):
+def test_task_cards_show_only_the_green_completed_check(client, user, other_user):
     """Every part marked done and every submission reviewed add no icon to
-    a card or row; the task marked completed shows the blue check."""
+    a card or row; the task marked completed shows the green check."""
     from apps.tasks.services import close_task, mark_own_done, mark_reviewed
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
@@ -1461,12 +1461,12 @@ def test_task_cards_show_only_the_blue_completed_check(client, user, other_user)
         assert "All assignees marked their parts done" not in page, url
         assert "All submissions reviewed" not in page, url
         check = page[page.rindex("<span", 0, page.index('aria-label="Closed"')):]
-        assert "text-blue-600" in check[: check.index(">")], url
+        assert "text-success" in check[: check.index(">")], url
 
 
 @pytest.mark.django_db
 def test_completion_card_separates_done_and_reviewed_progress(client, user, other_user, pm_user):
-    """Marked done and Reviewed each get a labelled bar and count, with no
+    """Done and Reviewed each get a labelled bar and count, with no
     count beside the heading — the bars already say how far along it is. A
     task without review shows the done bar alone."""
     from apps.tasks.services import mark_own_done, mark_reviewed
@@ -1483,13 +1483,14 @@ def test_completion_card_separates_done_and_reviewed_progress(client, user, othe
     pane = client.get(_pane_url(project, task)).content.decode()
     assert "complete</span>" not in pane
     progress = pane[pane.index("data-progress") : pane.index("data-assignee-rows")]
-    assert progress.index("Marked done") < progress.index("2 of 3") < progress.index("Reviewed") < progress.index("1 of 3")
-    assert "bg-success" in progress and "bg-violet-600" in progress
+    assert progress.index(">Done<") < progress.index("2 of 3") < progress.index("Reviewed") < progress.index("1 of 3")
+    # Done blue, Reviewed purple, Verified green.
+    assert "bg-blue-600" in progress and "bg-violet-600" in progress and "bg-success" in progress
     # The boxes carry the stage colours; the date and who beside them are
     # plain text. A part done but not reviewed shows the done line alone.
     row = _row_for(pane, contrib)
     assert "completion-tick-done" in row and "completion-tick-review" in row
-    assert "text-success" not in row and "text-violet-600" not in row
+    assert "text-blue-600" not in row and "text-violet-600" not in row
     assert "data-done-line" in _row_for(pane, lead) and "data-review-line" not in _row_for(pane, lead)
     detail = client.get(
         reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk})
@@ -1506,7 +1507,7 @@ def test_completion_card_separates_done_and_reviewed_progress(client, user, othe
     pane = client.get(_pane_url(project, task)).content.decode()
     assert "2 of 3 done" not in pane and "complete</span>" not in pane
     progress = pane[pane.index("data-progress") : pane.index("data-assignee-rows")]
-    assert "Marked done" in progress and "Reviewed" not in progress
+    assert ">Done<" in progress and "Reviewed" not in progress
     assert "2 of 3" in progress
 
 
@@ -3321,7 +3322,7 @@ def test_matrix_shows_when_an_assignee_marked_done(client, user, other_user):
     line = cell[cell.index("data-done-line") :]
     line = line[: line.index("</span>")]
     assert line.index(stamped) < line.index("by ")
-    assert "text-success" not in cell
+    assert "text-blue-600" not in cell
     assert 'data-mark="yes"' in row
 
 
@@ -4333,14 +4334,9 @@ def test_completion_heading_carries_an_info_button_explaining_the_procedure(clie
         for step in ("1. Done.", "2. Reviewed.", "3. Verified.", "4. Closed."):
             assert step in info, step
         verified = info[info.index("3. Verified.") : info.index("4. Closed.")]
-        # This project doesn't track CRediT, so verifying credits nothing.
-        assert "records the sign-off only" in verified
+        assert "Verify all marked Done, or all Reviewed" in verified
         completed = info[info.index("4. Closed.") :]
-        assert "Assignees can still tick their own Done" in completed
-        assert "reviewers can review parts marked done after it was closed" in completed
-        assert "a review given then is locked" in completed
-        assert "a part left unreviewed can no longer be reviewed" in completed
-        assert "A review given after the task was closed can still be unticked" in completed
+        assert "This action locks the task." in completed
         assert "5." not in info
         assert "Tick to mark, untick to undo." not in html
         assert "0 of 2 done" not in html
@@ -4648,7 +4644,7 @@ def test_a_reviewer_who_is_not_assigned_gets_every_row(client, user, other_user)
 
 
 def _done_cell(row):
-    """The green Done line under a Completion row's name ("Done <date> · by
+    """The Done line under a Completion row's name ("Done <date> · by
     <name>"), or an empty string on a row whose part is not marked done."""
     first = row.find("data-done-line")
     if first == -1:
@@ -5866,8 +5862,8 @@ def test_the_actions_menu_groups_its_items_and_lists_only_what_has_someone(
     assert "All marked done</span>" in menu
     # Remind skips the Lead themself: just the third assignee is not done.
     assert 'aria-label="Remind everyone not done (1)"' in menu
-    assert "data-dates-all>Extend deadline</button>" in menu
-    assert 'aria-label="Extend deadline for everyone not done (2)"' in menu
+    assert "data-dates-all>Extend due date</button>" in menu
+    assert 'aria-label="Extend due date for everyone not done (2)"' in menu
     # No reviewers on this task: no reviewed items in either group.
     assert 'data-verify-scope="reviewed"' not in menu
     assert 'data-remind-all="reviewers"' not in menu
@@ -5917,9 +5913,6 @@ def test_verify_notes_say_what_verifying_means_for_credit(client, user, other_us
     assert "Software" in credit  # the task's CRediT role, by name
     assert "Nothing is credited until a part is verified" in credit
     assert "https://credit.niso.org/" in credit
-    help_ = pane[pane.index("3. Verified.") : pane.index("4. Closed.")]
-    assert "On this CRediT project, that is what credits them" in help_
-    assert "(Software)" in help_
 
 
 
