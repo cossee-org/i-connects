@@ -19,12 +19,12 @@
     {% sample_task_state "in_progress" 66 as s66 %}
     <li class="flex items-start gap-2">
       <span class="mt-0.5">{% include "_components/task_state_icon.html" with progress=s66 decorative=True %}</span>
-      <span><span class="font-medium text-brand-text">In progress</span> <span aria-hidden="true" class="text-brand-text/50">&middot;</span> <span class="text-brand-text/70">the pie fills with the share of parts marked done, and reviewed too on a task with reviewers.</span></span>
+      <span><span class="font-medium text-brand-text">In progress</span> <span aria-hidden="true" class="text-brand-text/50">&middot;</span> <span class="text-brand-text/70">the pie fills as parts are marked done, reviewed (on a task with reviewers) and verified.</span></span>
     </li>
     {% sample_task_state "in_progress" 100 as s100 %}
     <li class="flex items-start gap-2">
       <span class="mt-0.5">{% include "_components/task_state_icon.html" with progress=s100 decorative=True %}</span>
-      <span><span class="font-medium text-brand-text">In progress 100%</span> <span aria-hidden="true" class="text-brand-text/50">&middot;</span> <span class="text-brand-text/70">every part done, waiting for a Lead to close the task.</span></span>
+      <span><span class="font-medium text-brand-text">In progress 100%</span> <span aria-hidden="true" class="text-brand-text/50">&middot;</span> <span class="text-brand-text/70">every step taken on every part, waiting for a Lead to close the task.</span></span>
     </li>
     {% sample_task_state "closed" as sc %}
     <li class="flex items-start gap-2">

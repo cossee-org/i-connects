@@ -10,7 +10,7 @@ from django.urls import reverse
 from apps.core.enums import TaskStatus
 from apps.projects.models import ProjectMember
 from apps.tasks.models import Task, TaskProgress
-from apps.tasks.services import close_task, mark_own_done, mark_reviewed
+from apps.tasks.services import close_task, mark_own_done, mark_reviewed, reopen_own, verify_part
 from apps.tasks.tests import (
     _browsing_views,
     _current_log,
@@ -37,55 +37,80 @@ def test_a_task_nobody_is_assigned_to_is_open_at_zero(user):
 
 
 @pytest.mark.django_db
-def test_progress_counts_parts_marked_done(user, other_user):
-    """Without reviewers each part is one step: one of two done is 50%."""
+def test_progress_counts_parts_done_and_verified(user, other_user):
+    """Without reviewers each part is two steps, done and verified."""
     _project, task, lead, contrib = _two_assignee_task(user, other_user)
     assert _fresh(task).progress.state == TaskProgress.OPEN
 
     mark_own_done(task=task, member=contrib)
     progress = _fresh(task).progress
     assert progress.state == TaskProgress.IN_PROGRESS
-    assert (progress.percent, progress.done, progress.counts_review) == (50, 1, False)
+    assert (progress.percent, progress.done, progress.counts_review) == (25, 1, False)
 
     mark_own_done(task=task, member=lead)
+    assert _fresh(task).progress.percent == 50
+
+    verify_part(task_log=_current_log(task, contrib), lead=lead)
     progress = _fresh(task).progress
-    # Every part done but the task not closed: still in progress, at 100%.
+    assert (progress.percent, progress.verified) == (75, 1)
+
+    verify_part(task_log=_current_log(task, lead), lead=lead)
+    progress = _fresh(task).progress
+    # Every step taken but the task not closed: still in progress, at 100%.
     assert (progress.state, progress.percent) == (TaskProgress.IN_PROGRESS, 100)
 
 
 @pytest.mark.django_db
 def test_progress_counts_reviews_on_a_task_under_review(user, other_user):
-    """With reviewers each part is two steps, done and reviewed."""
+    """With reviewers each part is three steps: done, reviewed, verified."""
     _project, task, lead, contrib = _two_assignee_task(user, other_user)
     task.reviewers.add(lead)
 
     mark_own_done(task=task, member=contrib)
-    assert _fresh(task).progress.percent == 25
+    assert _fresh(task).progress.percent == 16  # 1 of 6, floored
 
     mark_reviewed(task_log=_current_log(task, contrib), reviewer=lead)
     progress = _fresh(task).progress
-    assert (progress.percent, progress.done, progress.reviewed, progress.counts_review) == (50, 1, 1, True)
+    assert (progress.percent, progress.done, progress.reviewed, progress.counts_review) == (33, 1, 1, True)
+
+    verify_part(task_log=_current_log(task, contrib), lead=lead)
+    assert _fresh(task).progress.percent == 50
 
     mark_own_done(task=task, member=lead)
     mark_reviewed(task_log=_current_log(task, lead), reviewer=lead)
+    verify_part(task_log=_current_log(task, lead), lead=lead)
     assert _fresh(task).progress.percent == 100
 
 
 @pytest.mark.django_db
 def test_progress_floors_so_100_means_every_step_taken(user, other_user, pm_user):
-    """Two of three parts is 66%, not 67%; and a closed task is Closed
+    """Four of six steps is 66%, not 67%; and a closed task is Closed
     whatever its figure."""
     project, task, lead, contrib = _two_assignee_task(user, other_user)
     third = ProjectMember.objects.create(project=project)
     third.users.add(pm_user)
     task.assigned_members.add(third)
-    mark_own_done(task=task, member=contrib)
-    mark_own_done(task=task, member=lead)
+    for member in (contrib, lead, third):
+        mark_own_done(task=task, member=member)
+    verify_part(task_log=_current_log(task, contrib), lead=lead)
     assert _fresh(task).progress.percent == 66
 
     close_task(task=task, closed_by=lead)
     progress = _fresh(task).progress
     assert (progress.state, progress.percent) == (TaskProgress.CLOSED, 66)
+
+
+@pytest.mark.django_db
+def test_undoing_done_takes_the_verification_out_of_the_figure(user, other_user):
+    """A part's verification counts only while it stays marked done."""
+    _project, task, lead, contrib = _two_assignee_task(user, other_user)
+    mark_own_done(task=task, member=contrib)
+    verify_part(task_log=_current_log(task, contrib), lead=lead)
+    assert _fresh(task).progress.percent == 50
+
+    reopen_own(task=task, member=contrib)
+    progress = _fresh(task).progress
+    assert (progress.state, progress.percent, progress.verified) == (TaskProgress.OPEN, 0, 0)
 
 
 @pytest.mark.django_db
@@ -111,9 +136,9 @@ def test_browsing_views_show_each_state_icon(client, user, other_user):
     for name, (url, params) in _browsing_views(project).items():
         page = client.get(url, params).content.decode()
         assert page.count('aria-label="Open"') == 1, name
-        assert page.count('aria-label="In progress, 50%"') == 1, name
+        assert page.count('aria-label="In progress, 25%"') == 1, name
         assert page.count('aria-label="Closed"') == 1, name
-        assert 'stroke-dasharray="50 100"' in page, name
+        assert 'stroke-dasharray="25 100"' in page, name
 
 
 @pytest.mark.django_db
@@ -122,8 +147,8 @@ def test_table_status_column_names_the_state_and_figure(client, user, other_user
     mark_own_done(task=task, member=contrib)
     client.force_login(user)
     page = client.get(reverse("tasks:board_table", kwargs={"project_pk": project.pk})).content.decode()
-    assert 'aria-label="In progress, 50%"' in page
-    assert 'In progress <span class="tabular-nums">50%</span>' in page
+    assert 'aria-label="In progress, 25%"' in page
+    assert 'In progress <span class="tabular-nums">25%</span>' in page
 
 
 @pytest.mark.django_db
@@ -143,7 +168,7 @@ def test_marking_done_moves_the_pane_chip_to_in_progress(client, user, other_use
         HTTP_HX_REQUEST="true",
     ).content.decode()
     assert 'id="task-completion-chip" hx-swap-oob="true" data-task-state="in_progress"' in swap
-    assert 'data-task-progress="50"' in swap
+    assert 'data-task-progress="25"' in swap
 
 
 @pytest.mark.django_db
@@ -151,13 +176,13 @@ def test_table_status_sort_runs_open_to_closed_by_progress(client, user, other_u
     """Status sorts Open, then In progress from least to furthest along, then
     Closed; descending reverses it."""
     project, half, lead, contrib = _two_assignee_task(user, other_user)
-    mark_own_done(task=half, member=contrib)  # 50%
+    mark_own_done(task=half, member=contrib)  # 25%
     col = half.container
     full = Task.objects.create(
         project=project, created_by=lead, container=col, container_task_order=1, name="Full",
     )
     full.assigned_members.add(contrib)
-    mark_own_done(task=full, member=contrib)  # 100%
+    mark_own_done(task=full, member=contrib)  # 50%
     Task.objects.create(
         project=project, created_by=lead, container=col, container_task_order=2,
         name="Shut", status=TaskStatus.COMPLETED,

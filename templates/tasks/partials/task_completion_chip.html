@@ -1,7 +1,7 @@
 {# Open / In progress / Closed chip: the task's state, the side pane's and task page's counterpart of the #}
 {# browsing views' state icon (_components/task_state_icon.html), spelled out with the progress figure. #}
 {# Closed is the Lead's to set; In progress follows the parts — any marked done, or reviewed on a task #}
-{# under review — and its figure is the share of those steps taken (Task.progress). #}
+{# under review — and its figure is the share of those steps taken, verification included (Task.progress). #}
 {# Pass oob=True to re-render it out of band alongside a #task-status-block swap, which every mark, #}
 {# review, close and reopen does, so the figure keeps step with the Completion card's bars. #}
 {# An open task past its deadline also carries the shared Overdue pill here, inside the chip, so the #}
@@ -26,7 +26,7 @@
     </svg>
     <span>In progress</span>
     <span class="tabular-nums" data-task-progress="{{ p.percent }}"
-          title="{{ p.done }} of {{ p.assignees }} marked done{% if p.counts_review %}, {{ p.reviewed }} of {{ p.assignees }} reviewed{% endif %}">{{ p.percent }}%</span>
+          title="{{ p.done }} of {{ p.assignees }} marked done{% if p.counts_review %}, {{ p.reviewed }} of {{ p.assignees }} reviewed{% endif %}, {{ p.verified }} of {{ p.assignees }} verified">{{ p.percent }}%</span>
     {% include "_components/overdue_badge.html" with task=task text_size="text-sm" %}
   {% else %}
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">

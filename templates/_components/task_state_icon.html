@@ -3,8 +3,8 @@
   One of three, by Task.progress:
     Open         a grey ring: open, and no part marked done yet (or nobody assigned).
     In progress  a blue ring around a pie that fills with the task's progress: the
-                 share of parts marked done, plus the share reviewed on a task under
-                 review. It reads as a full disc only at 100%, waiting on a Lead to close.
+                 share of parts marked done, reviewed on a task under review, and
+                 verified. It reads as a full disc only at 100%, waiting on a Lead to close.
     Closed       the green check circle of a task a Lead has closed.
   The icon stands alone in the browsing views (Kanban, List, Table, Calendar), so it
   carries its own accessible name, figure included, and its own tooltip rather than
@@ -27,7 +27,7 @@
   </span>
 {% elif p.is_in_progress %}
   <span class="inline-flex shrink-0 text-blue-600{% if tooltip %} hover-tooltip{% endif %}" {% if decorative %}aria-hidden="true"{% else %}role="img" aria-label="In progress, {{ p.percent }}%"{% endif %} data-task-state="in_progress" data-task-progress="{{ p.percent }}"
-        {% if not decorative %}{% if tooltip %}data-tooltip{% else %}title{% endif %}="In progress: {{ p.percent }}% · {{ p.done }} of {{ p.assignees }} marked done{% if p.counts_review %}, {{ p.reviewed }} of {{ p.assignees }} reviewed{% endif %}"{% endif %}>
+        {% if not decorative %}{% if tooltip %}data-tooltip{% else %}title{% endif %}="In progress: {{ p.percent }}% · {{ p.done }} of {{ p.assignees }} marked done{% if p.counts_review %}, {{ p.reviewed }} of {{ p.assignees }} reviewed{% endif %}, {{ p.verified }} of {{ p.assignees }} verified"{% endif %}>
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"
          class="{% if compact %}w-3 h-3{% else %}w-4 h-4{% endif %}" aria-hidden="true">
       <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2" />
