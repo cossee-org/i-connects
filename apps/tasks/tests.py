@@ -1437,9 +1437,9 @@ def test_overdue_pill_on_task_pane_and_page_follows_close_and_reopen(client, pm_
 
 
 @pytest.mark.django_db
-def test_task_cards_show_only_the_blue_completed_check(client, user, other_user):
+def test_task_cards_show_only_the_green_completed_check(client, user, other_user):
     """Every part marked done and every submission reviewed add no icon to
-    a card or row; the task marked completed shows the blue check."""
+    a card or row; the task marked completed shows the green check."""
     from apps.tasks.services import close_task, mark_own_done, mark_reviewed
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
@@ -1461,7 +1461,7 @@ def test_task_cards_show_only_the_blue_completed_check(client, user, other_user)
         assert "All assignees marked their parts done" not in page, url
         assert "All submissions reviewed" not in page, url
         check = page[page.rindex("<span", 0, page.index('aria-label="Closed"')):]
-        assert "text-blue-600" in check[: check.index(">")], url
+        assert "text-success" in check[: check.index(">")], url
 
 
 @pytest.mark.django_db
@@ -1484,12 +1484,13 @@ def test_completion_card_separates_done_and_reviewed_progress(client, user, othe
     assert "complete</span>" not in pane
     progress = pane[pane.index("data-progress") : pane.index("data-assignee-rows")]
     assert progress.index("Marked done") < progress.index("2 of 3") < progress.index("Reviewed") < progress.index("1 of 3")
-    assert "bg-success" in progress and "bg-violet-600" in progress
+    # Done blue, Reviewed purple, Verified green.
+    assert "bg-blue-600" in progress and "bg-violet-600" in progress and "bg-success" in progress
     # The boxes carry the stage colours; the date and who beside them are
     # plain text. A part done but not reviewed shows the done line alone.
     row = _row_for(pane, contrib)
     assert "completion-tick-done" in row and "completion-tick-review" in row
-    assert "text-success" not in row and "text-violet-600" not in row
+    assert "text-blue-600" not in row and "text-violet-600" not in row
     assert "data-done-line" in _row_for(pane, lead) and "data-review-line" not in _row_for(pane, lead)
     detail = client.get(
         reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk})
@@ -3321,7 +3322,7 @@ def test_matrix_shows_when_an_assignee_marked_done(client, user, other_user):
     line = cell[cell.index("data-done-line") :]
     line = line[: line.index("</span>")]
     assert line.index(stamped) < line.index("by ")
-    assert "text-success" not in cell
+    assert "text-blue-600" not in cell
     assert 'data-mark="yes"' in row
 
 
@@ -4648,7 +4649,7 @@ def test_a_reviewer_who_is_not_assigned_gets_every_row(client, user, other_user)
 
 
 def _done_cell(row):
-    """The green Done line under a Completion row's name ("Done <date> · by
+    """The Done line under a Completion row's name ("Done <date> · by
     <name>"), or an empty string on a row whose part is not marked done."""
     first = row.find("data-done-line")
     if first == -1:

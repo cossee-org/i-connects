@@ -2,14 +2,15 @@
   Task state icon — {% include "_components/task_state_icon.html" with task=task %}.
   One of three, by Task.progress:
     Open         a grey ring: open, and no part marked done yet (or nobody assigned).
-    In progress  an orange ring around a pie that fills with the task's progress: the
+    In progress  a blue ring around a pie that fills with the task's progress: the
                  share of parts marked done, plus the share reviewed on a task under
                  review. It reads as a full disc only at 100%, waiting on a Lead to close.
-    Closed       the blue check circle of a task a Lead has closed.
+    Closed       the green check circle of a task a Lead has closed.
   The icon stands alone in the browsing views (Kanban, List, Table, Calendar), so it
   carries its own accessible name, figure included, and its own tooltip rather than
-  relying on the colour or the size of the wedge (A11Y_GUIDE #7). Closed is blue, so it
-  is not read as the green of a part marked done in the side pane. Pass compact=True
+  relying on the colour or the size of the wedge (A11Y_GUIDE #7). The task's states
+  run grey, blue, green, as a part's Done, Reviewed and Verified run blue, purple,
+  green in the side pane: green is the end of both. Pass compact=True
   for the smaller calendar chips, tooltip=True for the styled bubble (otherwise a plain
   title), and progress= when the caller already holds task.progress. Pass
   decorative=True where text beside the icon already says the state (the Tasks
@@ -17,7 +18,7 @@
 {% endcomment %}
 {% load task_tags %}{% state_of task progress as p %}
 {% if p.is_closed %}
-  <span class="inline-flex shrink-0 text-blue-600{% if tooltip %} hover-tooltip{% endif %}" {% if decorative %}aria-hidden="true"{% else %}role="img" aria-label="Closed"{% endif %} data-task-state="closed"
+  <span class="inline-flex shrink-0 text-success{% if tooltip %} hover-tooltip{% endif %}" {% if decorative %}aria-hidden="true"{% else %}role="img" aria-label="Closed"{% endif %} data-task-state="closed"
         {% if decorative %}{% elif tooltip %}data-tooltip="Task closed"{% else %}title="Closed"{% endif %}>
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"
          class="{% if compact %}w-3 h-3{% else %}w-4 h-4{% endif %}" fill="currentColor" aria-hidden="true">
@@ -25,7 +26,7 @@
     </svg>
   </span>
 {% elif p.is_in_progress %}
-  <span class="inline-flex shrink-0 text-orange-600{% if tooltip %} hover-tooltip{% endif %}" {% if decorative %}aria-hidden="true"{% else %}role="img" aria-label="In progress, {{ p.percent }}%"{% endif %} data-task-state="in_progress" data-task-progress="{{ p.percent }}"
+  <span class="inline-flex shrink-0 text-blue-600{% if tooltip %} hover-tooltip{% endif %}" {% if decorative %}aria-hidden="true"{% else %}role="img" aria-label="In progress, {{ p.percent }}%"{% endif %} data-task-state="in_progress" data-task-progress="{{ p.percent }}"
         {% if not decorative %}{% if tooltip %}data-tooltip{% else %}title{% endif %}="In progress: {{ p.percent }}% · {{ p.done }} of {{ p.assignees }} marked done{% if p.counts_review %}, {{ p.reviewed }} of {{ p.assignees }} reviewed{% endif %}"{% endif %}>
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"
          class="{% if compact %}w-3 h-3{% else %}w-4 h-4{% endif %}" aria-hidden="true">

@@ -75,9 +75,9 @@
           <div id="task-completion-info">
           <p class="text-sm font-semibold text-brand-navy">How completion works</p>
           <ol class="mt-2 flex flex-col gap-2">
-            <li><span class="font-semibold text-success">1. Done.</span> Each assignee ticks Done when their part is finished; it saves straight away. Add attachment then appears under it, to add a note and a list of links, which only the task's reviewers and Leads can see, through View attachment. A Lead can tick Done for anyone. Untick to undo: you are asked to confirm first, and told what else it clears. A comment goes with the review or verification it was left on. The attachments can be changed until the part is reviewed or verified; after that, untick Done to change them.</li>
+            <li><span class="font-semibold text-blue-600">1. Done.</span> Each assignee ticks Done when their part is finished; it saves straight away. Add attachment then appears under it, to add a note and a list of links, which only the task's reviewers and Leads can see, through View attachment. A Lead can tick Done for anyone. Untick to undo: you are asked to confirm first, and told what else it clears. A comment goes with the review or verification it was left on. The attachments can be changed until the part is reviewed or verified; after that, untick Done to change them.</li>
             <li><span class="font-semibold text-violet-600">2. Reviewed.</span> On a task with reviewers, a reviewer or a Lead ticks Reviewed once a part is done. A Lead can assign one or more of the task's reviewers to a person's part, from Reviewers in that person's details; then only those reviewers (and Leads) can review it. A part with no reviewers assigned can be reviewed by any of the task's reviewers. Add comment under the tick leaves a comment on the review, which the assignee, the reviewers and Leads read through View comment. Whoever reviewed it, or a Lead, can untick it. Undoing a Done mark clears its review.</li>
-            <li><span class="font-semibold text-sky-700">3. Verified.</span> A Lead ticks Verified to confirm a member's contribution, and can add a comment under it the same way.{% if task.project.tracks_credit %} On this CRediT project, that is what credits them: it records their contribution under the task's CRediT role ({{ task.get_contribution_type_display }}) on Contribution Tracking — or under a member's own role, where a Lead gave them one — and nothing is credited until then.{% else %} This project doesn't track CRediT, so it records the sign-off only.{% endif %} Leads can verify one part at a time, or several at once from Actions, beside the heading: Verify all marked done, or all reviewed. Undoing a Done mark clears its verification.</li>
+            <li><span class="font-semibold text-success">3. Verified.</span> A Lead ticks Verified to confirm a member's contribution, and can add a comment under it the same way.{% if task.project.tracks_credit %} On this CRediT project, that is what credits them: it records their contribution under the task's CRediT role ({{ task.get_contribution_type_display }}) on Contribution Tracking — or under a member's own role, where a Lead gave them one — and nothing is credited until then.{% else %} This project doesn't track CRediT, so it records the sign-off only.{% endif %} Leads can verify one part at a time, or several at once from Actions, beside the heading: Verify all marked done, or all reviewed. Undoing a Done mark clears its verification.</li>
             <li><span class="font-semibold text-brand-navy">4. Closed.</span> A Lead closes the whole task with Close Task at the top. Assignees can still tick their own Done and Leads can still verify after that, and reviewers can review parts marked done after it was closed. Parts already marked when the task was closed stay as they were: a review given then is locked, and a part left unreviewed can no longer be reviewed. The Done marks a Lead sets for others are locked too; a Lead re-opens the task to change any of these. A review given after the task was closed can still be unticked, and an assignee can still untick their own Done, which clears its review and verification.</li>
           </ol>
           </div>
@@ -138,8 +138,8 @@
   {% if pane_mode %}
     {% if assignee_states %}
       {% comment %}
-        How far along, one labelled bar per stage: Marked done (green), on a
-        task under review Reviewed (violet), and Verified (sky), each with its
+        How far along, one labelled bar per stage: Marked done (blue), on a
+        task under review Reviewed (violet), and Verified (green), each with its
         count. The
         heading carries the overall figure — parts both marked done and
         reviewed — so a task without review shows the one bar and no
@@ -148,7 +148,7 @@
       <div class="mt-3 grid grid-cols-[6.5rem_1fr_3.5rem] items-center gap-x-3 gap-y-2 text-xs" data-progress>
         <span class="text-brand-text/80 font-medium">Marked done</span>
         <span class="h-1.5 rounded-full bg-brand-lighter overflow-hidden" aria-hidden="true">
-          <span class="block h-full rounded-full bg-success" style="width: {% widthratio done_count assignee_count 100 %}%"></span>
+          <span class="block h-full rounded-full bg-blue-600" style="width: {% widthratio done_count assignee_count 100 %}%"></span>
         </span>
         <span class="text-right text-brand-text/80">{{ done_count }} of {{ assignee_count }}</span>
         {% if show_review %}
@@ -160,7 +160,7 @@
         {% endif %}
         <span class="text-brand-text/80 font-medium">Verified</span>
         <span class="h-1.5 rounded-full bg-brand-lighter overflow-hidden" aria-hidden="true">
-          <span class="block h-full rounded-full bg-sky-700" style="width: {% widthratio verified_count assignee_count 100 %}%"></span>
+          <span class="block h-full rounded-full bg-success" style="width: {% widthratio verified_count assignee_count 100 %}%"></span>
         </span>
         <span class="text-right text-brand-text/80">{{ verified_count }} of {{ assignee_count }}</span>
       </div>
@@ -203,8 +203,8 @@
 
         The Done, Reviewed and Verified cells each hold a tick box and,
         beside it, when and by whom ("Oct 14 · by …"), in plain text — the
-        round boxes carry the colour, green for Done, purple for Reviewed
-        and blue for Verified; otherwise "Not done yet", "Awaiting review",
+        round boxes carry the colour, blue for Done, purple for Reviewed
+        and green for Verified; otherwise "Not done yet", "Awaiting review",
         "Awaiting verification" or a dash. The cells sit at the top of the
         row, so the lines under the name never move the dates out of line. The boxes — tick to mark, untick to undo — are
         live only for whoever may make that change (task_done_tick.html,
@@ -287,9 +287,9 @@
         .cs-long { display: none; }
         .completion-tick { appearance: none; -webkit-appearance: none; margin: 0; width: 22px; height: 22px; border-radius: 999px; border: 2px solid #9aa3c7; background: #fff; position: relative; cursor: pointer; vertical-align: middle; flex-shrink: 0; }
         .completion-tick:checked::after { content: ""; position: absolute; left: 6px; top: 2px; width: 6px; height: 11px; border: solid #fff; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
-        .completion-tick-done:checked { background: #16a34a; border-color: #16a34a; }
+        .completion-tick-done:checked { background: #2563eb; border-color: #2563eb; }
         .completion-tick-review:checked { background: #7c3aed; border-color: #7c3aed; }
-        .completion-tick-verify:checked { background: #0369a1; border-color: #0369a1; }
+        .completion-tick-verify:checked { background: #16a34a; border-color: #16a34a; }
         .completion-tick:disabled { cursor: default; }
         .completion-tick:disabled:not(:checked) { opacity: 0.45; }
         .completion-tick[aria-disabled="true"] { cursor: not-allowed; }
@@ -806,7 +806,7 @@
         {% for s in assignee_states %}
           <li class="flex items-center gap-2 text-sm">
             {% if s.done %}
-              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-success" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-blue-600" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                 <path fill-rule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 1 1 1.4-1.4l3.3 3.3 6.8-6.8a1 1 0 0 1 1.4 0Z" clip-rule="evenodd"/>
               </svg>
               <span class="text-brand-navy">{{ s.member.display_name }}</span>
