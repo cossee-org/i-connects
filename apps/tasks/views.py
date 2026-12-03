@@ -93,7 +93,7 @@ from apps.tasks.mixins import (
     ProjectManagerRequiredMixin,
     TaskMemberAccessMixin,
 )
-from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskAttachment, TaskLog, TaskQuerySet
+from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskProgress, TaskAttachment, TaskLog, TaskQuerySet
 from apps.tasks.services import (
     UNSET,
     AttachmentsLocked,
@@ -629,8 +629,34 @@ TABLE_SORT_FIELDS = {
         (F("deadline").desc(nulls_last=True), "id"),
     ),
     "priority": (("-is_priority", "name", "id"), ("is_priority", "name", "id")),
-    "status": (("status", "name", "id"), ("-status", "name", "id")),
+    # Status sorts in Python, by state and progress — see _sort_by_progress.
+    # This ordering only settles the ties' starting order.
+    "status": (("name", "id"), ("name", "id")),
 }
+
+# Status order, Open to Closed: the order a task moves through.
+_STATE_RANK = {
+    TaskProgress.OPEN: 0,
+    TaskProgress.IN_PROGRESS: 1,
+    TaskProgress.CLOSED: 2,
+}
+
+
+def _sort_by_progress(tasks, *, descending: bool) -> list:
+    """The Table's Status sort: Open, then In progress from the least to
+    the furthest along, then Closed — or the reverse — name breaking ties.
+
+    ``Task.progress`` is worked out from the prefetched assignees, logs and
+    reviewers, so it cannot be ordered on in the database; the Table lists
+    one project's tasks, which sorts here without trouble.
+    """
+    sign = -1 if descending else 1
+
+    def key(task):
+        progress = task.progress
+        return (sign * _STATE_RANK[progress.state], sign * progress.percent, task.name.lower(), task.id)
+
+    return sorted(tasks, key=key)
 
 
 def _table_view_context(request, project) -> dict:
@@ -657,6 +683,8 @@ def _table_view_context(request, project) -> dict:
         .order_by(*ordering)
     )
     tasks = _apply_board_filter(tasks, _board_filter(request))
+    if key == "status":
+        tasks = _sort_by_progress(tasks, descending=descending)
     return {
         "table_tasks": tasks,
         "table_sort_key": key,

@@ -144,3 +144,34 @@ def test_marking_done_moves_the_pane_chip_to_in_progress(client, user, other_use
     ).content.decode()
     assert 'id="task-completion-chip" hx-swap-oob="true" data-task-state="in_progress"' in swap
     assert 'data-task-progress="50"' in swap
+
+
+@pytest.mark.django_db
+def test_table_status_sort_runs_open_to_closed_by_progress(client, user, other_user):
+    """Status sorts Open, then In progress from least to furthest along, then
+    Closed; descending reverses it."""
+    project, half, lead, contrib = _two_assignee_task(user, other_user)
+    mark_own_done(task=half, member=contrib)  # 50%
+    col = half.container
+    full = Task.objects.create(
+        project=project, created_by=lead, container=col, container_task_order=1, name="Full",
+    )
+    full.assigned_members.add(contrib)
+    mark_own_done(task=full, member=contrib)  # 100%
+    Task.objects.create(
+        project=project, created_by=lead, container=col, container_task_order=2,
+        name="Shut", status=TaskStatus.COMPLETED,
+    )
+    Task.objects.create(
+        project=project, created_by=lead, container=col, container_task_order=3, name="Fresh",
+    )
+    client.force_login(user)
+    url = reverse("tasks:board_table", kwargs={"project_pk": project.pk})
+
+    def order(sort):
+        page = client.get(url, {"table_sort": sort}).content.decode()
+        names = ["Fresh", half.name, "Full", "Shut"]
+        return sorted(names, key=lambda n: page.index(f">{n}</button>"))
+
+    assert order("status") == ["Fresh", half.name, "Full", "Shut"]
+    assert order("-status") == ["Shut", "Full", half.name, "Fresh"]
