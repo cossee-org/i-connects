@@ -212,3 +212,21 @@ def do_infobox(parser, token):
     nodelist = parser.parse(("endinfobox",))
     parser.delete_first_token()
     return _InfoBoxNode(nodelist, parser.compile_filter(bits[1]))
+
+
+@register.simple_tag
+def sample_task_state(state, percent=0):
+    """A made-up ``TaskProgress`` for drawing a state icon with no task
+    behind it — the Tasks page's legend of task states."""
+    from apps.tasks.models import TaskProgress
+
+    return TaskProgress(
+        state=state, percent=int(percent), assignees=0, done=0, reviewed=0, counts_review=False
+    )
+
+
+@register.simple_tag
+def state_of(task, progress=None):
+    """``progress`` when the caller holds one, else ``task.progress`` — for
+    _components/task_state_icon.html, which the legend draws with no task."""
+    return progress or task.progress

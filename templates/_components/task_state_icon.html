@@ -11,20 +11,22 @@
   relying on the colour or the size of the wedge (A11Y_GUIDE #7). Closed is blue, so it
   is not read as the green of a part marked done in the side pane. Pass compact=True
   for the smaller calendar chips, tooltip=True for the styled bubble (otherwise a plain
-  title), and progress= when the caller already holds task.progress.
+  title), and progress= when the caller already holds task.progress. Pass
+  decorative=True where text beside the icon already says the state (the Tasks
+  legend): the icon is then hidden from screen readers and has no tooltip.
 {% endcomment %}
-{% with p=progress|default:task.progress %}
+{% load task_tags %}{% state_of task progress as p %}
 {% if p.is_closed %}
-  <span class="inline-flex shrink-0 text-blue-600{% if tooltip %} hover-tooltip{% endif %}" role="img" aria-label="Closed" data-task-state="closed"
-        {% if tooltip %}data-tooltip="Task closed"{% else %}title="Closed"{% endif %}>
+  <span class="inline-flex shrink-0 text-blue-600{% if tooltip %} hover-tooltip{% endif %}" {% if decorative %}aria-hidden="true"{% else %}role="img" aria-label="Closed"{% endif %} data-task-state="closed"
+        {% if decorative %}{% elif tooltip %}data-tooltip="Task closed"{% else %}title="Closed"{% endif %}>
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"
          class="{% if compact %}w-3 h-3{% else %}w-4 h-4{% endif %}" fill="currentColor" aria-hidden="true">
       <path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm4.7-9.3a1 1 0 0 0-1.4-1.4L9 11.6 6.7 9.3a1 1 0 0 0-1.4 1.4l3 3a1 1 0 0 0 1.4 0l5-5Z" clip-rule="evenodd" />
     </svg>
   </span>
 {% elif p.is_in_progress %}
-  <span class="inline-flex shrink-0 text-sky-700{% if tooltip %} hover-tooltip{% endif %}" role="img" aria-label="In progress, {{ p.percent }}%" data-task-state="in_progress" data-task-progress="{{ p.percent }}"
-        {% if tooltip %}data-tooltip{% else %}title{% endif %}="In progress: {{ p.percent }}% — {{ p.done }} of {{ p.assignees }} marked done{% if p.counts_review %}, {{ p.reviewed }} of {{ p.assignees }} reviewed{% endif %}">
+  <span class="inline-flex shrink-0 text-sky-700{% if tooltip %} hover-tooltip{% endif %}" {% if decorative %}aria-hidden="true"{% else %}role="img" aria-label="In progress, {{ p.percent }}%"{% endif %} data-task-state="in_progress" data-task-progress="{{ p.percent }}"
+        {% if not decorative %}{% if tooltip %}data-tooltip{% else %}title{% endif %}="In progress: {{ p.percent }}% — {{ p.done }} of {{ p.assignees }} marked done{% if p.counts_review %}, {{ p.reviewed }} of {{ p.assignees }} reviewed{% endif %}"{% endif %}>
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"
          class="{% if compact %}w-3 h-3{% else %}w-4 h-4{% endif %}" aria-hidden="true">
       <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2" />
@@ -38,12 +40,11 @@
     </svg>
   </span>
 {% else %}
-  <span class="inline-flex shrink-0 text-gray-400{% if tooltip %} hover-tooltip{% endif %}" role="img" aria-label="Open" data-task-state="open"
-        {% if tooltip %}data-tooltip{% else %}title{% endif %}="{% if p.assignees %}Open: no part marked done yet{% else %}Open: nobody assigned yet{% endif %}">
+  <span class="inline-flex shrink-0 text-gray-400{% if tooltip %} hover-tooltip{% endif %}" {% if decorative %}aria-hidden="true"{% else %}role="img" aria-label="Open"{% endif %} data-task-state="open"
+        {% if not decorative %}{% if tooltip %}data-tooltip{% else %}title{% endif %}="{% if p.assignees %}Open: no part marked done yet{% else %}Open: nobody assigned yet{% endif %}"{% endif %}>
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"
          class="{% if compact %}w-3 h-3{% else %}w-4 h-4{% endif %}" aria-hidden="true">
       <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2" />
     </svg>
   </span>
 {% endif %}
-{% endwith %}

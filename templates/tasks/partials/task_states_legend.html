@@ -1,0 +1,36 @@
+{% comment %}
+  The task states, as a legend under the note in the Tasks heading's (i)
+  (_components/info_popover.html with extra=). Each icon is drawn by
+  _components/task_state_icon.html from a made-up state, so the legend
+  always matches the icons on the board; the text beside it carries the
+  meaning, so the icons are decorative here.
+{% endcomment %}
+{% load task_tags %}
+<div class="mt-3 pt-3 border-t border-brand-light/60" data-task-states-legend>
+  <p class="text-xs uppercase tracking-wider text-brand-text/70 font-semibold">Task states</p>
+  <ul class="mt-2 space-y-2 text-sm">
+    {% sample_task_state "open" as s %}
+    <li class="flex items-start gap-2">
+      <span class="mt-0.5">{% include "_components/task_state_icon.html" with progress=s decorative=True %}</span>
+      <span><span class="font-medium text-brand-text">Open</span> <span class="text-brand-text/70">&mdash; nothing marked done yet.</span></span>
+    </li>
+    {% sample_task_state "in_progress" 25 as s25 %}{% sample_task_state "in_progress" 66 as s66 %}
+    <li class="flex items-start gap-2">
+      <span class="mt-0.5 flex gap-1">
+        {% include "_components/task_state_icon.html" with progress=s25 decorative=True %}
+        {% include "_components/task_state_icon.html" with progress=s66 decorative=True %}
+      </span>
+      <span><span class="font-medium text-brand-text">In progress</span> <span class="text-brand-text/70">&mdash; the pie fills with the share of parts marked done, and reviewed too on a task with reviewers.</span></span>
+    </li>
+    {% sample_task_state "in_progress" 100 as s100 %}
+    <li class="flex items-start gap-2">
+      <span class="mt-0.5">{% include "_components/task_state_icon.html" with progress=s100 decorative=True %}</span>
+      <span><span class="font-medium text-brand-text">In progress 100%</span> <span class="text-brand-text/70">&mdash; every part done, waiting for a Lead to close the task.</span></span>
+    </li>
+    {% sample_task_state "closed" as sc %}
+    <li class="flex items-start gap-2">
+      <span class="mt-0.5">{% include "_components/task_state_icon.html" with progress=sc decorative=True %}</span>
+      <span><span class="font-medium text-brand-text">Closed</span> <span class="text-brand-text/70">&mdash; closed by a Lead.</span></span>
+    </li>
+  </ul>
+</div>

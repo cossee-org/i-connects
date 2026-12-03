@@ -175,3 +175,19 @@ def test_table_status_sort_runs_open_to_closed_by_progress(client, user, other_u
 
     assert order("status") == ["Fresh", half.name, "Full", "Shut"]
     assert order("-status") == ["Shut", "Full", half.name, "Fresh"]
+
+
+@pytest.mark.django_db
+def test_tasks_info_popover_explains_each_state(client, user):
+    """The (i) beside the Tasks heading carries a legend of the four states,
+    drawn with the board's own icons, which stay out of the accessibility
+    tree since the text beside them says the state."""
+    project, _col1, _col2 = _make_project_with_board(user)
+    client.force_login(user)
+    page = client.get(reverse("tasks:board", kwargs={"project_pk": project.pk})).content.decode()
+    legend = page[page.index("data-task-states-legend"):]
+    legend = legend[: legend.index("</ul>")]
+    for name in ("Open", "In progress", "In progress 100%", "Closed"):
+        assert f'<span class="font-medium text-brand-text">{name}</span>' in legend
+    assert 'stroke-dasharray="25 100"' in legend and 'stroke-dasharray="66 100"' in legend
+    assert "aria-label=" not in legend

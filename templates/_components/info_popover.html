@@ -7,7 +7,9 @@
   ``label`` names the page for screen readers ("About Notifications");
   ``body`` is the note itself. Optional ``link_href`` and ``link_text``
   add one external link after it (opens in a new tab); optional ``note``
-  adds a second paragraph after that. Sits inside the title's flex row, nudged
+  adds a second paragraph after that; optional ``extra`` names a template
+  included at the end, for a note that needs more than text (the Tasks
+  page's legend of task states). Sits inside the title's flex row, nudged
   down slightly so the glyph lines up with the heading's baseline rather
   than its box.
 {% endcomment %}
@@ -26,5 +28,6 @@
        class="absolute left-0 mt-2 w-max max-w-80 bg-white rounded-xl shadow-lg border border-gray-100 p-3 z-30">
     <p class="text-sm text-brand-text/70">{{ body }}{% if link_href %} <a href="{{ link_href }}" target="_blank" rel="noopener noreferrer" class="text-brand-navy underline hover:text-brand-coral">{{ link_text }}</a>{% endif %}</p>
     {% if note %}<p class="text-sm text-brand-text/70 mt-2">{{ note }}</p>{% endif %}
+    {% if extra %}{% include extra %}{% endif %}
   </div>
 </div>
