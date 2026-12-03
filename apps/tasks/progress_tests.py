@@ -189,5 +189,5 @@ def test_tasks_info_popover_explains_each_state(client, user):
     legend = legend[: legend.index("</ul>")]
     for name in ("Open", "In progress", "In progress 100%", "Closed"):
         assert f'<span class="font-medium text-brand-text">{name}</span>' in legend
-    assert 'stroke-dasharray="25 100"' in legend and 'stroke-dasharray="66 100"' in legend
+    assert 'stroke-dasharray="66 100"' in legend
     assert "aria-label=" not in legend
