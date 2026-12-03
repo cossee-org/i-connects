@@ -1466,7 +1466,7 @@ def test_task_cards_show_only_the_green_completed_check(client, user, other_user
 
 @pytest.mark.django_db
 def test_completion_card_separates_done_and_reviewed_progress(client, user, other_user, pm_user):
-    """Marked done and Reviewed each get a labelled bar and count, with no
+    """Done and Reviewed each get a labelled bar and count, with no
     count beside the heading — the bars already say how far along it is. A
     task without review shows the done bar alone."""
     from apps.tasks.services import mark_own_done, mark_reviewed
@@ -1483,7 +1483,7 @@ def test_completion_card_separates_done_and_reviewed_progress(client, user, othe
     pane = client.get(_pane_url(project, task)).content.decode()
     assert "complete</span>" not in pane
     progress = pane[pane.index("data-progress") : pane.index("data-assignee-rows")]
-    assert progress.index("Marked done") < progress.index("2 of 3") < progress.index("Reviewed") < progress.index("1 of 3")
+    assert progress.index(">Done<") < progress.index("2 of 3") < progress.index("Reviewed") < progress.index("1 of 3")
     # Done blue, Reviewed purple, Verified green.
     assert "bg-blue-600" in progress and "bg-violet-600" in progress and "bg-success" in progress
     # The boxes carry the stage colours; the date and who beside them are
@@ -1507,7 +1507,7 @@ def test_completion_card_separates_done_and_reviewed_progress(client, user, othe
     pane = client.get(_pane_url(project, task)).content.decode()
     assert "2 of 3 done" not in pane and "complete</span>" not in pane
     progress = pane[pane.index("data-progress") : pane.index("data-assignee-rows")]
-    assert "Marked done" in progress and "Reviewed" not in progress
+    assert ">Done<" in progress and "Reviewed" not in progress
     assert "2 of 3" in progress
 
 
