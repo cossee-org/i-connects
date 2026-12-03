@@ -5,13 +5,13 @@
 
     Verify    All marked done (n), and on a task under review All reviewed (n)
     Remind    Everyone not done (n), and on a task under review Reviewers (n)
-    Deadline  Extend deadline (for every assignee not done)
+    Deadline  Extend due date (for every assignee not done)
 
   Each item is listed only while it has someone to act on, and a group with
   no items left loses its heading too; the status block leaves the whole
   menu out when nothing is left (``has_completion_actions``). Verify stays
   open once the task is completed, like verifying one part; Remind and
-  Extend deadline go with it, as the reminder and dates endpoints refuse a
+  Extend due date go with it, as the reminder and dates endpoints refuse a
   completed task.
 
   An item opens the same dialog its old button did — the verify modals
@@ -117,8 +117,8 @@
         <button type="button" class="text-brand-navy"
                 @click="$el.closest('details').removeAttribute('open'); $dispatch('open-dates', { scope: 'pending', member: '', name: '', start: '', value: '', reason: '', hasPersonal: false, timezone: null })"
                 aria-haspopup="dialog"
-                aria-label="Extend deadline for everyone not done ({{ pending_dates_count }})"
-                data-dates-all>Extend deadline</button>
+                aria-label="Extend due date for everyone not done ({{ pending_dates_count }})"
+                data-dates-all>Extend due date</button>
       </li>
     {% endif %}
   </ul>

@@ -2034,7 +2034,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     verify_reviewed_count = sum(
         1 for s in assignee_states if s["done"] and s["reviewed"] and not s["verified"]
     )
-    # The Lead's "Extend deadline" (for everyone not done) covers these members.
+    # The Lead's "Extend due date" (for everyone not done) covers these members.
     pending_dates_count = sum(1 for s in assignee_states if not s["done"])
     show_review = needs_review or any(s["reviewed"] for s in assignee_states)
     # Whether the Lead's Actions menu, in the Completion heading, has anything

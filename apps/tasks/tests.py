@@ -5867,8 +5867,8 @@ def test_the_actions_menu_groups_its_items_and_lists_only_what_has_someone(
     assert "All marked done</span>" in menu
     # Remind skips the Lead themself: just the third assignee is not done.
     assert 'aria-label="Remind everyone not done (1)"' in menu
-    assert "data-dates-all>Extend deadline</button>" in menu
-    assert 'aria-label="Extend deadline for everyone not done (2)"' in menu
+    assert "data-dates-all>Extend due date</button>" in menu
+    assert 'aria-label="Extend due date for everyone not done (2)"' in menu
     # No reviewers on this task: no reviewed items in either group.
     assert 'data-verify-scope="reviewed"' not in menu
     assert 'data-remind-all="reviewers"' not in menu
