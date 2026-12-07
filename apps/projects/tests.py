@@ -1706,6 +1706,37 @@ def test_dashboard_request_rows_pill_lead_requests_only(client, user, other_user
 
 
 @pytest.mark.django_db
+def test_dashboard_request_rows_put_the_project_under_the_sentence(client, user, other_user):
+    """A request card's sentence no longer names the project ("... requested
+    to join your project." / "... invited you to join a project."); the
+    project's name is a line of its own under it, as on a task card."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Asked Into", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    invited_to = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Invited Into", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    create_invitation(
+        project=invited_to, email=user.email,
+        privilege=MemberPrivileges.CONTRIBUTOR, added_by=other_user,
+    )
+
+    client.force_login(user)
+    rows = _active_task_rows(client.get(reverse("projects:dashboard")).content.decode())
+
+    assert "requested to join your project.</span>" in rows
+    assert "invited you to join a project.</span>" in rows
+    for name in ("Asked Into", "Invited Into"):
+        assert f'<p class="text-xs text-brand-text/60 truncate">{name}</p>' in rows
+        assert f'font-semibold text-brand-navy">{name}' not in rows
+
+
+@pytest.mark.django_db
 def test_dashboard_request_rows_are_links_without_a_review_button(client, user, other_user):
     """Each request row is one link, as a task row is to its task -- no
     separate Review button -- and its type pill is the word alone, "Join

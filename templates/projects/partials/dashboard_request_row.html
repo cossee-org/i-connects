@@ -9,13 +9,15 @@ The row is one link to where the request is answered -- for a join
 request, the project's Join requests page (Contributors > Join requests)
 with this request brought to the top, where its Review button opens the
 approve / decline dialog; for an invitation, its accept-or-decline page --
-as a task row is one link to its task. Its sentence names who asked for what,
-which is also the link's accessible name.
+as a task row is one link to its task. Its sentence names who asked
+("... requested to join your project." / "... invited you to join a
+project."), and the project's name sits under it, as a task card's does;
+together they are the link's accessible name.
 
 Rows share their shape with the task rows so the two read as one list:
-line one names the thing at text-sm with the nouns in semibold navy and a
-pill cluster at the top right, then a text-xs meta line with the date
-behind a clock. Keep the two partials in step.
+line one at text-sm with the name in semibold navy and a pill cluster at
+the top right, then the project in text-xs grey, then a text-xs meta line
+with the date behind a clock. Keep the two partials in step.
 {% endcomment %}
 <li>
   {% if item.kind == 'join_request' %}
@@ -25,9 +27,9 @@ behind a clock. Keep the two partials in step.
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
           <p class="text-sm leading-snug truncate">
             <span class="font-semibold text-brand-navy">{{ jr.user.name|default:jr.user.email }}</span>
-            <span class="text-brand-text/70">requested to join</span>
-            <span class="font-semibold text-brand-navy">{{ jr.project.name }}</span>
+            <span class="text-brand-text/70">requested to join your project.</span>
           </p>
+          <p class="text-xs text-brand-text/60 truncate">{{ jr.project.name }}</p>
 
           <div class="flex items-center gap-2 text-xs text-brand-text/60 min-w-0">
             <span class="inline-flex items-center gap-1 shrink-0">
@@ -62,9 +64,9 @@ behind a clock. Keep the two partials in step.
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
           <p class="text-sm leading-snug truncate">
             <span class="font-semibold text-brand-navy">{{ inv.added_by }}</span>
-            <span class="text-brand-text/70">invited you to join</span>
-            <span class="font-semibold text-brand-navy">{{ inv.project.name }}</span>
+            <span class="text-brand-text/70">invited you to join a project.</span>
           </p>
+          <p class="text-xs text-brand-text/60 truncate">{{ inv.project.name }}</p>
 
           <div class="flex items-center gap-2 text-xs text-brand-text/60 min-w-0">
             <span class="inline-flex items-center gap-1 shrink-0">
