@@ -2591,7 +2591,9 @@ def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
         headers={"hx-request": "true"},
     ).content.decode()
     assert '<h3 class="text-lg font-semibold text-brand-navy">Review join request</h3>' in html
-    assert "wants to join <strong>Bird Song</strong> as Member." in html
+    # No project name: the dialog opens over the project's own page.
+    assert "wants to join as Member." in html
+    assert "Bird Song" not in html
     assert "Keen to help" in html
     assert html.index(">Cancel<") < html.index(">Decline<") < html.index("Approve")
     assert "rounded-full" not in html and "btn-circle" not in html
