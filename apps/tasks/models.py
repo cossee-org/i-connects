@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from django.conf import settings
 from django.db import models
 from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
@@ -1273,35 +1272,3 @@ class TaskActivity(models.Model):
 
     def __str__(self) -> str:
         return f"TaskActivity #{self.pk} ({self.event}) for task {self.task_id}"
-
-
-class DashboardHiddenTask(models.Model):
-    """A task one user has hidden from their dashboard's Active tasks list.
-
-    Hiding is the user's own housekeeping: it touches nothing about the task
-    itself, nobody else sees it, and the Tasks page and every count outside
-    the dashboard's list ignore it. The row stays until the user unhides the
-    task (the list's "Show hidden" view) or the task is deleted.
-    """
-
-    user = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="dashboard_hidden_tasks",
-    )
-    task = models.ForeignKey(
-        Task,
-        on_delete=models.CASCADE,
-        related_name="dashboard_hidden_by",
-    )
-    hidden_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=["user", "task"], name="unique_dashboard_hidden_task"
-            )
-        ]
-
-    def __str__(self) -> str:
-        return f"Task {self.task_id} hidden by user {self.user_id}"

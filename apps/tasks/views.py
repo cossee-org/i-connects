@@ -93,7 +93,7 @@ from apps.tasks.mixins import (
     ProjectManagerRequiredMixin,
     TaskMemberAccessMixin,
 )
-from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, DashboardHiddenTask, KanbanBoard, Milestone, Task, TaskActivity, TaskProgress, TaskAttachment, TaskLog, TaskQuerySet
+from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskProgress, TaskAttachment, TaskLog, TaskQuerySet
 from apps.tasks.services import (
     UNSET,
     AttachmentsLocked,
@@ -3431,47 +3431,3 @@ def _fallback_member(user, project):
     member = ProjectMember.objects.create(project=project, name=None)
     member.users.add(user)
     return member
-
-
-class DashboardTaskVisibilityView(LoginRequiredMixin, View):
-    """Hide a task from, or bring it back to, the user's dashboard list.
-
-    POST only. ``hide`` (set in urls.py) picks the direction; either way the
-    change is the user's own (``DashboardHiddenTask``) and touches nothing
-    about the task. Only a task the user has a stake in -- one they are
-    assigned to or review, or one on a project they belong to -- can be
-    hidden: anything else is a 404, as if it did not exist.
-
-    Answers with a redirect to ``next`` (the dashboard, with its filters),
-    or the dashboard itself. The dashboard's button posts through HTMX and
-    selects its task list out of that page, so the list, its count and its
-    "hidden" line all come back current in one go; without JavaScript it is
-    an ordinary form post and page load.
-    """
-
-    hide = True
-
-    def post(self, request, pk):
-        user = request.user
-        task = get_object_or_404(
-            Task.objects.filter(
-                Q(project__privileges__user=user)
-                | Q(assigned_members__users=user)
-                | Q(reviewers__users=user)
-            ).distinct(),
-            pk=pk,
-        )
-        if self.hide:
-            DashboardHiddenTask.objects.get_or_create(user=user, task=task)
-        else:
-            DashboardHiddenTask.objects.filter(user=user, task=task).delete()
-
-        next_url = request.POST.get("next")
-        if next_url and url_has_allowed_host_and_scheme(
-            next_url,
-            allowed_hosts={request.get_host()},
-            require_https=request.is_secure(),
-        ):
-            return redirect(next_url)
-        return redirect("projects:dashboard")
-

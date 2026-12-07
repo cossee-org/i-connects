@@ -3,7 +3,6 @@ from django.contrib import admin
 from .models import (
     AssigneeContributionType,
     AssigneeReviewer,
-    DashboardHiddenTask,
     KanbanBoard,
     Milestone,
     Task,
@@ -48,9 +47,3 @@ class AssigneeContributionTypeAdmin(admin.ModelAdmin):
 class AssigneeReviewerAdmin(admin.ModelAdmin):
     list_display = ("id", "task", "member", "reviewer", "set_by", "created_at")
     search_fields = ("task__name",)
-
-
-@admin.register(DashboardHiddenTask)
-class DashboardHiddenTaskAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "task", "hidden_at")
-    search_fields = ("task__name", "user__email")

@@ -221,21 +221,18 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         )
         from django.utils import timezone
         from apps.core.enums import TaskStatus, MemberPrivileges
-        from apps.tasks.models import DashboardHiddenTask, Task, TaskLog, TaskQuerySet
+        from apps.tasks.models import Task, TaskLog, TaskQuerySet
         from apps.notifications.models import Notification
 
         # --- "Active tasks and requests" controls --------------------------
         current_type = self._choice("type", self._TYPES)
         current_sort = self._choice("sort", self._SORTS, "oldest")
-        show_hidden = self.request.GET.get("hidden") == "1"
         show_all = self.request.GET.get("all") == "1"
         shows_tasks = current_type in self._TASK_TYPE_LABELS
-        # The hidden view lists hidden tasks alone: no request is hidden.
-        shows_requests = current_type in self._REQUEST_TYPE_LABELS and not show_hidden
+        shows_requests = current_type in self._REQUEST_TYPE_LABELS
         context.update(
             current_type=current_type,
             current_sort=current_sort,
-            show_hidden=show_hidden,
             show_all=show_all,
             type_options=self.TYPE_OPTIONS,
             sort_options=self.SORT_OPTIONS,
@@ -244,13 +241,9 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 dict(self.TYPE_OPTIONS)[current_type] if current_type else "Type"
             ),
             current_sort_short=next(s for v, _l, s in self.SORT_OPTIONS if v == current_sort),
-            open_work_label=(
-                "tasks" if show_hidden else self._TYPE_NOUNS[current_type]
-            ),
-            # Into and out of the hidden-tasks view, and the list's Show all
-            # / Show less, each keeping every other control as it is.
-            show_hidden_url=self._url_with(hidden="1"),
-            hide_hidden_url=self._url_with(hidden=None),
+            open_work_label=self._TYPE_NOUNS[current_type],
+            # The list's Show all / Show less, each keeping every other
+            # control as it is.
             show_all_url=self._url_with(all="1"),
             show_fewer_url=self._url_with(all=None),
         )
@@ -350,9 +343,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                     default=Value(False),
                     output_field=BooleanField(),
                 ),
-                is_hidden=Exists(
-                    DashboardHiddenTask.objects.filter(user=user, task=OuterRef("pk"))
-                ),
             )
             .filter(
                 Q(has_to_do=True)
@@ -362,8 +352,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             )
         )
 
-        # The Tasks tile counts everything waiting on the user, hidden or
-        # not: hiding tidies the dashboard's list, it does not settle work.
         context["active_tasks_total"] = active_tasks_qs.count()
         now = timezone.now()
         context["now"] = now
@@ -379,13 +367,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         if current_type in type_filters:
             matching_tasks_qs = matching_tasks_qs.filter(type_filters[current_type])
 
-        # The list shows the tasks the user has not hidden, or, in its
-        # "Show hidden" view, only the ones they have. The hidden count
-        # follows the type filter, so the link to them promises what it
-        # opens.
-        context["hidden_task_count"] = matching_tasks_qs.filter(is_hidden=True).count()
-        listed_tasks_qs = matching_tasks_qs.filter(is_hidden=show_hidden)
-
         # nulls_last keeps undated tasks at the end in both directions
         # (SQLite orders NULLs before everything by default, Postgres after).
         if current_sort == "newest":
@@ -396,19 +377,18 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         if not shows_tasks:
             context["active_tasks"] = []
             context["active_tasks_match_count"] = 0
-            context["hidden_task_count"] = 0
         else:
-            context["active_tasks_match_count"] = listed_tasks_qs.count()
-            listed_tasks_qs = (
-                listed_tasks_qs.select_related("project", "container")
+            context["active_tasks_match_count"] = matching_tasks_qs.count()
+            matching_tasks_qs = (
+                matching_tasks_qs.select_related("project", "container")
                 .prefetch_related("assigned_members")
                 .order_by(*task_order)
             )
             # The first ITEM_LIMIT tasks are all the merged list can need
             # until Show all: it shows ITEM_LIMIT rows in all.
             if not show_all:
-                listed_tasks_qs = listed_tasks_qs[: self.ITEM_LIMIT]
-            context["active_tasks"] = list(listed_tasks_qs)
+                matching_tasks_qs = matching_tasks_qs[: self.ITEM_LIMIT]
+            context["active_tasks"] = list(matching_tasks_qs)
 
         # --- Pending approvals (PM only) -----------------------------------
         if pm_project_ids:

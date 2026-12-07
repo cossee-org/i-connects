@@ -74,17 +74,6 @@ urlpatterns = [
         views.TaskDeleteView.as_view(),
         name="delete",
     ),
-    # Hide a task from / bring it back to the user's dashboard list
-    path(
-        "tasks/<int:pk>/dashboard-hide/",
-        views.DashboardTaskVisibilityView.as_view(hide=True),
-        name="dashboard_hide",
-    ),
-    path(
-        "tasks/<int:pk>/dashboard-unhide/",
-        views.DashboardTaskVisibilityView.as_view(hide=False),
-        name="dashboard_unhide",
-    ),
     # Task HTMX actions (task-scoped; no project_pk in URL)
     path(
         "tasks/<int:pk>/move/",
