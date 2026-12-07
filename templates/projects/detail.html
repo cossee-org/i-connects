@@ -56,10 +56,8 @@
     {% if user.is_authenticated and not user_privilege and pending_invitation %}
       {% include "projects/partials/invitation_banner.html" %}
     {% elif user.is_authenticated and not user_privilege %}
-    <div class="flex flex-wrap gap-2 justify-end">
-      <div id="join-action" class="flex flex-wrap gap-2">
-        {% include "projects/partials/join_action.html" %}
-      </div>
+    <div id="join-action">
+      {% include "projects/partials/join_action.html" %}
     </div>
     {% endif %}
   </header>

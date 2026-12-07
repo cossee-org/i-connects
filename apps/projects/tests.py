@@ -1840,6 +1840,41 @@ def test_project_page_shows_the_viewers_invitation(client, user, other_user, is_
 
 
 @pytest.mark.django_db
+def test_project_page_shows_a_pending_join_request_as_a_panel(client, user, other_user):
+    """A pending join request is a panel in the invitation's style: what the
+    viewer asked to join as, their message, when, and Cancel request --
+    which, over HTMX, swaps the panel for the Request to join button."""
+    project = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Asked", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    join_request = create_join_request(
+        project=project, user=user,
+        requested_privilege=MemberPrivileges.CONTRIBUTOR, message="I can help with data.",
+    )
+
+    client.force_login(user)
+    content = client.get(reverse("projects:detail", kwargs={"pk": project.pk})).content.decode()
+    start = content.index('id="project-join-request"')
+    panel = content[start : content.index("</section>", start)]
+
+    # The invitation panel's style: a card with the coral rule on its left.
+    assert "brand-card p-4 sm:p-5 border-l-4 border-l-brand-coral" in panel[: panel.index(">")]
+    assert ">Request pending</h2>" in panel
+    assert "You requested to join this project as <strong>Member</strong>." in panel
+    assert "I can help with data." in panel
+    assert "Requested " in panel
+    cancel_url = reverse("projects:cancel_join_request", kwargs={"join_request_pk": join_request.pk})
+    assert f'hx-post="{cancel_url}"' in panel and "Cancel request" in panel
+    assert "Request pending (Member)" not in content
+
+    response = client.post(cancel_url, HTTP_HX_REQUEST="true")
+    swapped = response.content.decode()
+    assert 'id="project-join-request"' not in swapped
+    assert reverse("projects:request_to_join", kwargs={"pk": project.pk}) in swapped
+
+
+@pytest.mark.django_db
 def test_private_project_page_stays_closed_to_the_uninvited(client, user, other_user):
     project = create_project_with_owner(
         user=other_user,
