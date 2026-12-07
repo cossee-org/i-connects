@@ -234,12 +234,27 @@ class TaskQuerySet(models.QuerySet):
             )
         )
 
+    #: The user's own part waits on them: assigned, and their part not yet
+    #: marked done. NULL-safe: with no TaskLog yet for the user,
+    #: user_log_status is NULL, and ``~Q(user_log_status=COMPLETED)`` alone
+    #: would drop the task (NOT (NULL = x) is not true in SQL). Reads the
+    #: ``is_assigned`` / ``user_log_status`` annotations; :meth:`on_my_list`
+    #: turns it into ``has_to_do``, and the dashboard reads it the same way.
+    TO_DO = Q(is_assigned=True) & (
+        Q(user_log_status__isnull=True) | ~Q(user_log_status=TaskStatus.COMPLETED)
+    )
+
     def on_my_list(self, user):
         """The tasks the Tasks page's All tab holds for ``user``: those
-        assigned to them, and those with a submission waiting on their review
-        or verification (:meth:`with_waiting_on`). Annotates
-        ``user_log_status`` (the user's own part's newest status) and
-        ``is_assigned`` besides. Every status: narrow with ``status=``."""
+        assigned to them, those with a submission waiting on their review or
+        verification (:meth:`with_waiting_on`), and those waiting on them to
+        close (:meth:`with_to_close`). Annotates ``user_log_status`` (the
+        user's own part's newest status), ``is_assigned`` and ``has_to_do``
+        (:attr:`TO_DO`) besides, so every task carries the four marks its
+        card and the page's tabs read. Every status: narrow with
+        ``status=``."""
+        from django.db.models import BooleanField, Case, Value, When
+
         from apps.projects.models import ProjectMember
 
         user_member_qs = ProjectMember.objects.filter(users=user)
@@ -250,25 +265,39 @@ class TaskQuerySet(models.QuerySet):
         )
         return (
             self.with_waiting_on(user)
+            .with_to_close(user)
             .annotate(
                 user_log_status=latest_log_status,
                 is_assigned=Exists(user_member_qs.filter(assigned_tasks=OuterRef("pk"))),
             )
+            .annotate(
+                has_to_do=Case(
+                    When(self.TO_DO, then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+            )
             .filter(
-                Q(is_assigned=True) | Q(has_to_review=True) | Q(has_to_verify=True)
+                Q(is_assigned=True)
+                | Q(has_to_review=True)
+                | Q(has_to_verify=True)
+                | Q(has_to_close=True)
             )
         )
 
     #: Each tab of the Tasks page but All, as a condition on
-    #: :meth:`on_my_list`'s annotations. Assigned holds only parts the user
-    #: has still to mark done — NULL-safe: with no TaskLog yet for the user,
-    #: user_log_status is NULL, and ``~Q(user_log_status=COMPLETED)`` alone
-    #: would drop the task (NOT (NULL = x) is not true in SQL).
+    #: :meth:`on_my_list`'s annotations. Every task on the list is under at
+    #: least one of the first four or else under No Action Needed: one
+    #: assigned to the user whose part they have marked done, with nothing
+    #: else waiting on them -- so every task the page holds has a tab.
     MY_LIST_TABS = {
-        "assigned": Q(is_assigned=True)
-        & (Q(user_log_status__isnull=True) | ~Q(user_log_status=TaskStatus.COMPLETED)),
+        "todo": Q(has_to_do=True),
         "review": Q(has_to_review=True),
         "verify": Q(has_to_verify=True),
+        "close": Q(has_to_close=True),
+        "none": Q(
+            has_to_do=False, has_to_review=False, has_to_verify=False, has_to_close=False
+        ),
     }
 
     def my_list_counts(self, user):

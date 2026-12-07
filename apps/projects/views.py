@@ -307,7 +307,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         # thing carries each:
         #
         # - has_to_do: assigned, and their own part not yet marked done (the
-        #   Tasks page's Assigned tab).
+        #   Tasks page's To Do tab).
         # - has_to_review / has_to_verify: a done part waits on their review,
         #   or, as a Lead, their verification (the All tasks page's marks).
         # - has_to_close: they are a Lead and every step is taken on every
@@ -339,7 +339,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             .with_to_close(user)
             .annotate(
                 has_to_do=Case(
-                    When(TaskQuerySet.MY_LIST_TABS["assigned"], then=Value(True)),
+                    When(TaskQuerySet.TO_DO, then=Value(True)),
                     default=Value(False),
                     output_field=BooleanField(),
                 ),

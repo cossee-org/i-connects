@@ -136,13 +136,23 @@ from apps.tasks.services import (
 class MyTaskListView(LoginRequiredMixin, ListView):
     """Tasks touching the current user, across all of their projects: those
     assigned to the user, and those with a submission waiting on the user's
-    review or verification, merged into a single list. The page's tabs
-    (``?type=``) narrow that down: All, Assigned (assigned to the user,
-    their part not yet marked done — All keeps the parts they have marked), To
-    Review (the user reviews the task and an assignee's part is marked done
-    and not yet reviewed) and To Verify (a task in a project the user leads
-    with a part marked done and not yet verified — and reviewed, where the
-    task requires review).
+    review or verification, and those waiting on the user to close them,
+    merged into a single list. The page's tabs (``?type=``) narrow that
+    down, one per status a task can be in for the user, so every task on
+    the list is under one:
+
+    - To Do: assigned to the user, their part not yet marked done.
+    - To Review: the user reviews the task and an assignee's part is marked
+      done and not yet reviewed.
+    - To Verify: a task in a project the user leads with a part marked done
+      and not yet verified -- and reviewed, where the task requires review.
+    - To Close: a task in a project the user leads with every step taken on
+      every part, waiting only on being closed.
+    - No Action Needed: none of these -- a task assigned to the user whose
+      part they have marked done, now waiting on others.
+
+    A task waiting on the user for more than one thing is under each such
+    tab.
 
     The "Status" filter reads whether a Lead has closed the task: by
     default only tasks no Lead has closed ("Open") are shown; it can switch
@@ -176,11 +186,23 @@ class MyTaskListView(LoginRequiredMixin, ListView):
     #: The page's tabs, in order: ``?type=`` value -> label. "" is All.
     TABS = (
         ("", "All"),
-        ("assigned", "Assigned"),
+        ("todo", "To Do"),
         ("review", "To Review"),
         ("verify", "To Verify"),
+        ("close", "To Close"),
+        ("none", "No Action Needed"),
     )
-    _TYPES = ("assigned", "review", "verify")
+    _TYPES = ("todo", "review", "verify", "close", "none")
+    #: Old ``?type=`` values still in links and bookmarks -> today's tab.
+    _TYPE_ALIASES = {"assigned": "todo"}
+    #: Each tab in the results summary: "N results for <words> tasks".
+    _TYPE_SUMMARY = {
+        "todo": "to-do",
+        "review": "to-review",
+        "verify": "to-verify",
+        "close": "to-close",
+        "none": "no-action-needed",
+    }
     _STATUSES = ("not_completed", "completed", "all")
 
     def _current_status(self):
@@ -189,11 +211,13 @@ class MyTaskListView(LoginRequiredMixin, ListView):
 
     def _current_type(self):
         task_type = self.request.GET.get("type", "")
+        task_type = self._TYPE_ALIASES.get(task_type, task_type)
         return task_type if task_type in self._TYPES else ""
 
     def _base_queryset(self):
-        # The All tab's tasks (TaskQuerySet.on_my_list): has_to_review /
-        # has_to_verify are the To Review and To Verify tabs' rules.
+        # The All tab's tasks (TaskQuerySet.on_my_list), each carrying the
+        # has_to_do / has_to_review / has_to_verify / has_to_close marks its
+        # card's pills and the tabs read.
         return Task.objects.with_my_deadline(self.request.user).on_my_list(
             self.request.user
         )
@@ -204,7 +228,7 @@ class MyTaskListView(LoginRequiredMixin, ListView):
         "not_completed" (the default, "Open") shows only tasks no Lead has
         closed; "completed" ("Closed") only the ones a Lead has;
         "all" applies no filter. A part's own done mark plays no part here:
-        the Assigned tab handles that (``_apply_type_filter``), so a closed
+        the To Do tab handles that (``_apply_type_filter``), so a closed
         task waiting on a review or verification shows under Complete."""
         if status_filter == "all":
             return qs
@@ -214,7 +238,7 @@ class MyTaskListView(LoginRequiredMixin, ListView):
 
     def _apply_type_filter(self, qs, task_type):
         """Narrow to a tab (TaskQuerySet.MY_LIST_TABS); All, "", is every
-        task. Assigned holds only parts the user has still to mark done,
+        task. To Do holds only parts the user has still to mark done,
         whatever the status."""
         condition = TaskQuerySet.MY_LIST_TABS.get(task_type)
         return qs.filter(condition) if condition is not None else qs
@@ -314,12 +338,8 @@ class MyTaskListView(LoginRequiredMixin, ListView):
             parts = []
             if current_priority == "high":
                 parts.append("high-priority")
-            if current_type == "assigned":
-                parts.append("assigned")
-            elif current_type == "review":
-                parts.append("to-review")
-            elif current_type == "verify":
-                parts.append("to-verify")
+            if current_type:
+                parts.append(self._TYPE_SUMMARY[current_type])
             desc = (" ".join(parts) + " tasks") if parts else "tasks"
             if current_status == "all":
                 desc += " (including closed)"

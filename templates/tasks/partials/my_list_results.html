@@ -27,13 +27,20 @@
         </div>
 
         <div class="shrink-0 flex flex-col items-end gap-1 pt-0.5">
-          {% if task.has_to_review or task.has_to_verify %}
-            <div class="flex items-center gap-1.5">
+          {# A pill for each thing the task waits on the user for, in the tabs' order. #}
+          {% if task.has_to_do or task.has_to_review or task.has_to_verify or task.has_to_close %}
+            <div class="flex items-center gap-1.5 flex-wrap justify-end">
+              {% if task.has_to_do %}
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-gray-100 text-gray-700">To Do</span>
+              {% endif %}
               {% if task.has_to_review %}
                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-brand-coral/10 text-brand-coral">To Review</span>
               {% endif %}
               {% if task.has_to_verify %}
                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-brand-navy/10 text-brand-navy">To Verify</span>
+              {% endif %}
+              {% if task.has_to_close %}
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-success/10 text-green-700">To Close</span>
               {% endif %}
             </div>
           {% endif %}
@@ -61,12 +68,16 @@
     </div>
   {% endif %}
 {% else %}
-  {% if current_type == "assigned" %}
-    {% include "_components/empty_state.html" with title="No tasks found" body="Nothing assigned to you is waiting on your mark. Parts you've marked done are still under All." %}
+  {% if current_type == "todo" %}
+    {% include "_components/empty_state.html" with title="No tasks found" body="Nothing assigned to you is waiting on your mark. Parts you've marked done are under No Action Needed." %}
   {% elif current_type == "review" %}
     {% include "_components/empty_state.html" with title="No tasks found" body="No submissions are waiting on your review. Parts marked done on tasks you review show up here." %}
   {% elif current_type == "verify" %}
     {% include "_components/empty_state.html" with title="No tasks found" body="No contributions are waiting on your verification. Parts marked done in projects you lead show up here, once reviewed where the task requires review." %}
+  {% elif current_type == "close" %}
+    {% include "_components/empty_state.html" with title="No tasks found" body="No tasks are waiting on you to close them. A task in a project you lead shows up here once every part is done, reviewed where required, and verified." %}
+  {% elif current_type == "none" %}
+    {% include "_components/empty_state.html" with title="No tasks found" body="Every task on your list is waiting on you for something. Tasks you've done your part of, now waiting on others, show up here." %}
   {% else %}
     {% include "_components/empty_state.html" with title="No tasks found" body="Try adjusting the filters above, or check back once you're assigned a task." %}
   {% endif %}

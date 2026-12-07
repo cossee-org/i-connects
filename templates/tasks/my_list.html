@@ -21,13 +21,13 @@
            x-transition:enter="transition ease-out duration-100" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
            x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
            class="absolute left-0 mt-2 w-max max-w-80 bg-white rounded-xl shadow-lg border border-gray-100 p-3 z-30">
-        <p class="text-sm text-brand-text/70">Tasks across all of your projects: assigned to you, submissions waiting on your review, and, in projects you lead, contributions waiting on your verification.</p>
+        <p class="text-sm text-brand-text/70">Tasks across all of your projects: assigned to you, submissions waiting on your review, and, in projects you lead, contributions waiting on your verification and tasks waiting on you to close them. Each tab is one status; No Action Needed holds the tasks you've done your part of, now waiting on others.</p>
       </div>
     </div>
   </div>
 </div>
 
-{# ── Tabs: All / Assigned / To Review / To Verify ─────────────────────────── #}
+{# ── Tabs: All / To Do / To Review / To Verify / To Close / No Action Needed ── #}
 {% include "tasks/partials/my_list_tabs.html" %}
 
 {# ── Filter / sort bar ────────────────────────────────────────────────────── #}

@@ -5980,12 +5980,17 @@ def _lead_only_task(user, other_user):
 
 
 @pytest.mark.django_db
-def test_my_tasks_page_has_the_four_tabs(client, user):
+def test_my_tasks_page_has_a_tab_for_each_status(client, user):
+    """All, then one tab per status a task can be in for the user -- To Do
+    (once "Assigned"), To Review, To Verify, To Close, and No Action
+    Needed -- so every task on the list is under one."""
     client.force_login(user)
     page = client.get(reverse("tasks:my_list"), {"type": "review"}).content.decode()
     tabs = page[page.index('id="task-tabs"') : page.index('id="filter-form-tasks"')]
     labels = re.findall(r"</svg>\s*([A-Za-z ]+?)\s*<", tabs)
-    assert labels == ["All", "Assigned", "To Review", "To Verify"]
+    assert labels == [
+        "All", "To Do", "To Review", "To Verify", "To Close", "No Action Needed",
+    ]
     # The current tab is the active one, in the Requests page's style.
     active = tabs[tabs.index("brand-tab-active") - 600 : tabs.index("brand-tab-active")]
     assert 'aria-selected="true"' in active
@@ -6010,7 +6015,7 @@ def test_to_verify_lists_a_done_unverified_part_for_the_lead(client, user, other
     assert "To Verify" in verify_page
     # All takes it in too; Assigned and To Review do not.
     assert task.name in client.get(url).content.decode()
-    assert task.name not in client.get(url, {"type": "assigned"}).content.decode()
+    assert task.name not in client.get(url, {"type": "todo"}).content.decode()
     assert task.name not in client.get(url, {"type": "review"}).content.decode()
 
     verify_part(task_log=log, lead=lead)
@@ -6365,15 +6370,52 @@ def test_assigned_drops_a_part_the_user_marked_done_but_all_keeps_it(client, use
     url = reverse("tasks:my_list")
     client.force_login(user)
 
-    assert task.name in client.get(url, {"type": "assigned"}).content.decode()
+    assert task.name in client.get(url, {"type": "todo"}).content.decode()
     assert task.name in client.get(url).content.decode()
 
     mark_own_done(task=task, member=member)
-    assert task.name not in client.get(url, {"type": "assigned"}).content.decode()
+    assert task.name not in client.get(url, {"type": "todo"}).content.decode()
     assert task.name not in client.get(
-        url, {"type": "assigned", "status": "all"}
+        url, {"type": "todo", "status": "all"}
     ).content.decode()
     assert task.name in client.get(url).content.decode()
+
+
+@pytest.mark.django_db
+def test_my_tasks_cards_carry_a_pill_for_each_status(client, user, other_user):
+    """A Tasks page card shows a pill for each thing its task waits on the
+    user for -- To Do and To Close among them -- and none on a task that
+    waits on others."""
+    from apps.tasks.services import mark_own_done, verify_part
+
+    project, ready, lead, contrib = _lead_only_task(user, other_user)
+    verify_part(task_log=mark_own_done(task=ready, member=contrib), lead=lead)
+    mine = Task.objects.create(
+        project=project, created_by=lead, container=ready.container,
+        container_task_order=1, name="Mine to do",
+    )
+    mine.assigned_members.add(lead)
+    TaskLog.objects.create(task=mine, assigned_to=lead)
+    waiting = Task.objects.create(
+        project=project, created_by=lead, container=ready.container,
+        container_task_order=2, name="Waiting on others",
+    )
+    waiting.assigned_members.add(lead, contrib)
+    TaskLog.objects.create(task=waiting, assigned_to=lead)
+    TaskLog.objects.create(task=waiting, assigned_to=contrib)
+    verify_part(task_log=mark_own_done(task=waiting, member=lead), lead=lead)
+
+    client.force_login(user)
+    page = client.get(reverse("tasks:my_list")).content.decode()
+
+    def card(name):
+        start = page.rindex("<a href=", 0, page.index(f">{name}</h2>"))
+        return page[start : page.index("</a>", start)]
+
+    pills = lambda name: re.findall(r'rounded-full[^"]*">([^<]+)</span>', card(name))
+    assert pills("Mine to do") == ["To Do"]
+    assert pills("Verify me") == ["To Close"]
+    assert pills("Waiting on others") == []
 
 
 @pytest.mark.django_db
@@ -6382,7 +6424,7 @@ def test_sidebar_header_and_tabs_give_the_same_totals(
 ):
     """The sidebar's Tasks badge, the Tasks page's header and its All tab
     give one total, and each tab its own, whatever the search and filters."""
-    from apps.tasks.services import close_task, mark_own_done
+    from apps.tasks.services import close_task, mark_own_done, verify_part
 
     # Verify: a contributor's part done, in a project the user leads.
     project, to_verify, lead, contrib = _lead_only_task(user, other_user)
@@ -6423,20 +6465,40 @@ def test_sidebar_header_and_tabs_give_the_same_totals(
     mark_own_done(task=to_verify, member=contrib)
     close_task(task=closed, closed_by=lead)
 
-    assert Task.objects.my_list_counts(user) == {
-        "total": 4, "assigned": 1, "review": 1, "verify": 2,
+    # Every part done and verified: waiting only on the Lead to close it.
+    ready = task("Ready to close")
+    ready.assigned_members.add(contrib)
+    TaskLog.objects.create(task=ready, assigned_to=contrib)
+    verify_part(task_log=mark_own_done(task=ready, member=contrib), lead=lead)
+    # The user's own part done and verified, a contributor's still open:
+    # nothing waits on the user -- No Action Needed.
+    waiting = task("Waiting on others")
+    waiting.assigned_members.add(lead, contrib)
+    TaskLog.objects.create(task=waiting, assigned_to=lead)
+    TaskLog.objects.create(task=waiting, assigned_to=contrib)
+    verify_part(task_log=mark_own_done(task=waiting, member=lead), lead=lead)
+
+    counts = {
+        "total": 6, "todo": 1, "review": 1, "verify": 2, "close": 1, "none": 1,
     }
+    assert Task.objects.my_list_counts(user) == counts
 
     client.force_login(user)
     url = reverse("tasks:my_list")
     for params in ({}, {"q": "Still"}, {"status": "all"}, {"type": "verify"}):
         response = client.get(url, params)
-        assert response.context["sidebar_active_tasks_total"] == 4
-        assert response.context["total_task_count"] == 4
+        assert response.context["sidebar_active_tasks_total"] == 6
+        assert response.context["total_task_count"] == 6
         assert {t["value"]: t["count"] for t in response.context["task_tabs"]} == {
-            "": 4, "assigned": 1, "review": 1, "verify": 2,
+            "" if key == "total" else key: n for key, n in counts.items()
         }
 
-    # The All tab lists exactly as many tasks as it counts.
+    # Each tab lists exactly as many tasks as it counts.
     assert response.context["paginator"].count == 2  # the verify tab
-    assert client.get(url).context["paginator"].count == 4
+    assert client.get(url).context["paginator"].count == 6
+    names = lambda tab: [t.name for t in client.get(url, {"type": tab}).context["tasks"]]
+    assert names("todo") == ["Still to do"]
+    assert names("close") == ["Ready to close"]
+    assert names("none") == ["Waiting on others"]
+    # The old ?type=assigned still lands on To Do.
+    assert client.get(url, {"type": "todo"}).context["current_type"] == "todo"
