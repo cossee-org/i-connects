@@ -1058,15 +1058,15 @@ def _task(project, member, name, **kwargs):
 def _active_task_rows(content):
     """The dashboard's active-task list, sliced out of the rendered page so
     an assertion about a row cannot be satisfied by the surrounding chrome."""
-    start = content.index('<ul aria-label="Active tasks"')
+    start = content.index('<ul aria-label="Active tasks and requests"')
     return content[start : content.index("</ul>", start)]
 
 
 @pytest.mark.django_db
-def test_dashboard_active_task_list_orders_by_deadline_and_caps(client, user):
+def test_dashboard_list_orders_by_deadline_and_caps(client, user):
     """The list is ordered by deadline (undated last either way) and shows
-    the first ACTIVE_TASK_LIMIT rows, then a "Show all" that lists the rest
-    right on the dashboard -- not a link out to the Tasks page."""
+    its first ITEM_LIMIT rows, then a "Show all" that lists the rest right
+    on the dashboard -- not a link out to the Tasks page."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1080,7 +1080,7 @@ def test_dashboard_active_task_list_orders_by_deadline_and_caps(client, user):
     member = ProjectMember.objects.filter(project=project, users=user).first()
     now = timezone.now()
 
-    overflow = DashboardView.ACTIVE_TASK_LIMIT + 1
+    overflow = DashboardView.ITEM_LIMIT + 1
     for i in range(overflow):
         task = _task(project, member, f"Dated task {i}", deadline=now + timedelta(days=i + 1))
         task.assigned_members.add(member)
@@ -1094,20 +1094,19 @@ def test_dashboard_active_task_list_orders_by_deadline_and_caps(client, user):
     assert response.status_code == 200
     assert 'id="dashboard-open-work-heading"' in content
     # Oldest first, capped: the earliest deadlines are shown...
-    for i in range(DashboardView.ACTIVE_TASK_LIMIT):
-        assert f"Dated task {i}" in content
+    names = [t.name for t in response.context["active_tasks"]]
+    assert names == [f"Dated task {i}" for i in range(DashboardView.ITEM_LIMIT)]
     # ...and everything past the cap is not, undated tasks included even
     # though they sort last only because of the nulls_last ordering.
     assert f"Dated task {overflow - 1}" not in content
     assert "Undated task" not in content
     assert response.context["active_tasks_total"] == overflow + 1
     # Show all stays on the dashboard, keeping the sort it was on.
-    show_all = reverse("projects:dashboard") + "?sort=oldest&amp;all_tasks=1"
+    show_all = reverse("projects:dashboard") + "?sort=oldest&amp;all=1"
     assert f'href="{show_all}"' in content
-    assert "Show all<span class=\"sr-only\"> tasks</span>" in content
-    assert "All 7 tasks" not in content
+    assert reverse("tasks:my_list") + '"' not in content.split('id="dashboard-open-work-list"')[1]
 
-    expanded = client.get(reverse("projects:dashboard"), {"sort": "oldest", "all_tasks": "1"})
+    expanded = client.get(reverse("projects:dashboard"), {"sort": "oldest", "all": "1"})
     names = [t.name for t in expanded.context["active_tasks"]]
     assert names == [f"Dated task {i}" for i in range(overflow)] + ["Undated task"]
     assert "Show less" in expanded.content.decode()
@@ -1297,19 +1296,17 @@ def test_dashboard_request_list_ignores_requests_the_user_cannot_act_on(client, 
     create_join_request(
         project=theirs, user=user, requested_privilege=MemberPrivileges.CONTRIBUTOR
     )
-    # An active task keeps the section from collapsing to its combined
-    # empty state, so the requests group's own empty line is what shows.
     member = ProjectMember.objects.filter(project=mine, users=user).first()
     _task(mine, member, "Something to do").assigned_members.add(member)
 
     client.force_login(user)
     response = client.get(reverse("projects:dashboard"))
-    content = response.content.decode()
 
     assert response.status_code == 200
     assert response.context["incoming_request_count"] == 0
-    assert "No requests waiting" in content
-    assert "Show all" not in content
+    # The list holds the task alone.
+    assert [i["kind"] for i in response.context["open_work"]] == ["task"]
+    assert "Show all" not in response.content.decode()
 
 
 @pytest.mark.django_db
@@ -1357,17 +1354,70 @@ def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_use
 
 
 @pytest.mark.django_db
-def test_dashboard_show_all_lists_every_request_in_place(client, user, other_user):
-    """Requests past the first REQUEST_LIMIT come in with their own Show
-    all, which leaves the task group as it was."""
+def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_user):
+    """Tasks and requests are one list, not two groups: rows fall into one
+    order by the date each shows -- a task's deadline, a request's arrival
+    -- with undated tasks last whichever way it runs."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.projects.models import JoinRequest
+
+    now = timezone.now()
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Mixed", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    _task(project, member, "Overdue task", deadline=now - timedelta(days=2)).assigned_members.add(member)
+    _task(project, member, "Upcoming task", deadline=now + timedelta(days=2)).assigned_members.add(member)
+    _task(project, member, "Undated task").assigned_members.add(member)
+    old_request = create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    JoinRequest.objects.filter(pk=old_request.pk).update(created_at=now - timedelta(days=5))
+    newcomer = get_user_model().objects.create_user(
+        email="new@test.com", password="password123", name="Newcomer"
+    )
+    new_request = create_join_request(
+        project=project, user=newcomer, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    JoinRequest.objects.filter(pk=new_request.pk).update(created_at=now - timedelta(hours=1))
+
+    client.force_login(user)
+    url = reverse("projects:dashboard")
+
+    def order(**params):
+        items = client.get(url, params).context["open_work"]
+        return [
+            i["obj"].name if i["kind"] == "task" else i["obj"].user.name for i in items
+        ]
+
+    assert order() == [other_user.name, "Overdue task", "Newcomer", "Upcoming task", "Undated task"]
+    assert order(sort="newest") == ["Upcoming task", "Newcomer", "Overdue task", other_user.name, "Undated task"]
+
+    # One list in the page, too: a request row sits between task rows.
+    content = client.get(url).content.decode()
+    assert content.count("<ul aria-label=\"Active tasks and requests\"") == 1
+    assert content.index("Overdue task") < content.index("Newcomer") < content.index("Upcoming task")
+
+
+@pytest.mark.django_db
+def test_dashboard_show_all_covers_tasks_and_requests_together(client, user, other_user):
+    """One Show all for the whole list, counting tasks and requests alike."""
     from apps.projects.views import DashboardView
 
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Popular", "status": ProjectStatus.ACTIVE, "is_public": True},
     )
-    overflow = DashboardView.REQUEST_LIMIT + 2
-    for i in range(overflow):
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    tasks = DashboardView.ITEM_LIMIT // 2 + 1
+    requests = DashboardView.ITEM_LIMIT // 2 + 1
+    for i in range(tasks):
+        _task(project, member, f"Task {i}").assigned_members.add(member)
+    for i in range(requests):
         asker = get_user_model().objects.create_user(
             email=f"asker{i}@test.com", password="password123", name=f"Asker {i}"
         )
@@ -1380,16 +1430,16 @@ def test_dashboard_show_all_lists_every_request_in_place(client, user, other_use
 
     capped = client.get(url)
     content = capped.content.decode()
-    assert len(capped.context["incoming_requests"]) == DashboardView.REQUEST_LIMIT
-    assert f'href="{url}?all_requests=1"' in content
-    assert "Show all<span class=\"sr-only\"> requests</span>" in content
-    assert "All 7 requests" not in content
+    assert len(capped.context["open_work"]) == DashboardView.ITEM_LIMIT
+    assert content.count("Show all") == 1
+    assert f'href="{url}?all=1"' in content
 
-    expanded = client.get(url, {"all_requests": "1"})
-    assert len(expanded.context["incoming_requests"]) == overflow
-    assert "Show less<span class=\"sr-only\"> requests</span>" in expanded.content.decode()
+    expanded = client.get(url, {"all": "1"})
+    assert len(expanded.context["open_work"]) == tasks + requests
+    content = expanded.content.decode()
+    assert "Show less" in content
     # Show less goes back to the capped list.
-    assert f'href="{url}"' in expanded.content.decode()
+    assert f'href="{url}"' in content
 
 
 @pytest.mark.django_db
@@ -1582,8 +1632,8 @@ def test_dashboard_splits_requests_into_join_requests_and_invitations(client, us
 
 @pytest.mark.django_db
 def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
-    """A filtered group's Show all keeps the filter, and its empty line
-    says what it was filtered to."""
+    """A filtered list's Show all keeps the filter, and its empty line says
+    what it was filtered to."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1596,7 +1646,7 @@ def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
     )
     member = ProjectMember.objects.filter(project=project, users=user).first()
     now = timezone.now()
-    overflow = DashboardView.ACTIVE_TASK_LIMIT + 1
+    overflow = DashboardView.ITEM_LIMIT + 1
     for i in range(overflow):
         _task(
             project, member, f"Late task {i}", deadline=now - timedelta(days=i + 1)
@@ -1606,18 +1656,17 @@ def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
     url = reverse("projects:dashboard")
 
     overdue = client.get(url, {"type": "overdue"}).content.decode()
-    assert f'href="{url}?type=overdue&amp;all_tasks=1"' in overdue
-    expanded = client.get(url, {"type": "overdue", "all_tasks": "1"})
+    assert f'href="{url}?type=overdue&amp;all=1"' in overdue
+    expanded = client.get(url, {"type": "overdue", "all": "1"})
     assert expanded.context["active_tasks_match_count"] == overflow
-    assert len(expanded.context["active_tasks"]) == overflow
+    assert len(expanded.context["open_work"]) == overflow
 
-    # Nothing is overdue for a user whose only task is undated.
-    _task(project, member, "Someday").assigned_members.add(member)
+    # Nothing waits on the user's review.
     review = client.get(url, {"type": "review"}).content.decode()
     assert "No tasks to review right now" in review
 
     invitations = client.get(url, {"type": "invitations"}).content.decode()
-    assert "No invitations waiting on you right now" in invitations
+    assert "No invitations right now" in invitations
 
 
 @pytest.mark.django_db
@@ -1673,7 +1722,7 @@ def test_dashboard_request_rows_are_links_without_a_review_button(client, user, 
 
     client.force_login(user)
     content = client.get(reverse("projects:dashboard")).content.decode()
-    start = content.index('<ul aria-label="Requests"')
+    start = content.index('<ul aria-label="Active tasks and requests"')
     rows = content[start : content.index("</ul>", start)]
 
     review_url = reverse(

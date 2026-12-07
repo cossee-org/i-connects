@@ -66,14 +66,15 @@
   </div>
 
   {% comment %}
-  Everything waiting on the user, under one heading -- their active tasks
-  followed by the requests they can act on, in one column.
+  Everything waiting on the user in one list: their active tasks and the
+  requests they can act on, interleaved by the date each row shows (a
+  task's deadline, a request's arrival) in the Sort's direction.
 
-  Each group shows its first few rows and a "Show all" that lists the rest
-  right here, on the page itself rather than in a scroll box (the Tasks and
-  Requests cards above are the way to those pages). Show all / Show less, and a task's Hide / Unhide, swap this
-  section in place through HTMX, with a plain link or form post without
-  JavaScript. The wrapper outside the swap then puts focus where the
+  The list shows its first rows and a "Show all" that lists the rest right
+  here, on the page itself rather than in a scroll box (the Tasks and
+  Requests cards above are the way to those pages). Show all / Show
+  less, and a task's Hide / Unhide, swap this section in place through
+  HTMX, with a plain link or form post without JavaScript. The wrapper outside the swap then puts focus where the
   control that had it asked (data-focus-after) -- the first row it
   revealed, or the Show all it collapsed back to -- else on the heading,
   as that control is gone.
@@ -122,13 +123,63 @@
       </form>
     </div>
 
-    {% if active_tasks or incoming_requests or current_type or show_hidden or hidden_task_count %}
+    {% if open_work or current_type or show_hidden or hidden_task_count %}
       <div class="flex flex-col gap-3">
-        {% if shows_tasks %}
-          {% include "projects/partials/dashboard_active_tasks.html" %}
+        {% if open_work %}
+          <ul aria-label="{% if show_hidden %}Hidden tasks{% else %}Active tasks and requests{% endif %}" id="dashboard-open-work-list"
+              class="flex flex-col gap-2 list-none p-0 m-0">
+            {% for item in open_work %}
+              {% if item.kind == 'task' %}
+                {% include "projects/partials/dashboard_task_row.html" with task=item.obj %}
+              {% else %}
+                {% include "projects/partials/dashboard_request_row.html" %}
+              {% endif %}
+            {% endfor %}
+          </ul>
+          {% if has_more_items %}
+            {% comment %}
+            Show all lists the rest of the rows right here; the cards above
+            are the way to the Tasks and Requests pages. Focus goes to the
+            first row it reveals, and from Show less back to this control.
+            {% endcomment %}
+            {% if show_all %}
+              <a id="dashboard-open-work-toggle" href="{{ show_fewer_url }}"
+                 hx-get="{{ show_fewer_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
+                 data-focus-after="#dashboard-open-work-toggle"
+                 class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
+                Show less
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                     stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
+                </svg>
+              </a>
+            {% else %}
+              <a id="dashboard-open-work-toggle" href="{{ show_all_url }}"
+                 hx-get="{{ show_all_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
+                 data-focus-after="#dashboard-open-work-list > li:nth-child({{ view.ITEM_LIMIT|add:1 }}) > a"
+                 class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
+                Show all
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                     stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+                </svg>
+              </a>
+            {% endif %}
+          {% endif %}
+        {% elif show_hidden %}
+          <p class="text-sm text-brand-text/60 px-1">No hidden {{ open_work_label }}.</p>
+        {% else %}
+          {# One muted line, not a full panel: the list was narrowed or tidied, not empty. #}
+          <p class="text-sm text-brand-text/60 px-1">No {{ open_work_label }} right now.</p>
         {% endif %}
-        {% if shows_requests %}
-          {% include "projects/partials/dashboard_requests.html" %}
+
+        {# The way to the hidden tasks. Its count follows the Type filter, so it promises what the link opens. #}
+        {% if hidden_task_count and not show_hidden %}
+          <p class="self-start text-xs text-brand-text/60 px-1">
+            {{ hidden_task_count }} hidden
+            <span aria-hidden="true">&middot;</span>
+            <a href="{{ show_hidden_url }}" class="text-brand-navy hover:text-brand-coral underline-offset-2 hover:underline">Show hidden<span class="sr-only"> tasks</span></a>
+          </p>
         {% endif %}
       </div>
       {% if show_hidden %}

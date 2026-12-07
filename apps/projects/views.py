@@ -132,18 +132,18 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 
     template_name = "dashboard.html"
 
-    # The dashboard shows the first few of each group, with a "Show all"
-    # that lists the rest in place (all_tasks=1 / all_requests=1). It does
-    # not send the user off to the Tasks or Requests page: the stat cards
-    # above the list already do that.
-    ACTIVE_TASK_LIMIT = 5
-    REQUEST_LIMIT = 5
+    # Tasks and requests share one list, interleaved by date, and the
+    # dashboard shows its first ITEM_LIMIT rows with a "Show all" that lists
+    # the rest in place (all=1). It does not send the user off to the Tasks
+    # or Requests page: the stat cards above the list already do that.
+    ITEM_LIMIT = 10
 
-    # Controls on the "Active tasks and requests" section. "" is no type
-    # filter (both groups); each other type narrows to one group and, for
-    # the finer ones, to a slice of it. Which map a type appears in decides
-    # whether that group renders at all; the value is the noun its empty
-    # line uses, so it says what was actually filtered to.
+    # Controls on the "Active tasks and requests" list. "" is no type
+    # filter (tasks and requests both); each other type narrows to tasks or
+    # to requests and, for the finer ones, to a slice of them. Which map a
+    # type appears in decides whether tasks / requests are in the list at
+    # all; _TYPE_NOUNS names what is listed, for the empty line, so it says
+    # what was actually filtered to.
     _TASK_TYPE_LABELS = {
         "": "tasks",
         "tasks": "tasks",
@@ -159,7 +159,13 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         "join_requests": "join requests",
         "invitations": "invitations",
     }
-    # What the Type dropdown offers, in order: each group, then its slices.
+    _TYPE_NOUNS = {
+        **_TASK_TYPE_LABELS,
+        **_REQUEST_TYPE_LABELS,
+        "": "tasks or requests",
+    }
+    # What the Type dropdown offers, in order: tasks and their slices, then
+    # requests and theirs.
     TYPE_OPTIONS = (
         ("", "All"),
         ("tasks", "Tasks"),
@@ -174,13 +180,15 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     )
     _TYPES = tuple(value for value, _label in TYPE_OPTIONS)
     # Both sorts key off the date each row already shows -- a task's
-    # deadline, a request's age -- so the order always matches what is on
-    # screen. A task with no deadline has nothing to compare, so it sorts
-    # last either way rather than leading the "oldest" list.
+    # deadline, a request's date of arrival -- so tasks and requests fall
+    # into one order that always matches what is on screen. A task with no
+    # deadline has nothing to compare, so it sorts last either way rather
+    # than leading the "oldest" list.
     #
-    # "oldest" is the default: each group shows only its first few rows
-    # until "Show all", and newest-first pushes the overdue and the imminent
-    # out of them -- exactly the rows the dashboard exists to surface.
+    # "oldest" is the default: the list shows only its first rows until
+    # "Show all", and newest-first pushes the overdue, the imminent and the
+    # longest-waiting out of them -- exactly the rows the dashboard exists
+    # to surface.
     SORT_OPTIONS = (
         ("oldest", "Date (oldest first)", "Oldest"),
         ("newest", "Date (newest first)", "Newest"),
@@ -220,8 +228,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         current_type = self._choice("type", self._TYPES)
         current_sort = self._choice("sort", self._SORTS, "oldest")
         show_hidden = self.request.GET.get("hidden") == "1"
-        all_tasks = self.request.GET.get("all_tasks") == "1"
-        all_requests = self.request.GET.get("all_requests") == "1"
+        show_all = self.request.GET.get("all") == "1"
         shows_tasks = current_type in self._TASK_TYPE_LABELS
         # The hidden view lists hidden tasks alone: no request is hidden.
         shows_requests = current_type in self._REQUEST_TYPE_LABELS and not show_hidden
@@ -229,10 +236,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             current_type=current_type,
             current_sort=current_sort,
             show_hidden=show_hidden,
-            all_tasks=all_tasks,
-            all_requests=all_requests,
-            shows_tasks=shows_tasks,
-            shows_requests=shows_requests,
+            show_all=show_all,
             type_options=self.TYPE_OPTIONS,
             sort_options=self.SORT_OPTIONS,
             # The Type button shows the choice it is on, or just "Type".
@@ -240,16 +244,15 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 dict(self.TYPE_OPTIONS)[current_type] if current_type else "Type"
             ),
             current_sort_short=next(s for v, _l, s in self.SORT_OPTIONS if v == current_sort),
-            active_tasks_label=self._TASK_TYPE_LABELS.get(current_type, "tasks"),
-            incoming_requests_label=self._REQUEST_TYPE_LABELS.get(current_type, "requests"),
-            # Into and out of the hidden-tasks view, and each group's Show
-            # all / Show less, each keeping every other control as it is.
+            open_work_label=(
+                "tasks" if show_hidden else self._TYPE_NOUNS[current_type]
+            ),
+            # Into and out of the hidden-tasks view, and the list's Show all
+            # / Show less, each keeping every other control as it is.
             show_hidden_url=self._url_with(hidden="1"),
             hide_hidden_url=self._url_with(hidden=None),
-            show_all_tasks_url=self._url_with(all_tasks="1"),
-            show_fewer_tasks_url=self._url_with(all_tasks=None),
-            show_all_requests_url=self._url_with(all_requests="1"),
-            show_fewer_requests_url=self._url_with(all_requests=None),
+            show_all_url=self._url_with(all="1"),
+            show_fewer_url=self._url_with(all=None),
         )
 
         # --- Privilege map -------------------------------------------------
@@ -396,16 +399,15 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             context["hidden_task_count"] = 0
         else:
             context["active_tasks_match_count"] = listed_tasks_qs.count()
-            context["has_more_tasks"] = (
-                context["active_tasks_match_count"] > self.ACTIVE_TASK_LIMIT
-            )
             listed_tasks_qs = (
                 listed_tasks_qs.select_related("project", "container")
                 .prefetch_related("assigned_members")
                 .order_by(*task_order)
             )
-            if not all_tasks:
-                listed_tasks_qs = listed_tasks_qs[: self.ACTIVE_TASK_LIMIT]
+            # The first ITEM_LIMIT tasks are all the merged list can need
+            # until Show all: it shows ITEM_LIMIT rows in all.
+            if not show_all:
+                listed_tasks_qs = listed_tasks_qs[: self.ITEM_LIMIT]
             context["active_tasks"] = list(listed_tasks_qs)
 
         # --- Pending approvals (PM only) -----------------------------------
@@ -472,10 +474,38 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         if not shows_requests:
             matching_requests = []
         context["incoming_request_match_count"] = len(matching_requests)
-        context["has_more_requests"] = len(matching_requests) > self.REQUEST_LIMIT
-        context["incoming_requests"] = (
-            matching_requests if all_requests else matching_requests[: self.REQUEST_LIMIT]
+
+        # --- The one list: tasks and requests, interleaved by date ---------
+        # Each row keyed on the date it shows: a task's deadline (the user's
+        # own), a request's arrival. Dated rows run in the Sort's direction;
+        # undated tasks trail either way, in the order they came. Both
+        # sources are already in that order, and Python's sort is stable, so
+        # rows on the same date keep it.
+        items = [
+            {"kind": "task", "obj": task, "date": task.my_deadline}
+            for task in context["active_tasks"]
+        ] + [
+            {**item, "date": item["obj"].created_at} for item in matching_requests
+        ]
+        dated = sorted(
+            (item for item in items if item["date"] is not None),
+            key=lambda item: item["date"],
+            reverse=current_sort == "newest",
         )
+        undated = [item for item in items if item["date"] is None]
+        open_work = dated + undated
+
+        match_count = (
+            context["active_tasks_match_count"] + context["incoming_request_match_count"]
+        )
+        context["open_work_match_count"] = match_count
+        context["has_more_items"] = match_count > self.ITEM_LIMIT
+        if not show_all:
+            open_work = open_work[: self.ITEM_LIMIT]
+        context["open_work"] = open_work
+        # The rows of each kind that made it into the list, in list order.
+        context["active_tasks"] = [i["obj"] for i in open_work if i["kind"] == "task"]
+        context["incoming_requests"] = [i for i in open_work if i["kind"] != "task"]
 
         # --- Notifications -------------------------------------------------
         context["recent_notifications"] = list(
