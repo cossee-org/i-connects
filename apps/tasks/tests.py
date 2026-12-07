@@ -6382,6 +6382,19 @@ def test_assigned_drops_a_part_the_user_marked_done_but_all_keeps_it(client, use
 
 
 @pytest.mark.django_db
+def test_my_tasks_info_popover_explains_each_tab(client, user):
+    """The Tasks page's information pop-up has a line for every tab, in the
+    tabs' order."""
+    from apps.tasks.views import MyTaskListView
+
+    client.force_login(user)
+    page = client.get(reverse("tasks:my_list")).content.decode()
+    popover = page[page.index('aria-label="About Tasks"') : page.index('id="task-tabs"')]
+    terms = re.findall(r'<dt class="[^"]*">([^<]+):</dt>', popover)
+    assert terms == [label for _value, label in MyTaskListView.TABS]
+
+
+@pytest.mark.django_db
 def test_my_tasks_cards_carry_a_pill_for_each_status(client, user, other_user):
     """A Tasks page card shows a pill for each thing its task waits on the
     user for -- To Do and To Close among them -- and none on a task that

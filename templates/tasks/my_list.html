@@ -20,8 +20,18 @@
       <div x-cloak x-show="open"
            x-transition:enter="transition ease-out duration-100" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
            x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
-           class="absolute left-0 mt-2 w-max max-w-80 bg-white rounded-xl shadow-lg border border-gray-100 p-3 z-30">
-        <p class="text-sm text-brand-text/70">Tasks across all of your projects: assigned to you, submissions waiting on your review, and, in projects you lead, contributions waiting on your verification and tasks waiting on you to close them. Each tab is one status; Waiting for Others holds the tasks you've done your part of, now waiting on others.</p>
+           class="fixed inset-x-4 top-28 sm:absolute sm:inset-x-auto sm:top-auto sm:left-0 mt-2 sm:w-[22rem] bg-white rounded-xl shadow-lg border border-gray-100 p-3 z-30">
+        {# One line per tab, in the tabs' order (views.MyTaskListView.TABS); keep them in step. #}
+        {# On a phone it spans the screen, inset, as the icon sits too far right for it to fit. #}
+        <p class="text-sm text-brand-text/70">Tasks across all of your projects. Each tab is one status; a task waiting on you for more than one thing is under each.</p>
+        <dl class="mt-2 flex flex-col gap-1.5 text-sm">
+          <div><dt class="inline font-semibold text-brand-navy">All:</dt> <dd class="inline text-brand-text/70">every task on your list.</dd></div>
+          <div><dt class="inline font-semibold text-brand-navy">To Do:</dt> <dd class="inline text-brand-text/70">assigned to you, and you haven&rsquo;t marked your part done yet.</dd></div>
+          <div><dt class="inline font-semibold text-brand-navy">To Review:</dt> <dd class="inline text-brand-text/70">you review the task, and a submission is waiting on your review.</dd></div>
+          <div><dt class="inline font-semibold text-brand-navy">To Verify:</dt> <dd class="inline text-brand-text/70">in a project you lead, a contribution is done (and reviewed, where required) and waiting on your verification.</dd></div>
+          <div><dt class="inline font-semibold text-brand-navy">To Close:</dt> <dd class="inline text-brand-text/70">in a project you lead, every part is done, reviewed where required, and verified; the task is waiting on you to close it.</dd></div>
+          <div><dt class="inline font-semibold text-brand-navy">Waiting for Others:</dt> <dd class="inline text-brand-text/70">nothing is waiting on you: you&rsquo;ve done your part, and others still have theirs to do.</dd></div>
+        </dl>
       </div>
     </div>
   </div>
