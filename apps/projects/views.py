@@ -179,22 +179,25 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         ("invitations", "Invitations"),
     )
     _TYPES = tuple(value for value, _label in TYPE_OPTIONS)
-    # Divider lines in the open Type menu, above these options: All stands
-    # alone, then the task options, then the request options.
+    # The open Type menu in three groups: All alone, then the task options,
+    # then the request options. A divider line goes above each group but
+    # the first; each group's head (All, Tasks, Requests) is bold, and the
+    # finer options under Tasks and Requests are indented.
     TYPE_SEPARATORS_BEFORE = ("tasks", "requests")
+    TYPE_GROUP_HEADS = ("", "tasks", "requests")
+    TYPE_INDENTED = (
+        "todo", "review", "verify", "close", "overdue", "join_requests", "invitations",
+    )
     # Both sorts key off the date each row already shows -- a task's
     # deadline, a request's date of arrival -- so tasks and requests fall
     # into one order that always matches what is on screen. A task with no
     # deadline has nothing to compare, so it sorts last either way rather
     # than leading the "oldest" list.
     #
-    # "oldest" is the default: the list shows only its first rows until
-    # "Show all", and newest-first pushes the overdue, the imminent and the
-    # longest-waiting out of them -- exactly the rows the dashboard exists
-    # to surface.
+    # "newest" is the default, and first in the menu.
     SORT_OPTIONS = (
-        ("oldest", "Date (oldest first)", "Oldest"),
         ("newest", "Date (newest first)", "Newest"),
+        ("oldest", "Date (oldest first)", "Oldest"),
     )
     _SORTS = tuple(value for value, _label, _short in SORT_OPTIONS)
 
@@ -229,7 +232,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 
         # --- "Active tasks and requests" controls --------------------------
         current_type = self._choice("type", self._TYPES)
-        current_sort = self._choice("sort", self._SORTS, "oldest")
+        current_sort = self._choice("sort", self._SORTS, "newest")
         show_all = self.request.GET.get("all") == "1"
         shows_tasks = current_type in self._TASK_TYPE_LABELS
         shows_requests = current_type in self._REQUEST_TYPE_LABELS
@@ -239,6 +242,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             show_all=show_all,
             type_options=self.TYPE_OPTIONS,
             type_separators_before=self.TYPE_SEPARATORS_BEFORE,
+            type_group_heads=self.TYPE_GROUP_HEADS,
+            type_indented=self.TYPE_INDENTED,
             sort_options=self.SORT_OPTIONS,
             # The Type button shows the choice it is on, or just "Type".
             type_button_label=(

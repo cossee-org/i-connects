@@ -14,6 +14,9 @@ row. Choosing an option writes it into the form's hidden input and submits.
   separators_before  optional: the values a divider line goes above in the
                 open menu (the Type menu's: All, then the task options,
                 then the request options)
+  group_heads   optional: the values that head a group, always bold (the
+                Type menu's All, Tasks and Requests)
+  indented      optional: the values indented under their group's head
 
 The menu's options are rendered here rather than built in Alpine, so the
 labels live in DashboardView alone.
@@ -44,7 +47,7 @@ labels live in DashboardView alone.
         <div role="separator" class="my-1 border-t border-gray-100"></div>
       {% endif %}
       <button type="button" @click="pick('{{ opt.0 }}')"
-              class="w-full text-left px-3 py-1.5 text-xs text-gray-900 hover:bg-gray-50 transition-colors whitespace-nowrap {% if opt.0 == current %}font-semibold bg-gray-50{% else %}font-normal{% endif %}">{{ opt.1 }}</button>
+              class="w-full text-left py-1.5 pr-3 {% if opt.0 in indented %}pl-6{% else %}pl-3{% endif %} text-xs text-gray-900 hover:bg-gray-50 transition-colors whitespace-nowrap {% if opt.0 == current %}bg-gray-50{% endif %} {% if opt.0 == current or opt.0 in group_heads %}font-semibold{% else %}font-normal{% endif %}">{{ opt.1 }}</button>
     {% endfor %}
   </div>
 </div>

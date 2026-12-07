@@ -1404,13 +1404,14 @@ def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_us
             i["obj"].name if i["kind"] == "task" else i["obj"].user.name for i in items
         ]
 
-    assert order() == [other_user.name, "Overdue task", "Newcomer", "Upcoming task", "Undated task"]
-    assert order(sort="newest") == ["Upcoming task", "Newcomer", "Overdue task", other_user.name, "Undated task"]
+    # Newest first is the default.
+    assert order() == ["Upcoming task", "Newcomer", "Overdue task", other_user.name, "Undated task"]
+    assert order(sort="oldest") == [other_user.name, "Overdue task", "Newcomer", "Upcoming task", "Undated task"]
 
     # One list in the page, too: a request row sits between task rows.
     content = client.get(url).content.decode()
     assert content.count("<ul aria-label=\"Active tasks and requests\"") == 1
-    assert content.index("Overdue task") < content.index("Newcomer") < content.index("Upcoming task")
+    assert content.index("Upcoming task") < content.index("Newcomer") < content.index("Overdue task")
 
 
 @pytest.mark.django_db
@@ -1473,14 +1474,14 @@ def test_dashboard_sort_runs_tasks_by_deadline_in_both_directions(client, user):
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    # Oldest first is the default: soonest due leads, undated trails.
-    oldest = client.get(url)
-    assert [t.name for t in oldest.context["active_tasks"]] == ["Soon", "Later", "Undated"]
-    assert oldest.context["current_sort"] == "oldest"
-
-    newest = client.get(url, {"sort": "newest"})
+    # Newest first is the default: the latest deadline leads, undated trails.
+    newest = client.get(url)
     assert [t.name for t in newest.context["active_tasks"]] == ["Later", "Soon", "Undated"]
     assert newest.context["current_sort"] == "newest"
+
+    oldest = client.get(url, {"sort": "oldest"})
+    assert [t.name for t in oldest.context["active_tasks"]] == ["Soon", "Later", "Undated"]
+    assert oldest.context["current_sort"] == "oldest"
 
 
 @pytest.mark.django_db
@@ -1504,15 +1505,16 @@ def test_dashboard_sort_runs_requests_by_age_in_both_directions(client, user, ot
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    oldest = client.get(url)
-    assert [
-        item["obj"].project.name for item in oldest.context["incoming_requests"]
-    ] == ["First Asked", "Second Asked"]
-
-    newest = client.get(url, {"sort": "newest"})
+    # Newest first is the default.
+    newest = client.get(url)
     assert [
         item["obj"].project.name for item in newest.context["incoming_requests"]
     ] == ["Second Asked", "First Asked"]
+
+    oldest = client.get(url, {"sort": "oldest"})
+    assert [
+        item["obj"].project.name for item in oldest.context["incoming_requests"]
+    ] == ["First Asked", "Second Asked"]
 
 
 @pytest.mark.django_db
@@ -1530,12 +1532,23 @@ def test_dashboard_type_menu_separates_tasks_from_requests(client, user):
             r"""(role="separator")|pick\('([^']*)'\)""", form
         )
     ]
-    sort_start = items.index("oldest")
+    sort_start = items.index("newest")
     assert items[:sort_start] == [
         "", "|", "tasks", "todo", "review", "verify", "close", "overdue",
         "|", "requests", "join_requests", "invitations",
     ]
     assert "|" not in items[sort_start:]
+
+    # All, Tasks and Requests head their groups in bold; the finer options
+    # under Tasks and Requests are indented.
+    def option_class(value):
+        at = form.index(f"pick('{value}')")
+        return form[at : form.index('">', at)]
+
+    for head in ("", "tasks", "requests"):
+        assert "font-semibold" in option_class(head) and "pl-3" in option_class(head)
+    for sub in ("todo", "review", "verify", "close", "overdue", "join_requests", "invitations"):
+        assert "pl-6" in option_class(sub) and "font-normal" in option_class(sub)
 
 
 @pytest.mark.django_db
@@ -1556,7 +1569,7 @@ def test_dashboard_ignores_unknown_filter_and_sort_values(client, user):
 
     assert response.status_code == 200
     assert response.context["current_type"] == ""
-    assert response.context["current_sort"] == "oldest"
+    assert response.context["current_sort"] == "newest"
     assert "Still listed" in response.content.decode()
 
 
