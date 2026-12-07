@@ -400,7 +400,7 @@ def test_dashboard_overdue_follows_the_users_own_deadline(client, pm_user, user,
     response = client.get(dashboard, {"type": "overdue"})
     assert response.context["active_tasks_match_count"] == 0
     content = client.get(dashboard).content.decode()
-    assert "(yours)" in content
+    assert "(your deadline)" in content
 
     client.force_login(user)
     response = client.get(dashboard, {"type": "overdue"})

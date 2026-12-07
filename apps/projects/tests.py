@@ -1157,10 +1157,11 @@ def test_dashboard_active_task_list_flags_review_work_and_skips_finished_tasks(c
 
 
 @pytest.mark.django_db
-def test_dashboard_active_task_rows_label_the_deadline_and_drop_assignees(client, user):
-    """A deadline still to come reads "Due <date>"; an overdue one keeps
-    the red "Overdue" wording it already had. Neither row names who the
-    task is assigned to -- on this list that is almost always the reader."""
+def test_dashboard_task_cards_put_the_due_date_under_the_project(client, user):
+    """A dashboard task card is the Tasks page's card: the due date sits on
+    its own line under the project name, in the Tasks page's format and red
+    once past. Unlike that page, it names neither the description nor who
+    the task is assigned to."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1172,7 +1173,10 @@ def test_dashboard_active_task_rows_label_the_deadline_and_drop_assignees(client
     member = ProjectMember.objects.filter(project=project, users=user).first()
     now = timezone.now()
 
-    upcoming = _task(project, member, "Upcoming task", deadline=now + timedelta(days=3))
+    upcoming = _task(
+        project, member, "Upcoming task", deadline=now + timedelta(days=3),
+        description="Secret description",
+    )
     upcoming.assigned_members.add(member)
     late = _task(project, member, "Late task", deadline=now - timedelta(days=3))
     late.assigned_members.add(member)
@@ -1181,19 +1185,25 @@ def test_dashboard_active_task_rows_label_the_deadline_and_drop_assignees(client
     content = client.get(reverse("projects:dashboard")).content.decode()
     rows = _active_task_rows(content)
 
-    assert f"Due {(now + timedelta(days=3)).strftime('%b %-d')}" in rows
-    assert f"Overdue &middot; {(now - timedelta(days=3)).strftime('%b %-d')}" in rows
-    # The overdue row keeps its red treatment.
-    assert "text-error font-medium" in rows
-    # Neither row names who the task is assigned to. Scoped to the list:
-    # the navbar prints the reader's own name too.
+    card = rows[rows.index("Upcoming task") :]
+    card = card[: card.index("</a>")]
+    due = (now + timedelta(days=3)).strftime("%b %-d, %Y")
+    assert card.index("Upcoming task") < card.index("Dated") < card.index(due)
+    late_card = rows[rows.index("Late task") :]
+    late_card = late_card[: late_card.index("</a>")]
+    assert (now - timedelta(days=3)).strftime("%b %-d, %Y") in late_card
+    assert "text-error font-medium" in late_card
+    # No description, no assignees -- the navbar prints the reader's own
+    # name too, so the check is scoped to the list.
+    assert "Secret description" not in rows
     assert user.name not in rows
 
+
 @pytest.mark.django_db
-def test_dashboard_priority_task_row_marks_priority_with_the_flag_alone(client, user):
-    """A high-priority task is marked once -- the red flag, carrying its
-    wording in a hover tooltip and an aria-label -- rather than by a flag
-    and a red border down the row."""
+def test_dashboard_priority_task_card_shows_the_flag_under_the_project(client, user):
+    """A high-priority task carries the Tasks page's "High priority" flag,
+    with its words, on the line under the project name -- not as a bare
+    icon among the status pills."""
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Urgent", "status": ProjectStatus.ACTIVE, "is_public": True},
@@ -1205,10 +1215,10 @@ def test_dashboard_priority_task_row_marks_priority_with_the_flag_alone(client, 
     client.force_login(user)
     rows = _active_task_rows(client.get(reverse("projects:dashboard")).content.decode())
 
-    assert 'aria-label="High priority"' in rows
-    assert 'data-tooltip="High priority"' in rows
-    # Left-hung, so the scroll box the list sits in cannot clip it.
-    assert "hover-tooltip hover-tooltip-left" in rows
+    assert "<span>High priority</span>" in rows
+    assert rows.index("Urgent task") < rows.index("Urgent</p>") < rows.index("High priority")
+    # Ahead of the status pills, in the card's left column.
+    assert rows.index("High priority") < rows.index(">To Do</span>")
     assert "border-l-error" not in rows
 
 

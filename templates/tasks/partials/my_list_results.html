@@ -23,33 +23,7 @@
             <p class="text-xs text-brand-text/70 line-clamp-2">{{ task.description }}</p>
           {% endif %}
 
-          <div class="flex items-center gap-3 mt-1 flex-wrap">
-            {% if task.is_priority %}
-              {% include "_components/priority_flag.html" %}
-            {% endif %}
-            {# my_deadline: the viewer's individual deadline where a Lead set one, else the task's. #}
-            {% if task.my_deadline %}
-              <span class="inline-flex items-center gap-1 text-xs
-                {% if task.my_deadline < now and task.status != 'COMPLETED' %}text-error font-medium{% else %}text-brand-text/60{% endif %}">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                     stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m5-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                </svg>
-                {{ task.my_deadline|in_zone:task.my_deadline_tz|date:"M j, Y" }}{% if task.my_deadline != task.deadline %} <span class="text-brand-text/60 font-normal" title="An individual deadline a Lead set for you{% if task.deadline %}; the task is due {{ task.deadline|in_zone:task.timezone|date:"M j, Y" }}{% endif %}">(your deadline)</span>{% endif %}
-              </span>
-            {% endif %}
-            {% with assignees=task.assigned_members.all|member_name_summary %}
-              {% if assignees.short %}
-                <span class="inline-flex items-center gap-1 text-xs text-brand-text/60" title="{{ assignees.full }}">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                       stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z" />
-                  </svg>
-                  {{ assignees.short }}
-                </span>
-              {% endif %}
-            {% endwith %}
-          </div>
+          {% include "tasks/partials/task_card_meta.html" %}
         </div>
 
         <div class="shrink-0 flex flex-col items-end gap-1 pt-0.5">
