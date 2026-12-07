@@ -7,8 +7,9 @@ The card is the Tasks page's card (tasks/partials/my_list_results.html)
 without the description or the assignees: the task's name, its project
 under it, then the priority flag and due date
 (tasks/partials/task_card_meta.html, shared with that page), and on the
-right a status pill for each thing the task waits on the user for
-(dashboard_task_status_pills.html). The pills say where the task stands; acting on it
+right a status pill for each thing the task waits on the user for, always
+in the same order -- To Do, To Review, To Verify, To Close (DashboardView
+spells out each rule). The pills say where the task stands; acting on it
 happens on the task itself.
 {% endcomment %}
 <li>
@@ -20,6 +21,21 @@ happens on the task itself.
       {% include "tasks/partials/task_card_meta.html" with hide_assignees=True %}
     </div>
 
-    {% include "projects/partials/dashboard_task_status_pills.html" with pills_class="shrink-0 flex items-center gap-1.5 flex-wrap justify-end pt-0.5" %}
+    {% if task.has_to_do or task.has_to_review or task.has_to_verify or task.has_to_close %}
+      <div class="shrink-0 flex items-center gap-1.5 flex-wrap justify-end pt-0.5">
+        {% if task.has_to_do %}
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-gray-100 text-gray-700">To Do</span>
+        {% endif %}
+        {% if task.has_to_review %}
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-brand-coral/10 text-brand-coral">To Review</span>
+        {% endif %}
+        {% if task.has_to_verify %}
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-brand-navy/10 text-brand-navy">To Verify</span>
+        {% endif %}
+        {% if task.has_to_close %}
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-success/10 text-green-700">To Close</span>
+        {% endif %}
+      </div>
+    {% endif %}
   </a>
 </li>

@@ -212,72 +212,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         query = params.urlencode()
         return f"{self.request.path}?{query}" if query else self.request.path
 
-    @staticmethod
-    def _project_groups(active_tasks_qs, incoming_requests, now):
-        """Everything waiting on the user, grouped by project, for the
-        dashboard's "By project" section under the one list.
-
-        Unlike the list above it, the groups take no Type, Sort or Show all:
-        they always hold every active task and request, so each project
-        shows all that is next in it. Inside a group the tasks run by
-        deadline (the user's own), soonest first and undated last, and the
-        requests by arrival, oldest first -- so the next thing to do leads.
-        Projects run by their most pressing row on the list's own rule (a
-        task's deadline, a request's arrival, oldest first), and a project
-        with nothing active has no group at all.
-
-        Each group is {"project", "tasks", "requests", "task_count",
-        "request_count", "next_deadline", "next_deadline_tz",
-        "overdue_count"}: the project's tasks (Task objects, next due first)
-        and requests (shaped like the list's, {"kind", "obj", "date"},
-        longest waiting first) kept apart, as the group shows them in two
-        tables.
-        """
-        from django.db.models import F
-
-        tasks = (
-            active_tasks_qs.select_related("project", "container")
-            .prefetch_related("assigned_members")
-            .order_by(F("my_deadline").asc(nulls_last=True), "created_at", "id")
-        )
-        items = [
-            {"kind": "task", "obj": task, "date": task.my_deadline} for task in tasks
-        ] + [{**item, "date": item["obj"].created_at} for item in incoming_requests]
-        dated = sorted(
-            (item for item in items if item["date"] is not None),
-            key=lambda item: item["date"],
-        )
-        undated = [item for item in items if item["date"] is None]
-
-        groups = {}
-        for item in dated + undated:
-            project = item["obj"].project
-            group = groups.setdefault(project.pk, {
-                "project": project,
-                "tasks": [],
-                "requests": [],
-                "task_count": 0,
-                "request_count": 0,
-                "next_deadline": None,
-                "next_deadline_tz": None,
-                "overdue_count": 0,
-            })
-            if item["kind"] != "task":
-                group["requests"].append(item)
-                group["request_count"] += 1
-                continue
-            task = item["obj"]
-            group["tasks"].append(task)
-            group["task_count"] += 1
-            if task.my_deadline is not None:
-                # Tasks arrive deadline-first, so the first dated one is next.
-                if group["next_deadline"] is None:
-                    group["next_deadline"] = task.my_deadline
-                    group["next_deadline_tz"] = task.my_deadline_tz
-                if task.my_deadline < now:
-                    group["overdue_count"] += 1
-        return list(groups.values())
-
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         user = self.request.user
@@ -552,11 +486,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         # The rows of each kind that made it into the list, in list order.
         context["active_tasks"] = [i["obj"] for i in open_work if i["kind"] == "task"]
         context["incoming_requests"] = [i for i in open_work if i["kind"] != "task"]
-
-        # --- The same work, grouped by project ------------------------------
-        context["project_groups"] = self._project_groups(
-            active_tasks_qs, incoming_requests, now
-        )
 
         # --- Notifications -------------------------------------------------
         context["recent_notifications"] = list(
