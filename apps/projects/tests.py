@@ -2596,7 +2596,12 @@ def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
     assert "Bird Song" not in html
     assert "Keen to help" in html
     assert html.index(">Cancel<") < html.index(">Decline<") < html.index("Approve")
-    assert "rounded-full" not in html and "btn-circle" not in html
+    assert "rounded-full" not in html
+    # The app's close "x" in the corner, which closes the dialog itself.
+    assert (
+        '<form method="dialog">\n    <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close">&times;</button>'
+        in html
+    )
 
 
 @pytest.mark.django_db
