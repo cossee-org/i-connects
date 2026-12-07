@@ -2571,8 +2571,12 @@ def test_join_requests_review_button_looks_like_resend(client, user, other_user)
 @pytest.mark.django_db
 def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
     """The Review modal has the Contributors modals' plain shape: a navy
-    title, the request in a sentence, Cancel / Decline / Approve on the
-    right — no icon badge, pill or close cross."""
+    title with the submission date under it, the request in a sentence --
+    "Name (email) wants to join as **Member**." -- Cancel / Decline /
+    Approve on the right, and the app's close cross; no icon badge or
+    pill."""
+    from datetime import datetime, timezone as dt_timezone
+
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Bird Song", "status": ProjectStatus.ACTIVE, "is_public": True},
@@ -2580,6 +2584,9 @@ def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
     jr = JoinRequest.objects.create(
         project=project, user=other_user, message="Keen to help",
         requested_privilege=MemberPrivileges.CONTRIBUTOR,
+    )
+    JoinRequest.objects.filter(pk=jr.pk).update(
+        created_at=datetime(2026, 3, 4, 12, tzinfo=dt_timezone.utc)
     )
     client.force_login(user)
 
@@ -2590,9 +2597,16 @@ def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
         ),
         headers={"hx-request": "true"},
     ).content.decode()
-    assert '<h3 class="text-lg font-semibold text-brand-navy">Review join request</h3>' in html
-    # No project name: the dialog opens over the project's own page.
-    assert "wants to join as Member." in html
+    heading = '<h3 class="text-lg font-semibold text-brand-navy">Review join request</h3>'
+    assert heading in html
+    # The date sits right under the heading.
+    submitted = '<p class="mt-1 text-xs text-brand-text/60">Submitted 2026-03-04</p>'
+    assert html.index(heading) < html.index(submitted) < html.index("wants to join")
+    assert html.count("2026-03-04") == 1
+    # Name, then email in brackets; the privilege in bold. No project name:
+    # the dialog opens over the project's own page.
+    assert f"<strong>{other_user.name}</strong> ({other_user.email})" in html
+    assert "wants to join as <strong>Member</strong>." in html
     assert "Bird Song" not in html
     assert "Keen to help" in html
     assert html.index(">Cancel<") < html.index(">Decline<") < html.index("Approve")
@@ -2602,6 +2616,35 @@ def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
         '<form method="dialog">\n    <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close">&times;</button>'
         in html
     )
+
+
+@pytest.mark.django_db
+def test_review_join_request_modal_names_a_nameless_requester_once(client, user):
+    """A requester with no name is shown by email, once -- not "email
+    (email)" -- and a request to lead reads "as **Lead**"."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Bird Song", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    nameless = get_user_model().objects.create_user(
+        email="noname@test.com", password="password123", name=""
+    )
+    jr = JoinRequest.objects.create(
+        project=project, user=nameless,
+        requested_privilege=MemberPrivileges.PROJECT_MANAGER,
+    )
+    client.force_login(user)
+
+    html = client.get(
+        reverse(
+            "projects:review_join_request",
+            kwargs={"pk": project.pk, "join_request_pk": jr.pk},
+        ),
+        headers={"hx-request": "true"},
+    ).content.decode()
+    assert "<strong>noname@test.com</strong>" in html
+    assert html.count("noname@test.com") == 1
+    assert "wants to join as <strong>Lead</strong>." in html
 
 
 @pytest.mark.django_db
