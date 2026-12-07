@@ -132,53 +132,55 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 
     template_name = "dashboard.html"
 
-    # The dashboard shows a preview of each list, not the whole thing — the
-    # Tasks and Requests pages are where the full, filterable lists live.
+    # The dashboard shows the first few of each group, with a "Show all"
+    # that lists the rest in place (all_tasks=1 / all_requests=1). It does
+    # not send the user off to the Tasks or Requests page: the stat cards
+    # above the list already do that.
     ACTIVE_TASK_LIMIT = 5
     REQUEST_LIMIT = 5
 
-    # Each list -- Active tasks on the left, Requests in the narrower column
-    # on its right -- has its own Type and Sort controls, under their own
-    # query parameters (type/sort for tasks, rtype/rsort for requests) so
-    # narrowing one never empties the other.
-    #
-    # The value of each type is the noun its "All N ..." link and its empty
-    # line use, so both say what was actually filtered to. The option lists
-    # are what the dropdowns offer, in order.
+    # Controls on the "Active tasks and requests" section. "" is no type
+    # filter (both groups); each other type narrows to one group and, for
+    # the finer ones, to a slice of it. Which map a type appears in decides
+    # whether that group renders at all; the value is the noun its empty
+    # line uses, so it says what was actually filtered to.
     _TASK_TYPE_LABELS = {
         "": "tasks",
+        "tasks": "tasks",
         "todo": "tasks to do",
         "review": "tasks to review",
         "verify": "tasks to verify",
         "close": "tasks to close",
         "overdue": "overdue tasks",
     }
-    TASK_TYPE_OPTIONS = (
+    _REQUEST_TYPE_LABELS = {
+        "": "requests",
+        "requests": "requests",
+        "join_requests": "join requests",
+        "invitations": "invitations",
+    }
+    # What the Type dropdown offers, in order: each group, then its slices.
+    TYPE_OPTIONS = (
         ("", "All"),
+        ("tasks", "Tasks"),
         ("todo", "To Do"),
         ("review", "To Review"),
         ("verify", "To Verify"),
         ("close", "To Close"),
         ("overdue", "Overdue"),
-    )
-    _REQUEST_TYPE_LABELS = {
-        "": "requests",
-        "join_requests": "join requests",
-        "invitations": "invitations",
-    }
-    REQUEST_TYPE_OPTIONS = (
-        ("", "All"),
+        ("requests", "Requests"),
         ("join_requests", "Join Requests"),
         ("invitations", "Invitations"),
     )
+    _TYPES = tuple(value for value, _label in TYPE_OPTIONS)
     # Both sorts key off the date each row already shows -- a task's
     # deadline, a request's age -- so the order always matches what is on
     # screen. A task with no deadline has nothing to compare, so it sorts
     # last either way rather than leading the "oldest" list.
     #
-    # "oldest" is the default: these lists are capped at a handful of rows,
-    # and newest-first pushes the overdue and the imminent off the end --
-    # exactly the rows the dashboard exists to surface.
+    # "oldest" is the default: each group shows only its first few rows
+    # until "Show all", and newest-first pushes the overdue and the imminent
+    # out of them -- exactly the rows the dashboard exists to surface.
     SORT_OPTIONS = (
         ("oldest", "Date (oldest first)", "Oldest"),
         ("newest", "Date (newest first)", "Newest"),
@@ -188,6 +190,19 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     def _choice(self, param, allowed, default=""):
         value = self.request.GET.get(param, default)
         return value if value in allowed else default
+
+    def _url_with(self, **changes):
+        """This page's URL with ``changes`` applied to its query string --
+        a value of None drops the parameter -- keeping every other control
+        as it is."""
+        params = self.request.GET.copy()
+        for key, value in changes.items():
+            if value is None:
+                params.pop(key, None)
+            else:
+                params[key] = value
+        query = params.urlencode()
+        return f"{self.request.path}?{query}" if query else self.request.path
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -201,41 +216,40 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         from apps.tasks.models import DashboardHiddenTask, Task, TaskLog, TaskQuerySet
         from apps.notifications.models import Notification
 
-        # --- List controls ------------------------------------------------
-        current_type = self._choice("type", self._TASK_TYPE_LABELS)
+        # --- "Active tasks and requests" controls --------------------------
+        current_type = self._choice("type", self._TYPES)
         current_sort = self._choice("sort", self._SORTS, "oldest")
-        current_rtype = self._choice("rtype", self._REQUEST_TYPE_LABELS)
-        current_rsort = self._choice("rsort", self._SORTS, "oldest")
         show_hidden = self.request.GET.get("hidden") == "1"
+        all_tasks = self.request.GET.get("all_tasks") == "1"
+        all_requests = self.request.GET.get("all_requests") == "1"
+        shows_tasks = current_type in self._TASK_TYPE_LABELS
+        # The hidden view lists hidden tasks alone: no request is hidden.
+        shows_requests = current_type in self._REQUEST_TYPE_LABELS and not show_hidden
         context.update(
             current_type=current_type,
             current_sort=current_sort,
-            current_rtype=current_rtype,
-            current_rsort=current_rsort,
             show_hidden=show_hidden,
-            task_type_options=self.TASK_TYPE_OPTIONS,
-            request_type_options=self.REQUEST_TYPE_OPTIONS,
+            all_tasks=all_tasks,
+            all_requests=all_requests,
+            shows_tasks=shows_tasks,
+            shows_requests=shows_requests,
+            type_options=self.TYPE_OPTIONS,
             sort_options=self.SORT_OPTIONS,
-            # The Type buttons show the choice they are on, or just "Type".
-            task_type_button_label=(
-                dict(self.TASK_TYPE_OPTIONS)[current_type] if current_type else "Type"
-            ),
-            request_type_button_label=(
-                dict(self.REQUEST_TYPE_OPTIONS)[current_rtype] if current_rtype else "Type"
+            # The Type button shows the choice it is on, or just "Type".
+            type_button_label=(
+                dict(self.TYPE_OPTIONS)[current_type] if current_type else "Type"
             ),
             current_sort_short=next(s for v, _l, s in self.SORT_OPTIONS if v == current_sort),
-            current_rsort_short=next(s for v, _l, s in self.SORT_OPTIONS if v == current_rsort),
-            active_tasks_label=self._TASK_TYPE_LABELS[current_type],
-            incoming_requests_label=self._REQUEST_TYPE_LABELS[current_rtype],
-        )
-        # Into and out of the task list's "Show hidden" view, keeping every
-        # other control as it is.
-        params = self.request.GET.copy()
-        params["hidden"] = "1"
-        context["show_hidden_url"] = f"{self.request.path}?{params.urlencode()}"
-        params.pop("hidden")
-        context["hide_hidden_url"] = (
-            f"{self.request.path}?{params.urlencode()}" if params else self.request.path
+            active_tasks_label=self._TASK_TYPE_LABELS.get(current_type, "tasks"),
+            incoming_requests_label=self._REQUEST_TYPE_LABELS.get(current_type, "requests"),
+            # Into and out of the hidden-tasks view, and each group's Show
+            # all / Show less, each keeping every other control as it is.
+            show_hidden_url=self._url_with(hidden="1"),
+            hide_hidden_url=self._url_with(hidden=None),
+            show_all_tasks_url=self._url_with(all_tasks="1"),
+            show_fewer_tasks_url=self._url_with(all_tasks=None),
+            show_all_requests_url=self._url_with(all_requests="1"),
+            show_fewer_requests_url=self._url_with(all_requests=None),
         )
 
         # --- Privilege map -------------------------------------------------
@@ -359,7 +373,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             "overdue": Q(my_deadline__lt=now),
         }
         matching_tasks_qs = active_tasks_qs
-        if current_type:
+        if current_type in type_filters:
             matching_tasks_qs = matching_tasks_qs.filter(type_filters[current_type])
 
         # The list shows the tasks the user has not hidden, or, in its
@@ -376,12 +390,23 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         else:
             task_order = (F("my_deadline").asc(nulls_last=True), "created_at", "id")
 
-        context["active_tasks"] = list(
-            listed_tasks_qs.select_related("project", "container")
-            .prefetch_related("assigned_members")
-            .order_by(*task_order)[: self.ACTIVE_TASK_LIMIT]
-        )
-        context["active_tasks_match_count"] = listed_tasks_qs.count()
+        if not shows_tasks:
+            context["active_tasks"] = []
+            context["active_tasks_match_count"] = 0
+            context["hidden_task_count"] = 0
+        else:
+            context["active_tasks_match_count"] = listed_tasks_qs.count()
+            context["has_more_tasks"] = (
+                context["active_tasks_match_count"] > self.ACTIVE_TASK_LIMIT
+            )
+            listed_tasks_qs = (
+                listed_tasks_qs.select_related("project", "container")
+                .prefetch_related("assigned_members")
+                .order_by(*task_order)
+            )
+            if not all_tasks:
+                listed_tasks_qs = listed_tasks_qs[: self.ACTIVE_TASK_LIMIT]
+            context["active_tasks"] = list(listed_tasks_qs)
 
         # --- Pending approvals (PM only) -----------------------------------
         if pm_project_ids:
@@ -433,19 +458,24 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         ] + [{"kind": "invitation", "obj": inv} for inv in invitation_requests]
         incoming_requests.sort(
             key=lambda item: item["obj"].created_at,
-            reverse=current_rsort == "newest",
+            reverse=current_sort == "newest",
         )
         context["incoming_request_count"] = len(incoming_requests)
 
-        if current_rtype == "join_requests":
+        if current_type == "join_requests":
             matching_requests = [i for i in incoming_requests if i["kind"] == "join_request"]
-        elif current_rtype == "invitations":
+        elif current_type == "invitations":
             matching_requests = [i for i in incoming_requests if i["kind"] == "invitation"]
         else:
             matching_requests = incoming_requests
 
+        if not shows_requests:
+            matching_requests = []
         context["incoming_request_match_count"] = len(matching_requests)
-        context["incoming_requests"] = matching_requests[: self.REQUEST_LIMIT]
+        context["has_more_requests"] = len(matching_requests) > self.REQUEST_LIMIT
+        context["incoming_requests"] = (
+            matching_requests if all_requests else matching_requests[: self.REQUEST_LIMIT]
+        )
 
         # --- Notifications -------------------------------------------------
         context["recent_notifications"] = list(

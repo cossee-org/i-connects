@@ -1,9 +1,10 @@
 {% load task_tags %}
 {% comment %}
-The dashboard's Active tasks list -- every open task with something
-waiting on the current user, ordered by the list's Sort control. Capped
-at DashboardView.ACTIVE_TASK_LIMIT; the Tasks page carries the full,
-filterable list.
+The active-task rows of the dashboard's "Active tasks and requests" list
+-- every open task with something waiting on the current user, ordered by
+the section's Sort control. The first DashboardView.ACTIVE_TASK_LIMIT
+show, then a "Show all" that lists the rest here, on the dashboard
+(all_tasks=1), and "Show less" to fold them away again.
 
 Each row is one link to the task, with the task's name, then a text-xs
 meta line of dot-separated context with the date last behind a clock, and
@@ -13,25 +14,26 @@ To Do, To Review, To Verify, To Close (DashboardView spells out each
 rule). The pills say where the task stands; acting on it happens on the
 task itself.
 
-Rows share their shape with the request rows in dashboard_requests.html.
-Keep the two partials in step.
+Rows share their shape with the request rows in dashboard_requests.html
+so the two read as one list. Keep the two partials in step.
+
+The section's heading lives in dashboard.html, so this group labels
+itself for screen readers through the list's aria-label rather than a
+heading of its own.
 
 Each row has a Hide button (Unhide in the "Show hidden" view). It sits
 beside the row's link, not inside it -- a button inside a link is invalid
 and leaves keyboard and screen-reader users with one control doing two
 things -- and is placed over the card's right edge. On a device that can
 hover it shows while the row is hovered or focused; on a touch screen it
-is always there. It posts through HTMX and swaps in the whole tasks
-section from the page the post redirects to, so the rows, the "All N"
-link and the hidden line all come back current; without JavaScript it is
-a plain form post.
+is always there. It posts through HTMX and swaps in the whole section
+from the page the post redirects to, so the rows, Show all and the
+hidden line all come back current; without JavaScript it is a plain form
+post.
 {% endcomment %}
 
 {% if active_tasks %}
-  <div id="dashboard-tasks-list" tabindex="0" role="group"
-       aria-label="{% if show_hidden %}Hidden tasks{% else %}Active tasks{% endif %}"
-       class="flex flex-col gap-2 max-h-96 overflow-y-auto pr-2">
-    <ul aria-label="{% if show_hidden %}Hidden tasks{% else %}Active tasks{% endif %}" class="flex flex-col gap-2 list-none p-0 m-0">
+  <ul aria-label="{% if show_hidden %}Hidden tasks{% else %}Active tasks{% endif %}" id="dashboard-active-tasks" class="flex flex-col gap-2 list-none p-0 m-0">
       {% for task in active_tasks %}
         <li class="relative group">
           <a href="{% url 'tasks:detail' project_pk=task.project_id pk=task.pk %}"
@@ -76,11 +78,11 @@ a plain form post.
                 priority.
 
                 Icon alone: the wording moves to the tooltip and to an
-                aria-label. tooltip_left, because this list is a scroll
-                box -- its computed overflow-x is auto, and a bubble
-                centred under a flag this close to the right edge pushed
-                scrollWidth 15px past clientWidth. Hung off the flag's
-                left it opens across the row's own width instead.
+                aria-label. tooltip_left, because the flag sits close to
+                the row's right edge, where a bubble centred under it
+                could run past the edge of the page on a narrow screen.
+                Hung off the flag's left it opens across the row's own
+                width instead.
                 {% endcomment %}
                 {% include "_components/priority_flag.html" with icon_only=True tooltip=True tooltip_left=True %}
               {% endif %}
@@ -106,7 +108,7 @@ a plain form post.
           {% endif %}
           <form method="post" action="{{ visibility_url }}"
                 hx-post="{{ visibility_url }}"
-                hx-target="#dashboard-tasks" hx-select="#dashboard-tasks" hx-swap="outerHTML"
+                hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML"
                 class="absolute top-1.5 right-1.5">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ request.get_full_path }}">
@@ -136,44 +138,53 @@ a plain form post.
           </form>
         </li>
       {% endfor %}
-    </ul>
-  </div>
-  {% if active_tasks_match_count > active_tasks|length %}
-    <a href="{% url 'tasks:my_list' %}"
-       class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
-      All {{ active_tasks_match_count }} {% if show_hidden %}hidden {% endif %}{{ active_tasks_label }}
-      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-           stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M17.25 8.25 21 12m0 0-3.75 3.75M21 12H3" />
-      </svg>
-    </a>
+  </ul>
+  {% if has_more_tasks %}
+    {% comment %}
+    Show all lists the rest of the tasks right here; the Tasks card above
+    is the way to the Tasks page. Focus goes to the first row it reveals,
+    and from Show less back to this control. The hidden words tell this
+    Show all from the requests' one.
+    {% endcomment %}
+    {% if all_tasks %}
+      <a id="dashboard-tasks-toggle" href="{{ show_fewer_tasks_url }}"
+         hx-get="{{ show_fewer_tasks_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
+         data-focus-after="#dashboard-tasks-toggle"
+         class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
+        Show less<span class="sr-only"> tasks</span>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+             stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
+        </svg>
+      </a>
+    {% else %}
+      <a id="dashboard-tasks-toggle" href="{{ show_all_tasks_url }}"
+         hx-get="{{ show_all_tasks_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
+         data-focus-after="#dashboard-active-tasks > li:nth-child({{ view.ACTIVE_TASK_LIMIT|add:1 }}) > a"
+         class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
+        Show all<span class="sr-only"> tasks</span>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+             stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+        </svg>
+      </a>
+    {% endif %}
   {% endif %}
 {% elif show_hidden %}
   <p class="text-sm text-brand-text/60 px-1">No hidden {{ active_tasks_label }}.</p>
-{% elif current_type or hidden_task_count %}
-  {# One muted line, not a full panel: the list was narrowed or tidied, not empty. #}
-  <p class="text-sm text-brand-text/60 px-1">No {{ active_tasks_label }} right now.</p>
 {% else %}
-  {% include "_components/empty_state.html" with title="Nothing waiting on you" body="Tasks to do, to review, to verify or to close will appear here." %}
+  {# One muted line, not a full panel: the other group's rows sit right below. #}
+  <p class="text-sm text-brand-text/60 px-1">No {{ active_tasks_label }} right now.</p>
 {% endif %}
 
 {% comment %}
-The way into and out of the hidden tasks. Its count follows the Type
-filter, so it promises exactly what the link opens.
+The way to the hidden tasks (dashboard.html has the way back). Its count
+follows the Type filter, so it promises exactly what the link opens.
 {% endcomment %}
-{% if show_hidden %}
-  <a href="{{ hide_hidden_url }}"
-     class="inline-flex items-center gap-1 self-start text-xs text-brand-text/60 hover:text-brand-navy">
-    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-         stroke-width="2.2" stroke="currentColor" class="w-3 h-3" aria-hidden="true">
-      <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
-    </svg>
-    Back to active tasks
-  </a>
-{% elif hidden_task_count %}
+{% if hidden_task_count and not show_hidden %}
   <p class="self-start text-xs text-brand-text/60 px-1">
     {{ hidden_task_count }} hidden
     <span aria-hidden="true">&middot;</span>
-    <a href="{{ show_hidden_url }}" class="text-brand-navy hover:text-brand-coral underline-offset-2 hover:underline">Show<span class="sr-only"> hidden tasks</span></a>
+    <a href="{{ show_hidden_url }}" class="text-brand-navy hover:text-brand-coral underline-offset-2 hover:underline">Show hidden<span class="sr-only"> tasks</span></a>
   </p>
 {% endif %}

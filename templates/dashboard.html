@@ -66,106 +66,85 @@
   </div>
 
   {% comment %}
-  Everything waiting on the user, in two lists side by side: their active
-  tasks, and in a narrower column on the right the requests they can act
-  on. On a narrow screen the requests stack below the tasks. A preview of
-  each; the Tasks and Requests pages carry the full, filterable lists.
+  Everything waiting on the user, under one heading -- their active tasks
+  followed by the requests they can act on, in one column.
 
-  Each list has its own heading, its own Type / Sort controls (type/sort
-  for tasks, rtype/rsort for requests -- each form carries the other's
-  values along, so narrowing one list leaves the other as it was) and its
-  own scroll box. tabindex makes a scroll box reachable by keyboard, which
-  a scrollable region needs whenever its content overflows.
-
-  Hiding or unhiding a task swaps the tasks section in place (see
-  dashboard_active_tasks.html); focus then goes to its heading, as the
-  button that had it is gone.
+  Each group shows its first few rows and a "Show all" that lists the rest
+  right here, on the page itself rather than in a scroll box (the Tasks and
+  Requests cards above are the way to those pages). Show all / Show less, and a task's Hide / Unhide, swap this
+  section in place through HTMX, with a plain link or form post without
+  JavaScript. The wrapper outside the swap then puts focus where the
+  control that had it asked (data-focus-after) -- the first row it
+  revealed, or the Show all it collapsed back to -- else on the heading,
+  as that control is gone.
   {% endcomment %}
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start"
-       hx-on::after-settle="if (event.target.closest && event.target.closest('#dashboard-tasks')) { document.getElementById('dashboard-tasks-heading')?.focus(); }">
+  <div hx-on::after-settle="
+         const src = event.detail.requestConfig && event.detail.requestConfig.elt;
+         if (!document.getElementById('dashboard-open-work').contains(event.target)) return;
+         const sel = src && src.dataset && src.dataset.focusAfter;
+         const el = (sel && document.querySelector(sel)) || document.getElementById('dashboard-open-work-heading');
+         el.focus();">
+  <section id="dashboard-open-work" aria-labelledby="dashboard-open-work-heading" class="flex flex-col gap-3">
+    <div class="flex items-center gap-3 flex-wrap">
+      {# Small-uppercase grey, the app's label treatment for a heading over a #}
+      {# list (the Kanban column heads, the task pane's section heads). Still an #}
+      {# <h2>: this labels a real section, only its type has changed. #}
+      <h2 id="dashboard-open-work-heading" tabindex="-1"
+          class="text-sm font-semibold uppercase tracking-wide text-brand-text/70 focus:outline-none">
+        {% if show_hidden %}Hidden tasks{% else %}Active tasks and requests{% endif %}
+      </h2>
 
-    <section id="dashboard-tasks" aria-labelledby="dashboard-tasks-heading"
-             class="lg:col-span-2 flex flex-col gap-3 min-w-0">
-      <div class="flex items-center gap-3 flex-wrap">
-        {# Small-uppercase grey, the app's label treatment for a heading over a #}
-        {# list (the Kanban column heads, the task pane's section heads). #}
-        <h2 id="dashboard-tasks-heading" tabindex="-1"
-            class="text-sm font-semibold uppercase tracking-wide text-brand-text/70 focus:outline-none">
-          {% if show_hidden %}Hidden tasks{% else %}Active tasks{% endif %}
-        </h2>
+      <form method="get" id="filter-form-open-work" class="ml-auto flex items-center gap-2">
+        <input type="hidden" name="type" id="type-input-open-work" value="{{ current_type }}">
+        <input type="hidden" name="sort" id="sort-input-open-work" value="{{ current_sort }}">
+        {% if show_hidden %}<input type="hidden" name="hidden" value="1">{% endif %}
 
-        <form method="get" id="filter-form-tasks" class="ml-auto flex items-center gap-2">
-          <input type="hidden" name="type" id="type-input-tasks" value="{{ current_type }}">
-          <input type="hidden" name="sort" id="sort-input-tasks" value="{{ current_sort }}">
-          <input type="hidden" name="rtype" value="{{ current_rtype }}">
-          <input type="hidden" name="rsort" value="{{ current_rsort }}">
-          {% if show_hidden %}<input type="hidden" name="hidden" value="1">{% endif %}
+        {% include "projects/partials/dashboard_filter_dropdown.html" with input_id="type-input-open-work" form_id="filter-form-open-work" options=type_options current=current_type button_label=type_button_label aria_label="" menu_width="w-36" %}
+        {% with sort_aria="Sort: "|add:current_sort_short %}
+          {% include "projects/partials/dashboard_filter_dropdown.html" with input_id="sort-input-open-work" form_id="filter-form-open-work" options=sort_options current=current_sort button_label="Sort" aria_label=sort_aria menu_width="w-40" %}
+        {% endwith %}
 
-          {% include "projects/partials/dashboard_filter_dropdown.html" with input_id="type-input-tasks" form_id="filter-form-tasks" options=task_type_options current=current_type button_label=task_type_button_label aria_label="" menu_width="w-32" %}
-          {% with sort_aria="Sort: "|add:current_sort_short %}
-            {% include "projects/partials/dashboard_filter_dropdown.html" with input_id="sort-input-tasks" form_id="filter-form-tasks" options=sort_options current=current_sort button_label="Sort" aria_label=sort_aria menu_width="w-40" %}
-          {% endwith %}
+        <noscript>
+          <label class="sr-only" for="type-select-open-work">Show</label>
+          <select id="type-select-open-work" name="type">
+            {% for value, label in type_options %}
+              <option value="{{ value }}" {% if value == current_type %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <label class="sr-only" for="sort-select-open-work">Sort by</label>
+          <select id="sort-select-open-work" name="sort">
+            {% for value, label, short in sort_options %}
+              <option value="{{ value }}" {% if value == current_sort %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn btn-xs">Apply</button>
+        </noscript>
+      </form>
+    </div>
 
-          <noscript>
-            <label class="sr-only" for="type-select-tasks">Show</label>
-            <select id="type-select-tasks" name="type">
-              {% for value, label in task_type_options %}
-                <option value="{{ value }}" {% if value == current_type %}selected{% endif %}>{{ label }}</option>
-              {% endfor %}
-            </select>
-            <label class="sr-only" for="sort-select-tasks">Sort by</label>
-            <select id="sort-select-tasks" name="sort">
-              {% for value, label, short in sort_options %}
-                <option value="{{ value }}" {% if value == current_sort %}selected{% endif %}>{{ label }}</option>
-              {% endfor %}
-            </select>
-            <button type="submit" class="btn btn-xs">Apply</button>
-          </noscript>
-        </form>
+    {% if active_tasks or incoming_requests or current_type or show_hidden or hidden_task_count %}
+      <div class="flex flex-col gap-3">
+        {% if shows_tasks %}
+          {% include "projects/partials/dashboard_active_tasks.html" %}
+        {% endif %}
+        {% if shows_requests %}
+          {% include "projects/partials/dashboard_requests.html" %}
+        {% endif %}
       </div>
-
-      {% include "projects/partials/dashboard_active_tasks.html" %}
-    </section>
-
-    <section id="dashboard-requests" aria-labelledby="dashboard-requests-heading"
-             class="flex flex-col gap-3 min-w-0">
-      <div class="flex items-center gap-3 flex-wrap">
-        <h2 id="dashboard-requests-heading"
-            class="text-sm font-semibold uppercase tracking-wide text-brand-text/70">Requests</h2>
-
-        <form method="get" id="filter-form-requests" class="ml-auto flex items-center gap-2">
-          <input type="hidden" name="rtype" id="type-input-requests" value="{{ current_rtype }}">
-          <input type="hidden" name="rsort" id="sort-input-requests" value="{{ current_rsort }}">
-          <input type="hidden" name="type" value="{{ current_type }}">
-          <input type="hidden" name="sort" value="{{ current_sort }}">
-          {% if show_hidden %}<input type="hidden" name="hidden" value="1">{% endif %}
-
-          {% include "projects/partials/dashboard_filter_dropdown.html" with input_id="type-input-requests" form_id="filter-form-requests" options=request_type_options current=current_rtype button_label=request_type_button_label aria_label="" menu_width="w-36" %}
-          {% with sort_aria="Sort: "|add:current_rsort_short %}
-            {% include "projects/partials/dashboard_filter_dropdown.html" with input_id="sort-input-requests" form_id="filter-form-requests" options=sort_options current=current_rsort button_label="Sort" aria_label=sort_aria menu_width="w-40" %}
-          {% endwith %}
-
-          <noscript>
-            <label class="sr-only" for="type-select-requests">Show</label>
-            <select id="type-select-requests" name="rtype">
-              {% for value, label in request_type_options %}
-                <option value="{{ value }}" {% if value == current_rtype %}selected{% endif %}>{{ label }}</option>
-              {% endfor %}
-            </select>
-            <label class="sr-only" for="sort-select-requests">Sort by</label>
-            <select id="sort-select-requests" name="rsort">
-              {% for value, label, short in sort_options %}
-                <option value="{{ value }}" {% if value == current_rsort %}selected{% endif %}>{{ label }}</option>
-              {% endfor %}
-            </select>
-            <button type="submit" class="btn btn-xs">Apply</button>
-          </noscript>
-        </form>
-      </div>
-
-      {% include "projects/partials/dashboard_requests.html" %}
-    </section>
-
+      {% if show_hidden %}
+        <a href="{{ hide_hidden_url }}"
+           class="inline-flex items-center gap-1 self-start text-xs text-brand-text/60 hover:text-brand-navy">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="2.2" stroke="currentColor" class="w-3 h-3" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
+          </svg>
+          Back to active tasks and requests
+        </a>
+      {% endif %}
+    {% else %}
+      {% include "_components/empty_state.html" with title="Nothing waiting on you" body="Tasks to do, to review, to verify or to close, join requests to the projects you lead, and invitations you've received will all appear here." %}
+    {% endif %}
+  </section>
   </div>
 
 </div>{# end main content #}
