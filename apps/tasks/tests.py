@@ -6397,8 +6397,8 @@ def test_my_tasks_info_popover_explains_each_tab(client, user):
 @pytest.mark.django_db
 def test_my_tasks_cards_carry_a_pill_for_each_status(client, user, other_user):
     """A Tasks page card shows a pill for each thing its task waits on the
-    user for -- To Do and To Close among them -- and none on a task that
-    waits on others."""
+    user for -- To Do and To Close among them -- and Waiting for Others on
+    an open task waiting on none of them."""
     from apps.tasks.services import mark_own_done, verify_part
 
     project, ready, lead, contrib = _lead_only_task(user, other_user)
@@ -6428,7 +6428,7 @@ def test_my_tasks_cards_carry_a_pill_for_each_status(client, user, other_user):
     pills = lambda name: re.findall(r'rounded-full[^"]*">([^<]+)</span>', card(name))
     assert pills("Mine to do") == ["To Do"]
     assert pills("Verify me") == ["To Close"]
-    assert pills("Waiting on others") == []
+    assert pills("Waiting on others") == ["Waiting for Others"]
 
 
 @pytest.mark.django_db

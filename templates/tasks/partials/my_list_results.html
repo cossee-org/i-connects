@@ -27,7 +27,8 @@
         </div>
 
         <div class="shrink-0 flex flex-col items-end gap-1 pt-0.5">
-          {# A pill for each thing the task waits on the user for, in the tabs' order. #}
+          {# A pill for each thing the task waits on the user for, in the tabs' order -- #}
+          {# or, on an open task waiting on none of them, Waiting for Others (its tab). #}
           {% if task.has_to_do or task.has_to_review or task.has_to_verify or task.has_to_close %}
             <div class="flex items-center gap-1.5 flex-wrap justify-end">
               {% if task.has_to_do %}
@@ -43,6 +44,8 @@
                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-success/10 text-green-700">To Close</span>
               {% endif %}
             </div>
+          {% elif task.status != 'COMPLETED' %}
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-amber-50 text-amber-700">Waiting for Others</span>
           {% endif %}
           {% if task.is_assigned and task.status == 'COMPLETED' and task.user_log_status != 'COMPLETED' %}
             <span class="text-[11px] text-brand-text/50 italic whitespace-nowrap">Closed without your mark</span>
