@@ -179,6 +179,9 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         ("invitations", "Invitations"),
     )
     _TYPES = tuple(value for value, _label in TYPE_OPTIONS)
+    # Divider lines in the open Type menu, above these options: All stands
+    # alone, then the task options, then the request options.
+    TYPE_SEPARATORS_BEFORE = ("tasks", "requests")
     # Both sorts key off the date each row already shows -- a task's
     # deadline, a request's date of arrival -- so tasks and requests fall
     # into one order that always matches what is on screen. A task with no
@@ -235,6 +238,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             current_sort=current_sort,
             show_all=show_all,
             type_options=self.TYPE_OPTIONS,
+            type_separators_before=self.TYPE_SEPARATORS_BEFORE,
             sort_options=self.SORT_OPTIONS,
             # The Type button shows the choice it is on, or just "Type".
             type_button_label=(

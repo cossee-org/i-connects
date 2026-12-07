@@ -11,6 +11,9 @@ row. Choosing an option writes it into the form's hidden input and submits.
   aria_label    optional: the button's accessible name, where the visible
                 text leaves out the choice it is on (Sort -- A11Y_GUIDE #6)
   menu_width    Tailwind width class for the open menu
+  separators_before  optional: the values a divider line goes above in the
+                open menu (the Type menu's: All, then the task options,
+                then the request options)
 
 The menu's options are rendered here rather than built in Alpine, so the
 labels live in DashboardView alone.
@@ -37,6 +40,9 @@ labels live in DashboardView alone.
        x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
        class="absolute right-0 mt-1 {{ menu_width|default:'w-36' }} bg-white rounded-lg shadow-lg border border-gray-100 py-1 z-30">
     {% for opt in options %}
+      {% if opt.0 in separators_before %}
+        <div role="separator" class="my-1 border-t border-gray-100"></div>
+      {% endif %}
       <button type="button" @click="pick('{{ opt.0 }}')"
               class="w-full text-left px-3 py-1.5 text-xs text-gray-900 hover:bg-gray-50 transition-colors whitespace-nowrap {% if opt.0 == current %}font-semibold bg-gray-50{% else %}font-normal{% endif %}">{{ opt.1 }}</button>
     {% endfor %}

@@ -99,7 +99,7 @@
         <input type="hidden" name="type" id="type-input-open-work" value="{{ current_type }}">
         <input type="hidden" name="sort" id="sort-input-open-work" value="{{ current_sort }}">
 
-        {% include "projects/partials/dashboard_filter_dropdown.html" with input_id="type-input-open-work" form_id="filter-form-open-work" options=type_options current=current_type button_label=type_button_label aria_label="" menu_width="w-36" %}
+        {% include "projects/partials/dashboard_filter_dropdown.html" with input_id="type-input-open-work" form_id="filter-form-open-work" options=type_options current=current_type button_label=type_button_label aria_label="" menu_width="w-36" separators_before=type_separators_before %}
         {% with sort_aria="Sort: "|add:current_sort_short %}
           {% include "projects/partials/dashboard_filter_dropdown.html" with input_id="sort-input-open-work" form_id="filter-form-open-work" options=sort_options current=current_sort button_label="Sort" aria_label=sort_aria menu_width="w-40" %}
         {% endwith %}

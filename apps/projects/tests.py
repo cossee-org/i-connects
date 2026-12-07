@@ -1516,6 +1516,29 @@ def test_dashboard_sort_runs_requests_by_age_in_both_directions(client, user, ot
 
 
 @pytest.mark.django_db
+def test_dashboard_type_menu_separates_tasks_from_requests(client, user):
+    """The Type menu has a divider under All and another between the task
+    options and the request options; the Sort menu has none."""
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    start = content.index('id="filter-form-open-work"')
+    form = content[start : content.index("</form>", start)]
+    # The two menus in order, a divider as "|", each option as its value.
+    items = [
+        "|" if separator else value
+        for separator, value in re.findall(
+            r"""(role="separator")|pick\('([^']*)'\)""", form
+        )
+    ]
+    sort_start = items.index("oldest")
+    assert items[:sort_start] == [
+        "", "|", "tasks", "todo", "review", "verify", "close", "overdue",
+        "|", "requests", "join_requests", "invitations",
+    ]
+    assert "|" not in items[sort_start:]
+
+
+@pytest.mark.django_db
 def test_dashboard_ignores_unknown_filter_and_sort_values(client, user):
     """A hand-edited query string falls back to the defaults rather than
     erroring or dropping the list."""
