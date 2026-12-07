@@ -845,7 +845,10 @@ class ProjectDetailView(DetailView):
     """Project overview page.
 
     Public projects are visible to anyone. Private projects require the
-    viewer to be a member.
+    viewer to be a member -- or to hold an outstanding invitation to it:
+    an invitation opens on this page, so the person invited can see what
+    they are being asked to join (the non-member Overview: About and
+    Contributors) before they accept or decline it.
     """
 
     model = Project
@@ -860,7 +863,13 @@ class ProjectDetailView(DetailView):
             is_member = ProjectPrivilege.objects.filter(
                 user=self.request.user, project=project
             ).exists()
-            if not is_member:
+            is_invited = (
+                not is_member
+                and Invitation.objects.addressed_to(self.request.user)
+                .filter(project=project)
+                .exists()
+            )
+            if not (is_member or is_invited):
                 raise PermissionDenied("This project is private.")
         return project
 
@@ -906,6 +915,8 @@ class ProjectDetailView(DetailView):
             context["pending_invitation"] = (
                 Invitation.objects.addressed_to(self.request.user)
                 .filter(project=project)
+                .prefetch_related("roles")
+                .order_by("-created_at")
                 .first()
             )
             if context["user_privilege"] == MemberPrivileges.PROJECT_MANAGER:
@@ -959,12 +970,17 @@ class ProjectDetailView(DetailView):
             context["summary"] = _project_summary(
                 project, context["today"], is_lead=context["is_project_manager"]
             )
-        else:
+        elif project.is_public:
             context["public_wiki_pages"] = list(
                 readable_pages.filter(show_on_overview=True).order_by(
                     "-updated_at", "-id"
                 )
             )
+        else:
+            # Someone invited to a private project sees its About and
+            # Contributors, not its wiki: the pages would not open for them
+            # until they join.
+            context["public_wiki_pages"] = []
         return context
 
 

@@ -1278,9 +1278,11 @@ def test_dashboard_request_list_merges_join_requests_and_invitations(client, use
         + f"?request={join_request.pk}"
         in content
     )
+    # An invitation opens the project's page, where it sits with the project.
+    assert f'href="{reverse("projects:detail", kwargs={"pk": invitation.project_id})}"' in content
     assert (
         reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code})
-        in content
+        not in content
     )
 
 
@@ -1767,8 +1769,12 @@ def test_dashboard_request_rows_are_links_without_a_review_button(client, user, 
     # A join request opens Contributors > Join requests with it on top, not
     # the review page itself: the Lead reviews it from there.
     list_url = reverse("projects:join_requests", kwargs={"pk": project.pk})
-    invite_url = reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code})
+    # An invitation opens the project's own page, not a confirmation page.
+    invite_url = reverse("projects:detail", kwargs={"pk": invited_to.pk})
     assert f'<a href="{list_url}?request={join_request.pk}"' in rows
+    assert reverse(
+        "projects:accept_or_decline", kwargs={"code": invitation.invitation_code}
+    ) not in rows
     assert reverse(
         "projects:review_join_request",
         kwargs={"pk": project.pk, "join_request_pk": join_request.pk},
@@ -1784,6 +1790,82 @@ def test_dashboard_request_rows_are_links_without_a_review_button(client, user, 
     for label in ("Join Request", "Invitation"):
         pill_start = rows.rindex("<span", 0, rows.index(f">{label}</span>"))
         assert "<svg" not in rows[pill_start : rows.index(f">{label}</span>")]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("is_public", [True, False])
+def test_project_page_shows_the_viewers_invitation(client, user, other_user, is_public):
+    """An invitation opens on the invited project's page: who invited the
+    viewer, as what and when, with Accept / Decline posting to the
+    invitation, above the project's About and Contributors. A private
+    project opens for the person invited to it."""
+    project = create_project_with_owner(
+        user=other_user,
+        form_data={
+            "name": "Invited Project",
+            "abstract": "What the invited project is about.",
+            "status": ProjectStatus.ACTIVE,
+            "is_public": is_public,
+        },
+    )
+    invitation = create_invitation(
+        project=project, email=user.email,
+        privilege=MemberPrivileges.PROJECT_MANAGER, added_by=other_user.name,
+    )
+
+    client.force_login(user)
+    response = client.get(reverse("projects:detail", kwargs={"pk": project.pk}))
+    content = response.content.decode()
+
+    assert response.status_code == 200
+    assert response.context["pending_invitation"] == invitation
+    banner = content[content.index('id="project-invitation"') : content.index("</section>", content.index('id="project-invitation"'))]
+    assert "You&rsquo;re invited" in banner
+    assert other_user.name in banner
+    assert "invited you to join this project as <strong>Lead</strong>" in banner
+    accept_url = reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code})
+    assert f'action="{accept_url}"' in banner
+    assert 'value="accept"' in banner and 'value="decline"' in banner
+    # The project's information is on the same page, under the invitation.
+    assert content.index('id="project-invitation"') < content.index("What the invited project is about.")
+    assert ">Contributors</h2>" in content
+    # No Request to join beside an invitation.
+    assert "Request to join\n  </button>" not in content
+    assert reverse("projects:request_to_join", kwargs={"pk": project.pk}) not in content
+
+    # Accepting from the page joins the project.
+    response = client.post(accept_url, {"action": "accept"})
+    assert response.status_code == 302
+    assert ProjectPrivilege.objects.filter(user=user, project=project).exists()
+
+
+@pytest.mark.django_db
+def test_private_project_page_stays_closed_to_the_uninvited(client, user, other_user):
+    project = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Closed", "status": ProjectStatus.ACTIVE, "is_public": False},
+    )
+    stranger = get_user_model().objects.create_user(
+        email="stranger@test.com", password="password123", name="Stranger"
+    )
+    create_invitation(
+        project=project, email=user.email,
+        privilege=MemberPrivileges.CONTRIBUTOR, added_by=other_user.name,
+    )
+    url = reverse("projects:detail", kwargs={"pk": project.pk})
+
+    client.force_login(stranger)
+    assert client.get(url).status_code == 403
+
+    # Once the invitation is declined, the private page closes again.
+    client.force_login(user)
+    assert client.get(url).status_code == 200
+    invitation = Invitation.objects.get(project=project)
+    client.post(
+        reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code}),
+        {"action": "decline"},
+    )
+    assert client.get(url).status_code == 403
 
 
 @pytest.mark.django_db

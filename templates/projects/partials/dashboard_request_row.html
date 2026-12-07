@@ -8,7 +8,9 @@ them. dashboard.html interleaves these with the task rows
 The row is one link to where the request is answered -- for a join
 request, the project's Join requests page (Contributors > Join requests)
 with this request brought to the top, where its Review button opens the
-approve / decline dialog; for an invitation, its accept-or-decline page --
+approve / decline dialog; for an invitation, the project's own page, where
+the invitation sits above the project's About and Contributors with its
+Accept and Decline (invitation_banner.html) --
 as a task row is one link to its task. Its sentence names who asked
 ("... requested to join your project." / "... invited you to join a
 project."), and the project's name sits under it, as a task card's does;
@@ -59,7 +61,7 @@ with the date behind a clock. Keep the two partials in step.
     {% endwith %}
   {% else %}
     {% with inv=item.obj %}
-      <a href="{% url 'projects:accept_or_decline' code=inv.invitation_code %}"
+      <a href="{% url 'projects:detail' pk=inv.project_id %}"
          class="brand-card px-3 py-2 hover:shadow-md transition flex items-start gap-3">
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
           <p class="text-sm leading-snug truncate">

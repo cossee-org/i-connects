@@ -317,7 +317,7 @@ const ch5 = [
   p("When someone invites you to a project, you hear about it in two places: by email, and on your i-CONNECTS Dashboard."),
   ...figure("05_invite_email", "The invitation email. The link opens the invitation in i-CONNECTS."),
   ...steps([
-    "Click the link in the email, or sign in and find the invitation under `Active tasks and requests` on your Dashboard (also under `Requests` in the sidebar). Click it to open it.",
+    "Click the link in the email, or sign in and find the invitation under `Active tasks and requests` on your Dashboard (also under `Requests` in the sidebar). Click it to open it. From the Dashboard it opens the project's own page, with the invitation at the top and the project's About and Contributors under it.",
   ]),
   ...figure("05_dashboard_invite", "An invitation waiting on the invitee's Dashboard."),
   ...steps([
