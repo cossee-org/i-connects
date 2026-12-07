@@ -2603,9 +2603,14 @@ def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
     submitted = '<p class="mt-1 text-xs text-brand-text/60">Submitted 2026-03-04</p>'
     assert html.index(heading) < html.index(submitted) < html.index("wants to join")
     assert html.count("2026-03-04") == 1
-    # Name, then email in brackets; the privilege in bold. No project name:
-    # the dialog opens over the project's own page.
-    assert f"<strong>{other_user.name}</strong> ({other_user.email})" in html
+    # Name, linked to the requester's profile, then email in brackets; the
+    # privilege in bold. No project name: the dialog opens over the
+    # project's own page.
+    profile = reverse("public_profile", kwargs={"pk": other_user.pk})
+    assert (
+        f'<a href="{profile}"\n       class="font-semibold text-brand-navy hover:text-brand-coral">'
+        f"{other_user.name}</a> ({other_user.email})"
+    ) in html
     assert "wants to join as <strong>Member</strong>." in html
     assert "Bird Song" not in html
     assert "Keen to help" in html
@@ -2642,7 +2647,9 @@ def test_review_join_request_modal_names_a_nameless_requester_once(client, user)
         ),
         headers={"hx-request": "true"},
     ).content.decode()
-    assert "<strong>noname@test.com</strong>" in html
+    profile = reverse("public_profile", kwargs={"pk": nameless.pk})
+    assert f'<a href="{profile}"' in html
+    assert ">noname@test.com</a>" in html
     assert html.count("noname@test.com") == 1
     assert "wants to join as <strong>Lead</strong>." in html
 

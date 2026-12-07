@@ -20,13 +20,14 @@
   </form>
   <h3 class="text-lg font-semibold text-brand-navy">Review join request</h3>
   <p class="mt-1 text-xs text-brand-text/60">Submitted {{ join_request.created_at|date:"Y-m-d" }}</p>
-  {# The email follows the name in brackets; a requester with no name shows the email alone, once. #}
+  {% comment %}
+    The email follows the name in brackets; a requester with no name shows
+    the email alone, once. The name opens the requester's profile, as it
+    does in the Join requests table behind the dialog.
+  {% endcomment %}
   <p class="mt-3 text-brand-text">
-    {% if join_request.user.name %}
-      <strong>{{ join_request.user.name }}</strong> ({{ join_request.user.email }})
-    {% else %}
-      <strong>{{ join_request.user.email }}</strong>
-    {% endif %}
+    <a href="{% url 'public_profile' pk=join_request.user.pk %}"
+       class="font-semibold text-brand-navy hover:text-brand-coral">{{ join_request.user.name|default:join_request.user.email }}</a>{% if join_request.user.name %} ({{ join_request.user.email }}){% endif %}
     wants to join as <strong>{{ join_request.get_requested_privilege_display }}</strong>.
   </p>
   {% if join_request.message %}
