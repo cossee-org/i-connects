@@ -1,0 +1,67 @@
+{% load task_tags %}
+{% comment %}
+The dashboard's "By project" section, under "Active tasks and requests":
+the same work grouped by project (DashboardView._project_groups), so each
+project shows what is next in it. A project with nothing active has no
+group.
+
+Each group is a native <details>, closed at first: its summary names the
+project and counts what waits there, with the next due date (red once
+past); opening it lists the project's rows -- the list's own task and
+request cards, the task cards without the project name the group already
+gives. <details> opens and closes without JavaScript and is announced as
+expandable by screen readers.
+
+The section sits outside #dashboard-open-work, so the list's Type, Sort
+and Show all (which swap only that section) leave the groups, and which of
+them are open, as they are.
+{% endcomment %}
+{% if project_groups %}
+  <section id="dashboard-by-project" aria-labelledby="dashboard-by-project-heading" class="flex flex-col gap-3">
+    <h2 id="dashboard-by-project-heading"
+        class="text-sm font-semibold uppercase tracking-wide text-brand-text/70">
+      By project
+    </h2>
+
+    <div class="flex flex-col gap-2">
+      {% for group in project_groups %}
+        <details class="dashboard-project-group brand-card group" data-project="{{ group.project.pk }}">
+          <summary class="flex items-center gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[inherit] hover:bg-brand-lighter/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-navy">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                 stroke-width="2.2" stroke="currentColor"
+                 class="w-3.5 h-3.5 shrink-0 text-brand-text/50 transition-transform group-open:rotate-90" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+            </svg>
+            <span class="flex-1 min-w-0 text-base font-semibold text-brand-navy leading-snug truncate">{{ group.project.name }}</span>
+
+            <span class="shrink-0 flex items-center gap-3 flex-wrap justify-end text-xs text-brand-text/60">
+              {% if group.next_deadline %}
+                <span class="inline-flex items-center gap-1 {% if group.next_deadline < now %}text-error font-medium{% endif %}">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                       stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m5-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+                  </svg>
+                  Next due {{ group.next_deadline|in_zone:group.next_deadline_tz|date:"M j, Y" }}
+                </span>
+              {% endif %}
+              <span class="whitespace-nowrap">
+                {% if group.task_count %}{{ group.task_count }} task{{ group.task_count|pluralize }}{% endif %}{% if group.task_count and group.request_count %} &middot; {% endif %}{% if group.request_count %}{{ group.request_count }} request{{ group.request_count|pluralize }}{% endif %}
+              </span>
+            </span>
+          </summary>
+
+          <ul aria-label="{{ group.project.name }}: active tasks and requests"
+              class="flex flex-col gap-2 list-none m-0 px-3 pb-3 pt-1">
+            {% for item in group.items %}
+              {% if item.kind == 'task' %}
+                {% include "projects/partials/dashboard_task_row.html" with task=item.obj hide_project=True %}
+              {% else %}
+                {% include "projects/partials/dashboard_request_row.html" %}
+              {% endif %}
+            {% endfor %}
+          </ul>
+        </details>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}

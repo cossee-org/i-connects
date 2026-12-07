@@ -1055,6 +1055,16 @@ def _task(project, member, name, **kwargs):
     )
 
 
+def _open_work_section(content):
+    """The dashboard's "Active tasks and requests" section alone, without
+    the "By project" groups under it -- which list every active task and
+    request whatever the list's Type, Sort or Show all -- so an assertion
+    about what the list leaves out is about the list."""
+    start = content.index('<section id="dashboard-open-work"')
+    end = content.find('id="dashboard-by-project"', start)
+    return content[start:] if end == -1 else content[start:end]
+
+
 def _active_task_rows(content):
     """The dashboard's active-task list, sliced out of the rendered page so
     an assertion about a row cannot be satisfied by the surrounding chrome."""
@@ -1089,7 +1099,7 @@ def test_dashboard_list_orders_by_deadline_and_caps(client, user):
 
     client.force_login(user)
     response = client.get(reverse("projects:dashboard"), {"sort": "oldest"})
-    content = response.content.decode()
+    content = _open_work_section(response.content.decode())
 
     assert response.status_code == 200
     assert 'id="dashboard-open-work-heading"' in content
@@ -1339,7 +1349,7 @@ def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_use
     assert other_user.name in both
 
     tasks_only = client.get(url, {"type": "tasks"})
-    content = tasks_only.content.decode()
+    content = _open_work_section(tasks_only.content.decode())
     assert "A task of mine" in content
     assert other_user.name not in content
     # Not the "no requests" line either -- they were filtered out, not absent.
@@ -1353,7 +1363,7 @@ def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_use
     assert to_do.context["incoming_request_match_count"] == 0
 
     requests_only = client.get(url, {"type": "requests"})
-    content = requests_only.content.decode()
+    content = _open_work_section(requests_only.content.decode())
     assert other_user.name in content
     assert "A task of mine" not in content
     assert "No tasks right now" not in content
@@ -1409,6 +1419,123 @@ def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_us
     content = client.get(url).content.decode()
     assert content.count("<ul aria-label=\"Active tasks and requests\"") == 1
     assert content.index("Overdue task") < content.index("Newcomer") < content.index("Upcoming task")
+
+
+def _project_groups_section(content):
+    """The dashboard's "By project" section, sliced out of the page."""
+    start = content.index('<section id="dashboard-by-project"')
+    return content[start : content.index("</section>", start)]
+
+
+@pytest.mark.django_db
+def test_dashboard_groups_active_work_by_project(client, user, other_user):
+    """Under the one list, the same tasks and requests are grouped by
+    project: each project with something active is a closed <details>
+    naming it, counting what waits there and its next due date, and
+    listing its rows next-first. A project with nothing active has no
+    group; projects run by their first row."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    now = timezone.now()
+    soon = create_project_with_owner(
+        user=user,
+        form_data={"name": "Due Soon Project", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    soon_member = ProjectMember.objects.filter(project=soon, users=user).first()
+    _task(soon, soon_member, "Later in soon", deadline=now + timedelta(days=9)).assigned_members.add(soon_member)
+    _task(soon, soon_member, "Late in soon", deadline=now - timedelta(days=1)).assigned_members.add(soon_member)
+    create_join_request(
+        project=soon, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+
+    later = create_project_with_owner(
+        user=user,
+        form_data={"name": "Far Off Project", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    later_member = ProjectMember.objects.filter(project=later, users=user).first()
+    _task(later, later_member, "Far task", deadline=now + timedelta(days=30)).assigned_members.add(later_member)
+
+    create_project_with_owner(
+        user=user,
+        form_data={"name": "Quiet Project", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+    groups = response.context["project_groups"]
+
+    assert [g["project"].name for g in groups] == ["Due Soon Project", "Far Off Project"]
+    first = groups[0]
+    assert [
+        i["obj"].name if i["kind"] == "task" else i["obj"].user.name for i in first["items"]
+    ] == ["Late in soon", other_user.name, "Later in soon"]
+    assert (first["task_count"], first["request_count"], first["overdue_count"]) == (2, 1, 1)
+    assert first["next_deadline"] == first["items"][0]["obj"].my_deadline
+
+    section = _project_groups_section(response.content.decode())
+    assert "Quiet Project" not in section
+    assert section.count("<details") == 2
+    assert "<details open" not in section
+    assert "2 tasks &middot; 1 request" in section
+    assert re.search(r"1 task\s*</span>", section)
+    # The next due date is red once past.
+    soon_summary = section[section.index("Due Soon Project") : section.index("</summary>")]
+    assert "Next due" in soon_summary and "text-error" in soon_summary
+    # Inside a group the task cards drop the project name the group gives.
+    soon_group = section[: section.index("Far Off Project")]
+    assert "Late in soon" in soon_group
+    assert '<p class="text-xs text-brand-text/60">Due Soon Project</p>' not in soon_group
+    assert '<p class="text-xs text-brand-text/60">Due Soon Project</p>' in _open_work_section(
+        response.content.decode()
+    )
+
+
+@pytest.mark.django_db
+def test_dashboard_project_groups_ignore_the_lists_controls(client, user, other_user):
+    """The groups always hold every active task and request: the list's
+    Type, Sort and Show all cap don't narrow them."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.projects.views import DashboardView
+
+    now = timezone.now()
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Busy", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    count = DashboardView.ITEM_LIMIT + 2
+    for i in range(count):
+        _task(project, member, f"Task {i}", deadline=now + timedelta(days=i + 1)).assigned_members.add(member)
+    create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+
+    client.force_login(user)
+    url = reverse("projects:dashboard")
+    for params in ({}, {"type": "requests"}, {"type": "overdue"}, {"sort": "newest"}):
+        response = client.get(url, params)
+        [group] = response.context["project_groups"]
+        assert (group["task_count"], group["request_count"]) == (count, 1)
+        assert len(group["items"]) == count + 1
+        section = _project_groups_section(response.content.decode())
+        assert f"Task {count - 1}" in section
+
+
+@pytest.mark.django_db
+def test_dashboard_has_no_project_groups_without_active_work(client, user):
+    create_project_with_owner(
+        user=user,
+        form_data={"name": "Idle", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+    assert response.context["project_groups"] == []
+    assert 'id="dashboard-by-project"' not in response.content.decode()
 
 
 @pytest.mark.django_db
@@ -1553,7 +1680,7 @@ def test_dashboard_overdue_type_keeps_only_tasks_past_their_deadline(client, use
 
     client.force_login(user)
     response = client.get(reverse("projects:dashboard"), {"type": "overdue"})
-    content = response.content.decode()
+    content = _open_work_section(response.content.decode())
 
     assert response.status_code == 200
     assert "Late task" in content
@@ -1590,7 +1717,7 @@ def test_dashboard_review_type_keeps_only_tasks_waiting_on_review(client, user):
 
     client.force_login(user)
     response = client.get(reverse("projects:dashboard"), {"type": "review"})
-    content = response.content.decode()
+    content = _open_work_section(response.content.decode())
 
     assert response.status_code == 200
     assert "Mine to review" in content
@@ -1626,13 +1753,13 @@ def test_dashboard_splits_requests_into_join_requests_and_invitations(client, us
     url = reverse("projects:dashboard")
 
     joins = client.get(url, {"type": "join_requests"})
-    content = joins.content.decode()
+    content = _open_work_section(joins.content.decode())
     assert other_user.name in content
     assert "Invited Here" not in content
     assert joins.context["incoming_request_match_count"] == 1
 
     invites = client.get(url, {"type": "invitations"})
-    content = invites.content.decode()
+    content = _open_work_section(invites.content.decode())
     assert "Invited Here" in content
     assert f"{other_user.name} requested to join" not in content
     assert invites.context["incoming_request_match_count"] == 1
