@@ -5989,7 +5989,7 @@ def test_my_tasks_page_has_a_tab_for_each_status(client, user):
     tabs = page[page.index('id="task-tabs"') : page.index('id="filter-form-tasks"')]
     labels = re.findall(r"</svg>\s*([A-Za-z ]+?)\s*<", tabs)
     assert labels == [
-        "All", "To Do", "To Review", "To Verify", "To Close", "Waiting for Others",
+        "All", "To Do", "To Review", "To Verify", "To Close", "Waiting",
     ]
     # The current tab is the active one, in the Requests page's style.
     active = tabs[tabs.index("brand-tab-active") - 600 : tabs.index("brand-tab-active")]
@@ -6397,7 +6397,7 @@ def test_my_tasks_info_popover_explains_each_tab(client, user):
 @pytest.mark.django_db
 def test_my_tasks_cards_carry_a_pill_for_each_status(client, user, other_user):
     """A Tasks page card shows a pill for each thing its task waits on the
-    user for -- To Do and To Close among them -- and Waiting for Others on
+    user for -- To Do and To Close among them -- and the Waiting pill on
     an open task waiting on none of them."""
     from apps.tasks.services import mark_own_done, verify_part
 
@@ -6428,7 +6428,7 @@ def test_my_tasks_cards_carry_a_pill_for_each_status(client, user, other_user):
     pills = lambda name: re.findall(r'rounded-full[^"]*">([^<]+)</span>', card(name))
     assert pills("Mine to do") == ["To Do"]
     assert pills("Verify me") == ["To Close"]
-    assert pills("Waiting on others") == ["Waiting for Others"]
+    assert pills("Waiting on others") == ["Waiting"]
 
 
 @pytest.mark.django_db
@@ -6484,7 +6484,7 @@ def test_sidebar_header_and_tabs_give_the_same_totals(
     TaskLog.objects.create(task=ready, assigned_to=contrib)
     verify_part(task_log=mark_own_done(task=ready, member=contrib), lead=lead)
     # The user's own part done and verified, a contributor's still open:
-    # nothing waits on the user -- Waiting for Others.
+    # nothing waits on the user -- Waiting.
     waiting = task("Waiting on others")
     waiting.assigned_members.add(lead, contrib)
     TaskLog.objects.create(task=waiting, assigned_to=lead)
