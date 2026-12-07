@@ -1,12 +1,12 @@
 {% comment %}
   The All tasks page's tabs — All, To Do, To Review, To Verify, To Close,
-  No Action Needed: one per status a task can be in for the user, so every
+  Waiting for Others: one per status a task can be in for the user, so every
   task on the list is under one — in the Requests page's brand-tab style.
   A tab sets the filter form's ``type`` and submits it, so the search and
   the other filters carry over and the list starts again from page one. Each tab carries its total of open tasks
   (views.MyTaskListView.task_tabs, from TaskQuerySet.my_list_counts) —
   All's is the header's and the sidebar's — whatever the search and
-  filters, which the results summary counts instead. No Action Needed's
+  filters, which the results summary counts instead. Waiting for Others'
   count is grey, not coral: nothing there waits on the user.
 {% endcomment %}
 <div id="task-tabs"
@@ -31,7 +31,7 @@
         {% elif tab.value == "close" %}
           <path stroke-linecap="round" stroke-linejoin="round"
                 d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
-        {% elif tab.value == "none" %}
+        {% elif tab.value == "waiting" %}
           <path stroke-linecap="round" stroke-linejoin="round"
                 d="M15 12H9m12 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
         {% else %}
@@ -41,7 +41,7 @@
       </svg>
       {{ tab.label }}
       {% if tab.count %}
-        <span class="text-[11px] font-semibold leading-none rounded-full px-1.5 py-0.5 min-w-[1.25rem] text-center {% if tab.value == "none" %}bg-gray-200 text-gray-700{% else %}bg-brand-coral text-white{% endif %}">{{ tab.count }}</span>
+        <span class="text-[11px] font-semibold leading-none rounded-full px-1.5 py-0.5 min-w-[1.25rem] text-center {% if tab.value == "waiting" %}bg-gray-200 text-gray-700{% else %}bg-brand-coral text-white{% endif %}">{{ tab.count }}</span>
       {% endif %}
     </button>
   {% endfor %}

@@ -5982,14 +5982,14 @@ def _lead_only_task(user, other_user):
 @pytest.mark.django_db
 def test_my_tasks_page_has_a_tab_for_each_status(client, user):
     """All, then one tab per status a task can be in for the user -- To Do
-    (once "Assigned"), To Review, To Verify, To Close, and No Action
-    Needed -- so every task on the list is under one."""
+    (once "Assigned"), To Review, To Verify, To Close, and Waiting for
+    Others -- so every task on the list is under one."""
     client.force_login(user)
     page = client.get(reverse("tasks:my_list"), {"type": "review"}).content.decode()
     tabs = page[page.index('id="task-tabs"') : page.index('id="filter-form-tasks"')]
     labels = re.findall(r"</svg>\s*([A-Za-z ]+?)\s*<", tabs)
     assert labels == [
-        "All", "To Do", "To Review", "To Verify", "To Close", "No Action Needed",
+        "All", "To Do", "To Review", "To Verify", "To Close", "Waiting for Others",
     ]
     # The current tab is the active one, in the Requests page's style.
     active = tabs[tabs.index("brand-tab-active") - 600 : tabs.index("brand-tab-active")]
@@ -6471,7 +6471,7 @@ def test_sidebar_header_and_tabs_give_the_same_totals(
     TaskLog.objects.create(task=ready, assigned_to=contrib)
     verify_part(task_log=mark_own_done(task=ready, member=contrib), lead=lead)
     # The user's own part done and verified, a contributor's still open:
-    # nothing waits on the user -- No Action Needed.
+    # nothing waits on the user -- Waiting for Others.
     waiting = task("Waiting on others")
     waiting.assigned_members.add(lead, contrib)
     TaskLog.objects.create(task=waiting, assigned_to=lead)
@@ -6479,7 +6479,7 @@ def test_sidebar_header_and_tabs_give_the_same_totals(
     verify_part(task_log=mark_own_done(task=waiting, member=lead), lead=lead)
 
     counts = {
-        "total": 6, "todo": 1, "review": 1, "verify": 2, "close": 1, "none": 1,
+        "total": 6, "todo": 1, "review": 1, "verify": 2, "close": 1, "waiting": 1,
     }
     assert Task.objects.my_list_counts(user) == counts
 
@@ -6499,6 +6499,8 @@ def test_sidebar_header_and_tabs_give_the_same_totals(
     names = lambda tab: [t.name for t in client.get(url, {"type": tab}).context["tasks"]]
     assert names("todo") == ["Still to do"]
     assert names("close") == ["Ready to close"]
-    assert names("none") == ["Waiting on others"]
+    assert names("waiting") == ["Waiting on others"]
+    # The tab's old ?type=none still lands on it.
+    assert client.get(url, {"type": "none"}).context["current_type"] == "waiting"
     # The old ?type=assigned still lands on To Do.
     assert client.get(url, {"type": "todo"}).context["current_type"] == "todo"

@@ -148,7 +148,7 @@ class MyTaskListView(LoginRequiredMixin, ListView):
       and not yet verified -- and reviewed, where the task requires review.
     - To Close: a task in a project the user leads with every step taken on
       every part, waiting only on being closed.
-    - No Action Needed: none of these -- a task assigned to the user whose
+    - Waiting for Others: none of these -- a task assigned to the user whose
       part they have marked done, now waiting on others.
 
     A task waiting on the user for more than one thing is under each such
@@ -190,18 +190,18 @@ class MyTaskListView(LoginRequiredMixin, ListView):
         ("review", "To Review"),
         ("verify", "To Verify"),
         ("close", "To Close"),
-        ("none", "No Action Needed"),
+        ("waiting", "Waiting for Others"),
     )
-    _TYPES = ("todo", "review", "verify", "close", "none")
+    _TYPES = ("todo", "review", "verify", "close", "waiting")
     #: Old ``?type=`` values still in links and bookmarks -> today's tab.
-    _TYPE_ALIASES = {"assigned": "todo"}
+    _TYPE_ALIASES = {"assigned": "todo", "none": "waiting"}
     #: Each tab in the results summary: "N results for <words> tasks".
     _TYPE_SUMMARY = {
         "todo": "to-do",
         "review": "to-review",
         "verify": "to-verify",
         "close": "to-close",
-        "none": "no-action-needed",
+        "waiting": "waiting-for-others",
     }
     _STATUSES = ("not_completed", "completed", "all")
 

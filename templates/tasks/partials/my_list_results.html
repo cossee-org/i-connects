@@ -69,14 +69,14 @@
   {% endif %}
 {% else %}
   {% if current_type == "todo" %}
-    {% include "_components/empty_state.html" with title="No tasks found" body="Nothing assigned to you is waiting on your mark. Parts you've marked done are under No Action Needed." %}
+    {% include "_components/empty_state.html" with title="No tasks found" body="Nothing assigned to you is waiting on your mark. Parts you've marked done are under Waiting for Others." %}
   {% elif current_type == "review" %}
     {% include "_components/empty_state.html" with title="No tasks found" body="No submissions are waiting on your review. Parts marked done on tasks you review show up here." %}
   {% elif current_type == "verify" %}
     {% include "_components/empty_state.html" with title="No tasks found" body="No contributions are waiting on your verification. Parts marked done in projects you lead show up here, once reviewed where the task requires review." %}
   {% elif current_type == "close" %}
     {% include "_components/empty_state.html" with title="No tasks found" body="No tasks are waiting on you to close them. A task in a project you lead shows up here once every part is done, reviewed where required, and verified." %}
-  {% elif current_type == "none" %}
+  {% elif current_type == "waiting" %}
     {% include "_components/empty_state.html" with title="No tasks found" body="Every task on your list is waiting on you for something. Tasks you've done your part of, now waiting on others, show up here." %}
   {% else %}
     {% include "_components/empty_state.html" with title="No tasks found" body="Try adjusting the filters above, or check back once you're assigned a task." %}

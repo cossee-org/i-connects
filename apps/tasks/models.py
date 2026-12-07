@@ -287,7 +287,7 @@ class TaskQuerySet(models.QuerySet):
 
     #: Each tab of the Tasks page but All, as a condition on
     #: :meth:`on_my_list`'s annotations. Every task on the list is under at
-    #: least one of the first four or else under No Action Needed: one
+    #: least one of the first four or else under Waiting for Others: one
     #: assigned to the user whose part they have marked done, with nothing
     #: else waiting on them -- so every task the page holds has a tab.
     MY_LIST_TABS = {
@@ -295,7 +295,7 @@ class TaskQuerySet(models.QuerySet):
         "review": Q(has_to_review=True),
         "verify": Q(has_to_verify=True),
         "close": Q(has_to_close=True),
-        "none": Q(
+        "waiting": Q(
             has_to_do=False, has_to_review=False, has_to_verify=False, has_to_close=False
         ),
     }
