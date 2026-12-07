@@ -137,65 +137,105 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     ACTIVE_TASK_LIMIT = 5
     REQUEST_LIMIT = 5
 
-    # Controls on the "Active tasks and requests" section. "" is no type
-    # filter (both groups); "date" sort is the default reading order --
-    # tasks by how soon they are due, requests newest first.
+    # Each list -- Active tasks on the left, Requests in the narrower column
+    # on its right -- has its own Type and Sort controls, under their own
+    # query parameters (type/sort for tasks, rtype/rsort for requests) so
+    # narrowing one never empties the other.
     #
-    # Each type narrows to one group and, for the finer ones, to a slice of
-    # it. Which map a type appears in is what decides whether that group
-    # renders at all; the value is the noun its "All N ..." link and its
-    # empty line use, so both say what was actually filtered to.
+    # The value of each type is the noun its "All N ..." link and its empty
+    # line use, so both say what was actually filtered to. The option lists
+    # are what the dropdowns offer, in order.
     _TASK_TYPE_LABELS = {
         "": "tasks",
-        "tasks": "tasks",
-        "overdue": "overdue tasks",
+        "todo": "tasks to do",
         "review": "tasks to review",
+        "verify": "tasks to verify",
+        "close": "tasks to close",
+        "overdue": "overdue tasks",
     }
+    TASK_TYPE_OPTIONS = (
+        ("", "All"),
+        ("todo", "To Do"),
+        ("review", "To Review"),
+        ("verify", "To Verify"),
+        ("close", "To Close"),
+        ("overdue", "Overdue"),
+    )
     _REQUEST_TYPE_LABELS = {
         "": "requests",
-        "requests": "requests",
         "join_requests": "join requests",
         "invitations": "invitations",
     }
-    _TYPES = tuple(
-        t for t in (*_TASK_TYPE_LABELS, *_REQUEST_TYPE_LABELS) if t
+    REQUEST_TYPE_OPTIONS = (
+        ("", "All"),
+        ("join_requests", "Join Requests"),
+        ("invitations", "Invitations"),
     )
     # Both sorts key off the date each row already shows -- a task's
     # deadline, a request's age -- so the order always matches what is on
     # screen. A task with no deadline has nothing to compare, so it sorts
     # last either way rather than leading the "oldest" list.
     #
-    # "oldest" is the default: this list is capped at a handful of rows, and
-    # newest-first pushes the overdue and the imminent off the end of it --
+    # "oldest" is the default: these lists are capped at a handful of rows,
+    # and newest-first pushes the overdue and the imminent off the end --
     # exactly the rows the dashboard exists to surface.
-    _SORTS = ("oldest", "newest")
+    SORT_OPTIONS = (
+        ("oldest", "Date (oldest first)", "Oldest"),
+        ("newest", "Date (newest first)", "Newest"),
+    )
+    _SORTS = tuple(value for value, _label, _short in SORT_OPTIONS)
+
+    def _choice(self, param, allowed, default=""):
+        value = self.request.GET.get(param, default)
+        return value if value in allowed else default
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         user = self.request.user
 
-        from django.db.models import Count, Exists, F, OuterRef, Subquery, Q
+        from django.db.models import (
+            BooleanField, Case, Count, Exists, F, OuterRef, Subquery, Q, Value, When,
+        )
         from django.utils import timezone
         from apps.core.enums import TaskStatus, MemberPrivileges
-        from apps.tasks.models import Task, TaskLog
+        from apps.tasks.models import DashboardHiddenTask, Task, TaskLog, TaskQuerySet
         from apps.notifications.models import Notification
 
-        # --- "Active tasks and requests" controls --------------------------
-        current_type = self.request.GET.get("type", "")
-        if current_type not in self._TYPES:
-            current_type = ""
-        current_sort = self.request.GET.get("sort", "")
-        if current_sort not in self._SORTS:
-            current_sort = "oldest"
-        context["current_type"] = current_type
-        context["current_sort"] = current_sort
-        shows_tasks = current_type in self._TASK_TYPE_LABELS
-        shows_requests = current_type in self._REQUEST_TYPE_LABELS
-        context["shows_tasks"] = shows_tasks
-        context["shows_requests"] = shows_requests
-        context["active_tasks_label"] = self._TASK_TYPE_LABELS.get(current_type, "tasks")
-        context["incoming_requests_label"] = self._REQUEST_TYPE_LABELS.get(
-            current_type, "requests"
+        # --- List controls ------------------------------------------------
+        current_type = self._choice("type", self._TASK_TYPE_LABELS)
+        current_sort = self._choice("sort", self._SORTS, "oldest")
+        current_rtype = self._choice("rtype", self._REQUEST_TYPE_LABELS)
+        current_rsort = self._choice("rsort", self._SORTS, "oldest")
+        show_hidden = self.request.GET.get("hidden") == "1"
+        context.update(
+            current_type=current_type,
+            current_sort=current_sort,
+            current_rtype=current_rtype,
+            current_rsort=current_rsort,
+            show_hidden=show_hidden,
+            task_type_options=self.TASK_TYPE_OPTIONS,
+            request_type_options=self.REQUEST_TYPE_OPTIONS,
+            sort_options=self.SORT_OPTIONS,
+            # The Type buttons show the choice they are on, or just "Type".
+            task_type_button_label=(
+                dict(self.TASK_TYPE_OPTIONS)[current_type] if current_type else "Type"
+            ),
+            request_type_button_label=(
+                dict(self.REQUEST_TYPE_OPTIONS)[current_rtype] if current_rtype else "Type"
+            ),
+            current_sort_short=next(s for v, _l, s in self.SORT_OPTIONS if v == current_sort),
+            current_rsort_short=next(s for v, _l, s in self.SORT_OPTIONS if v == current_rsort),
+            active_tasks_label=self._TASK_TYPE_LABELS[current_type],
+            incoming_requests_label=self._REQUEST_TYPE_LABELS[current_rtype],
+        )
+        # Into and out of the task list's "Show hidden" view, keeping every
+        # other control as it is.
+        params = self.request.GET.copy()
+        params["hidden"] = "1"
+        context["show_hidden_url"] = f"{self.request.path}?{params.urlencode()}"
+        params.pop("hidden")
+        context["hide_hidden_url"] = (
+            f"{self.request.path}?{params.urlencode()}" if params else self.request.path
         )
 
         # --- Privilege map -------------------------------------------------
@@ -252,51 +292,82 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             .count()
         )
 
-        # Every task still open for the user, whether they are assigned to it
-        # or reviewing it -- the source of both the "Tasks" tile count and the
-        # active-task list below it. A task the user is both assigned to and
-        # reviewing appears once, matching the Tasks page's and sidebar's
-        # merged total (summing active_task_count + review_task_count would
-        # double-count those).
+        # Every open task with something waiting on the user, each carrying
+        # the status marks its row shows -- a row waiting on more than one
+        # thing carries each:
+        #
+        # - has_to_do: assigned, and their own part not yet marked done (the
+        #   Tasks page's Assigned tab).
+        # - has_to_review / has_to_verify: a done part waits on their review,
+        #   or, as a Lead, their verification (the All tasks page's marks).
+        # - has_to_close: they are a Lead and every step is taken on every
+        #   part -- the task waits only on being closed.
+        #
+        # A task with none of these has nothing waiting on the user and is
+        # not listed: a task they review where no part is done yet, or one
+        # they have finished their own part of.
+        #
+        # The first filter only narrows the rows the status subqueries run
+        # on: every status needs the user assigned, reviewing, or a Lead.
         active_tasks_qs = (
-            Task.objects.filter(
-                Q(assigned_members__users=user) | Q(reviewers__users=user),
-                status=TaskStatus.NOT_COMPLETED,
-            )
-            # my_deadline: the user's individual deadline where a Lead set
-            # one, else the task's -- what "overdue" and the date on each
-            # row mean for this user.
-            .with_my_deadline(user)
-            # has_to_review / has_to_verify: the rows' To review and To
-            # verify marks, by the All tasks page's rules — a row waiting on
-            # both carries both.
-            .with_waiting_on(user)
+            Task.objects.filter(status=TaskStatus.NOT_COMPLETED)
             .annotate(
                 user_log_status=latest_log_status,
                 is_assigned=Exists(user_member_qs.filter(assigned_tasks=OuterRef("pk"))),
                 is_reviewing=Exists(user_member_qs.filter(reviewed_tasks=OuterRef("pk"))),
             )
             .filter(
-                Q(is_assigned=False)
-                | Q(user_log_status__isnull=True)
-                | ~Q(user_log_status=TaskStatus.COMPLETED)
+                Q(is_assigned=True)
+                | Q(is_reviewing=True)
+                | Q(project_id__in=pm_project_ids)
             )
-            .distinct()
+            # my_deadline: the user's individual deadline where a Lead set
+            # one, else the task's -- what "overdue" and the date on each
+            # row mean for this user.
+            .with_my_deadline(user)
+            .with_waiting_on(user)
+            .with_to_close(user)
+            .annotate(
+                has_to_do=Case(
+                    When(TaskQuerySet.MY_LIST_TABS["assigned"], then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+                is_hidden=Exists(
+                    DashboardHiddenTask.objects.filter(user=user, task=OuterRef("pk"))
+                ),
+            )
+            .filter(
+                Q(has_to_do=True)
+                | Q(has_to_review=True)
+                | Q(has_to_verify=True)
+                | Q(has_to_close=True)
+            )
         )
 
+        # The Tasks tile counts everything waiting on the user, hidden or
+        # not: hiding tidies the dashboard's list, it does not settle work.
         context["active_tasks_total"] = active_tasks_qs.count()
         now = timezone.now()
         context["now"] = now
 
-        # The finer task types narrow the same queryset; the count follows,
-        # so the section's badge and the "All N ..." link below the rows
-        # both describe the filtered set rather than the whole one.
-        if current_type == "overdue":
-            matching_tasks_qs = active_tasks_qs.filter(my_deadline__lt=now)
-        elif current_type == "review":
-            matching_tasks_qs = active_tasks_qs.filter(is_reviewing=True)
-        else:
-            matching_tasks_qs = active_tasks_qs
+        type_filters = {
+            "todo": Q(has_to_do=True),
+            "review": Q(has_to_review=True),
+            "verify": Q(has_to_verify=True),
+            "close": Q(has_to_close=True),
+            "overdue": Q(my_deadline__lt=now),
+        }
+        matching_tasks_qs = active_tasks_qs
+        if current_type:
+            matching_tasks_qs = matching_tasks_qs.filter(type_filters[current_type])
+
+        # The list shows the tasks the user has not hidden, or, in its
+        # "Show hidden" view, only the ones they have. The hidden count
+        # follows the type filter, so the link to them promises what it
+        # opens.
+        context["hidden_task_count"] = matching_tasks_qs.filter(is_hidden=True).count()
+        listed_tasks_qs = matching_tasks_qs.filter(is_hidden=show_hidden)
 
         # nulls_last keeps undated tasks at the end in both directions
         # (SQLite orders NULLs before everything by default, Postgres after).
@@ -305,20 +376,12 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         else:
             task_order = (F("my_deadline").asc(nulls_last=True), "created_at", "id")
 
-        if not shows_tasks:
-            context["active_tasks"] = []
-            context["active_tasks_match_count"] = 0
-        else:
-            context["active_tasks"] = list(
-                matching_tasks_qs.select_related("project", "container")
-                .prefetch_related("assigned_members")
-                .order_by(*task_order)[: self.ACTIVE_TASK_LIMIT]
-            )
-            context["active_tasks_match_count"] = (
-                matching_tasks_qs.count()
-                if matching_tasks_qs is not active_tasks_qs
-                else context["active_tasks_total"]
-            )
+        context["active_tasks"] = list(
+            listed_tasks_qs.select_related("project", "container")
+            .prefetch_related("assigned_members")
+            .order_by(*task_order)[: self.ACTIVE_TASK_LIMIT]
+        )
+        context["active_tasks_match_count"] = listed_tasks_qs.count()
 
         # --- Pending approvals (PM only) -----------------------------------
         if pm_project_ids:
@@ -370,19 +433,17 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         ] + [{"kind": "invitation", "obj": inv} for inv in invitation_requests]
         incoming_requests.sort(
             key=lambda item: item["obj"].created_at,
-            reverse=current_sort == "newest",
+            reverse=current_rsort == "newest",
         )
         context["incoming_request_count"] = len(incoming_requests)
 
-        if current_type == "join_requests":
+        if current_rtype == "join_requests":
             matching_requests = [i for i in incoming_requests if i["kind"] == "join_request"]
-        elif current_type == "invitations":
+        elif current_rtype == "invitations":
             matching_requests = [i for i in incoming_requests if i["kind"] == "invitation"]
         else:
             matching_requests = incoming_requests
 
-        if not shows_requests:
-            matching_requests = []
         context["incoming_request_match_count"] = len(matching_requests)
         context["incoming_requests"] = matching_requests[: self.REQUEST_LIMIT]
 

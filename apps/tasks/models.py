@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from django.conf import settings
 from django.db import models
 from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
@@ -172,6 +173,66 @@ class TaskQuerySet(models.QuerySet):
         ).filter(Q(reviewed_at__isnull=False) | ~Exists(task_has_reviewers))
         return self.annotate(
             has_to_review=Exists(to_review), has_to_verify=Exists(to_verify)
+        )
+
+    def with_to_close(self, user):
+        """Annotate ``has_to_close``: the task is open, ``user`` is a Lead of
+        its project, and every step is taken on every part -- the In
+        progress 100% of :attr:`Task.progress`, "waiting for a Lead to close
+        the task".
+
+        That is: the task has at least one assignee, and each assignee's
+        current part (their newest TaskLog) is marked done, verified, and
+        reviewed too where the task requires review (``Task.needs_review``).
+        Counted in SQL rather than off ``Task.progress`` so a list can
+        filter and count on it. The dashboard reads its To Close mark off
+        this.
+        """
+        from django.db.models import BooleanField, Case, Value, When
+
+        from apps.projects.models import ProjectMember, ProjectPrivilege
+
+        newer_log = TaskLog.objects.filter(
+            task=OuterRef("task"), assigned_to=OuterRef("assigned_to")
+        ).filter(
+            Q(created_at__gt=OuterRef("created_at"))
+            | Q(created_at=OuterRef("created_at"), pk__gt=OuterRef("pk"))
+        )
+        task_has_reviewers = ProjectMember.objects.filter(
+            reviewed_tasks=OuterRef("task")
+        )
+        # A finished part: the assignee's current log, done and verified,
+        # and reviewed where the task is under review. Two levels down from
+        # the task: task -> assignee -> their log.
+        finished_part = (
+            TaskLog.objects.filter(
+                task=OuterRef(OuterRef("pk")),
+                assigned_to=OuterRef("pk"),
+                status=TaskStatus.COMPLETED,
+                verified_at__isnull=False,
+            )
+            .filter(~Exists(newer_log))
+            .filter(Q(reviewed_at__isnull=False) | ~Exists(task_has_reviewers))
+        )
+        assignees = ProjectMember.objects.filter(assigned_tasks=OuterRef("pk"))
+        unfinished_assignees = assignees.filter(~Exists(finished_part))
+        is_lead = ProjectPrivilege.objects.filter(
+            project=OuterRef("project"),
+            user=user,
+            privilege=MemberPrivileges.PROJECT_MANAGER,
+        )
+        return self.annotate(
+            has_to_close=Case(
+                When(
+                    Q(status=TaskStatus.NOT_COMPLETED)
+                    & Exists(is_lead)
+                    & Exists(assignees)
+                    & ~Exists(unfinished_assignees),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
         )
 
     def on_my_list(self, user):
@@ -1212,3 +1273,35 @@ class TaskActivity(models.Model):
 
     def __str__(self) -> str:
         return f"TaskActivity #{self.pk} ({self.event}) for task {self.task_id}"
+
+
+class DashboardHiddenTask(models.Model):
+    """A task one user has hidden from their dashboard's Active tasks list.
+
+    Hiding is the user's own housekeeping: it touches nothing about the task
+    itself, nobody else sees it, and the Tasks page and every count outside
+    the dashboard's list ignore it. The row stays until the user unhides the
+    task (the list's "Show hidden" view) or the task is deleted.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="dashboard_hidden_tasks",
+    )
+    task = models.ForeignKey(
+        Task,
+        on_delete=models.CASCADE,
+        related_name="dashboard_hidden_by",
+    )
+    hidden_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "task"], name="unique_dashboard_hidden_task"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Task {self.task_id} hidden by user {self.user_id}"

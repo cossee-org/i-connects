@@ -247,7 +247,7 @@ const ch2 = [
     "Enter the email address and password you signed up with, then click `Sign in`.",
   ]),
   ...figure("02_signin_filled", "The sign-in page."),
-  p("You arrive at your **Dashboard**. Its three counters show how many projects you belong to, how many tasks are waiting on you and how many requests (invitations and join requests) need an answer. Below them, `Active tasks and requests` lists everything that needs your attention; a brand-new account has nothing there yet."),
+  p("You arrive at your **Dashboard**. Its three counters show how many projects you belong to, how many tasks are waiting on you and how many requests (invitations and join requests) need an answer. Below them, `Active tasks` lists the tasks waiting on you, each marked `To Do`, `To Review`, `To Verify` or `To Close`, and `Requests`, in the narrower column on the right, lists the requests that need an answer; a brand-new account has nothing there yet."),
   ...figure("02_signin_dashboard", "The Dashboard of a new account. The sidebar on the left leads to every part of i-CONNECTS."),
   p("The sidebar is always available once you are signed in:"),
   ...bullets([
@@ -317,7 +317,7 @@ const ch5 = [
   p("When someone invites you to a project, you hear about it in two places: by email, and on your i-CONNECTS Dashboard."),
   ...figure("05_invite_email", "The invitation email. The link opens the invitation in i-CONNECTS."),
   ...steps([
-    "Click the link in the email, or sign in and find the invitation under `Active tasks and requests` on your Dashboard (also under `Requests` in the sidebar). Click `Review`.",
+    "Click the link in the email, or sign in and find the invitation under `Requests` on your Dashboard (also under `Requests` in the sidebar). Click it to open it.",
   ]),
   ...figure("05_dashboard_invite", "An invitation waiting on the invitee's Dashboard."),
   ...steps([
@@ -364,7 +364,7 @@ const ch7 = [
   h1("7. Mark a task done (as an assigned member)"),
   p("When you have finished your part of a task, mark it done. On a task with several assignees, each assignee marks their own part; the task itself is closed later, by a reviewer's sign-off or by a Lead."),
   ...steps([
-    "Find the task under `Active tasks and requests` on your Dashboard (or under `Tasks` in the sidebar) and click it.",
+    "Find the task under `Active tasks` on your Dashboard (or under `Tasks` in the sidebar) and click it.",
   ]),
   ...figure("07_dashboard_tasks", "The assignee's Dashboard lists the tasks assigned to them."),
   ...steps([

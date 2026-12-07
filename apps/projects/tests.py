@@ -1092,7 +1092,7 @@ def test_dashboard_active_task_list_orders_by_deadline_and_caps(client, user):
     content = response.content.decode()
 
     assert response.status_code == 200
-    assert 'id="dashboard-open-work-heading"' in content
+    assert 'id="dashboard-tasks-heading"' in content
     # Oldest first, capped: the earliest deadlines are shown...
     for i in range(DashboardView.ACTIVE_TASK_LIMIT):
         assert f"Dated task {i}" in content
@@ -1108,9 +1108,9 @@ def test_dashboard_active_task_list_orders_by_deadline_and_caps(client, user):
 
 @pytest.mark.django_db
 def test_dashboard_active_task_list_flags_review_work_and_skips_finished_tasks(client, user):
-    """A task the user only reviews is listed and marked "To review" once a
-    submission waits on their review; tasks the user has already marked
-    complete, and closed tasks, are not listed."""
+    """A task the user only reviews is listed and marked "To Review" once a
+    submission waits on their review; a task the user has already marked
+    done is no longer To Do, and closed tasks are not listed."""
     from apps.tasks.models import TaskLog
 
     project = create_project_with_owner(
@@ -1140,10 +1140,14 @@ def test_dashboard_active_task_list_flags_review_work_and_skips_finished_tasks(c
 
     assert response.status_code == 200
     assert "Task to review" in content
-    assert "To review" in content
-    assert "Task I finished" not in content
+    assert ">To Review</span>" in content
+    # The user's own finished part is no longer To Do -- but they lead the
+    # project, so it now waits on their verification instead.
+    rows = {t.name: t for t in response.context["active_tasks"]}
+    assert not rows["Task I finished"].has_to_do
+    assert rows["Task I finished"].has_to_verify
     assert "Closed task" not in content
-    assert response.context["active_tasks_total"] == 1
+    assert response.context["active_tasks_total"] == 2
 
 
 @pytest.mark.django_db
@@ -1249,7 +1253,7 @@ def test_dashboard_request_list_merges_join_requests_and_invitations(client, use
     content = response.content.decode()
 
     assert response.status_code == 200
-    assert 'id="dashboard-open-work-heading"' in content
+    assert 'id="dashboard-requests-heading"' in content
     assert response.context["incoming_request_count"] == 2
     assert other_user.name in content
     assert "Invited" in content
@@ -1286,8 +1290,8 @@ def test_dashboard_request_list_ignores_requests_the_user_cannot_act_on(client, 
     create_join_request(
         project=theirs, user=user, requested_privilege=MemberPrivileges.CONTRIBUTOR
     )
-    # An active task keeps the section from collapsing to its combined
-    # empty state, so the requests column's own empty panel is what shows.
+    # An active task, so the dashboard is not empty as a whole: the
+    # requests column's own empty panel still shows.
     member = ProjectMember.objects.filter(project=mine, users=user).first()
     _task(mine, member, "Something to do").assigned_members.add(member)
 
@@ -1297,14 +1301,15 @@ def test_dashboard_request_list_ignores_requests_the_user_cannot_act_on(client, 
 
     assert response.status_code == 200
     assert response.context["incoming_request_count"] == 0
-    assert "No requests waiting" in content
+    assert "Join requests to the projects you lead" in content
     assert "All 0 requests" not in content
 
 
 @pytest.mark.django_db
-def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_user):
-    """"Tasks only" drops the request rows and "Requests only" drops the
-    task rows, and the section's count follows what is left showing."""
+def test_dashboard_each_list_filters_on_its_own(client, user, other_user):
+    """The tasks and the requests sit side by side, each with its own Type
+    control: narrowing one never empties the other, and each form carries
+    the other list's choice along."""
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Filtered", "status": ProjectStatus.ACTIVE, "is_public": True},
@@ -1321,23 +1326,27 @@ def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_use
     both = client.get(url).content.decode()
     assert "A task of mine" in both
     assert other_user.name in both
+    assert 'id="dashboard-tasks-heading"' in both
+    assert 'id="dashboard-requests-heading"' in both
 
-    tasks_only = client.get(url, {"type": "tasks"})
-    content = tasks_only.content.decode()
+    # Narrowing the tasks to nothing leaves the requests as they were.
+    tasks_narrowed = client.get(url, {"type": "close"})
+    content = tasks_narrowed.content.decode()
+    assert "A task of mine" not in content
+    assert other_user.name in content
+    assert tasks_narrowed.context["active_tasks_match_count"] == 0
+    assert tasks_narrowed.context["incoming_request_match_count"] == 1
+    # The requests form keeps the task filter in place.
+    assert '<input type="hidden" name="type" value="close">' in content
+
+    # And the other way round.
+    requests_narrowed = client.get(url, {"rtype": "invitations"})
+    content = requests_narrowed.content.decode()
     assert "A task of mine" in content
     assert other_user.name not in content
-    # Not the "no requests" line either -- they were filtered out, not absent.
-    assert "No requests waiting" not in content
-    assert tasks_only.context["active_tasks_match_count"] == 1
-    assert tasks_only.context["incoming_request_match_count"] == 0
-
-    requests_only = client.get(url, {"type": "requests"})
-    content = requests_only.content.decode()
-    assert other_user.name in content
-    assert "A task of mine" not in content
-    assert "No tasks right now" not in content
-    assert requests_only.context["incoming_request_match_count"] == 1
-    assert requests_only.context["active_tasks_match_count"] == 0
+    assert requests_narrowed.context["active_tasks_match_count"] == 1
+    assert requests_narrowed.context["incoming_request_match_count"] == 0
+    assert '<input type="hidden" name="rtype" value="invitations">' in content
 
 
 @pytest.mark.django_db
@@ -1397,10 +1406,15 @@ def test_dashboard_sort_runs_requests_by_age_in_both_directions(client, user, ot
         item["obj"].project.name for item in oldest.context["incoming_requests"]
     ] == ["First Asked", "Second Asked"]
 
-    newest = client.get(url, {"sort": "newest"})
+    newest = client.get(url, {"rsort": "newest"})
     assert [
         item["obj"].project.name for item in newest.context["incoming_requests"]
     ] == ["Second Asked", "First Asked"]
+    # The task sort is a control of its own and leaves the requests alone.
+    tasks_newest = client.get(url, {"sort": "newest"})
+    assert [
+        item["obj"].project.name for item in tasks_newest.context["incoming_requests"]
+    ] == ["First Asked", "Second Asked"]
 
 
 @pytest.mark.django_db
@@ -1455,14 +1469,28 @@ def test_dashboard_overdue_type_keeps_only_tasks_past_their_deadline(client, use
 
 
 @pytest.mark.django_db
-def test_dashboard_review_type_keeps_only_tasks_the_user_reviews(client, user):
+def test_dashboard_review_type_keeps_only_tasks_waiting_on_review(client, user):
+    """"To Review" keeps the tasks with a part waiting on the user's review
+    -- the rows that carry the To Review pill. A task they review where no
+    part is done yet has nothing waiting on them, so it is not listed at
+    all."""
+    from apps.tasks.models import TaskLog
+
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Reviewed", "status": ProjectStatus.ACTIVE, "is_public": True},
     )
     member = ProjectMember.objects.filter(project=project, users=user).first()
+    submitter = ProjectMember.objects.create(project=project)
+
     _task(project, member, "Mine to do").assigned_members.add(member)
-    _task(project, member, "Mine to review").reviewers.add(member)
+    waiting = _task(project, member, "Mine to review")
+    waiting.reviewers.add(member)
+    waiting.assigned_members.add(submitter)
+    TaskLog.objects.create(task=waiting, assigned_to=submitter, status=TaskStatus.COMPLETED)
+    not_yet = _task(project, member, "Nothing submitted")
+    not_yet.reviewers.add(member)
+    not_yet.assigned_members.add(submitter)
 
     client.force_login(user)
     response = client.get(reverse("projects:dashboard"), {"type": "review"})
@@ -1471,7 +1499,11 @@ def test_dashboard_review_type_keeps_only_tasks_the_user_reviews(client, user):
     assert response.status_code == 200
     assert "Mine to review" in content
     assert "Mine to do" not in content
+    assert "Nothing submitted" not in content
     assert response.context["active_tasks_match_count"] == 1
+
+    everything = client.get(reverse("projects:dashboard")).content.decode()
+    assert "Nothing submitted" not in everything
 
 
 @pytest.mark.django_db
@@ -1497,13 +1529,13 @@ def test_dashboard_splits_requests_into_join_requests_and_invitations(client, us
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    joins = client.get(url, {"type": "join_requests"})
+    joins = client.get(url, {"rtype": "join_requests"})
     content = joins.content.decode()
     assert other_user.name in content
     assert "Invited Here" not in content
     assert joins.context["incoming_request_match_count"] == 1
 
-    invites = client.get(url, {"type": "invitations"})
+    invites = client.get(url, {"rtype": "invitations"})
     content = invites.content.decode()
     assert "Invited Here" in content
     assert f"{other_user.name} requested to join" not in content
@@ -1543,7 +1575,7 @@ def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
     review = client.get(url, {"type": "review"}).content.decode()
     assert "No tasks to review right now" in review
 
-    invitations = client.get(url, {"type": "invitations"}).content.decode()
+    invitations = client.get(url, {"rtype": "invitations"}).content.decode()
     assert "No invitations waiting on you right now" in invitations
 
 
@@ -1573,6 +1605,53 @@ def test_dashboard_request_rows_pill_lead_requests_only(client, user, other_user
     content = client.get(reverse("projects:dashboard")).content.decode()
     assert "Lead" in content
     assert "Member" not in content
+
+
+@pytest.mark.django_db
+def test_dashboard_request_rows_are_links_without_a_review_button(client, user, other_user):
+    """Each request row is one link to where it is answered, as a task row
+    is to its task -- no separate Review button -- and its type pill is the
+    word alone, "Join Request" or "Invitation"."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Managed", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    join_request = create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    invited_to = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Invited", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    invitation = create_invitation(
+        project=invited_to,
+        email=user.email,
+        privilege=MemberPrivileges.CONTRIBUTOR,
+        added_by=other_user,
+    )
+
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    start = content.index('<ul aria-label="Requests"')
+    rows = content[start : content.index("</ul>", start)]
+
+    review_url = reverse(
+        "projects:review_join_request",
+        kwargs={"pk": project.pk, "join_request_pk": join_request.pk},
+    )
+    invite_url = reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code})
+    assert f'<a href="{review_url}?source=incoming"' in rows
+    assert f'<a href="{invite_url}"' in rows
+    assert ">\n                Review\n" not in rows
+    assert "btn-primary" not in rows
+
+    pills = re.findall(r'<span class="[^"]*rounded-full[^"]*">([^<]*)</span>', rows)
+    assert "Join Request" in pills
+    assert "Invitation" in pills
+    # Text only: no icon inside either pill.
+    for label in ("Join Request", "Invitation"):
+        pill_start = rows.rindex("<span", 0, rows.index(f">{label}</span>"))
+        assert "<svg" not in rows[pill_start : rows.index(f">{label}</span>")]
 
 
 # ---------------------------------------------------------------------------

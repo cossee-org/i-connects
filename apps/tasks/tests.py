@@ -6007,7 +6007,7 @@ def test_to_verify_lists_a_done_unverified_part_for_the_lead(client, user, other
     log = mark_own_done(task=task, member=contrib)
     verify_page = client.get(url, {"type": "verify"}).content.decode()
     assert task.name in verify_page
-    assert "To verify" in verify_page
+    assert "To Verify" in verify_page
     # All takes it in too; Assigned and To Review do not.
     assert task.name in client.get(url).content.decode()
     assert task.name not in client.get(url, {"type": "assigned"}).content.decode()
@@ -6094,7 +6094,7 @@ def test_to_review_lists_only_a_submission_waiting_on_review(
 
     log = mark_own_done(task=task, member=contrib)
     page = client.get(url, {"type": "review"}).content.decode()
-    assert task.name in page and "To review" in page
+    assert task.name in page and "To Review" in page
     assert task.name in client.get(url).content.decode()
 
     mark_reviewed(task_log=log, reviewer=reviewer)
@@ -6141,7 +6141,7 @@ def test_to_verify_waits_for_the_review_a_task_requires(
 
     mark_reviewed(task_log=log, reviewer=reviewer)
     page = client.get(url, {"type": "verify"}).content.decode()
-    assert task.name in page and "To verify" in page
+    assert task.name in page and "To Verify" in page
 
 
 @pytest.mark.django_db
@@ -6170,7 +6170,7 @@ def test_a_task_waiting_on_both_shows_both_pills(client, user, other_user, third
         page = client.get(url, {"type": tab}).content.decode()
         card = page[page.index(task.name) :]
         card = card[: card.index("</a>")]
-        assert ">To review</span>" in card and ">To verify</span>" in card, tab
+        assert ">To Review</span>" in card and ">To Verify</span>" in card, tab
 
 
 @pytest.mark.django_db
@@ -6196,12 +6196,242 @@ def test_dashboard_row_waiting_on_both_shows_both_pills(client, user, other_user
         card = page[page.index(task.name) :]
         return card[: card.index("</a>")]
 
-    assert ">To review</span>" not in row() and ">To verify</span>" not in row()
+    assert ">To Review</span>" not in row() and ">To Verify</span>" not in row()
 
     reviewed = mark_own_done(task=task, member=contrib)
     mark_reviewed(task_log=reviewed, reviewer=lead)
     mark_own_done(task=task, member=second)
-    assert ">To review</span>" in row() and ">To verify</span>" in row()
+    assert ">To Review</span>" in row() and ">To Verify</span>" in row()
+
+
+# ---------------------------------------------------------------------------
+# Dashboard: status pills (To Do / To Review / To Verify / To Close)
+# ---------------------------------------------------------------------------
+
+
+def _dashboard_row(client, task):
+    """The HTML of ``task``'s row link on the dashboard."""
+    page = client.get(reverse("projects:dashboard")).content.decode()
+    card = page[page.index(task.name) :]
+    return card[: card.index("</a>")]
+
+
+@pytest.mark.django_db
+def test_with_to_close_matches_the_progress_pie(user, other_user, third_user):
+    """has_to_close is the In progress 100% of Task.progress, for a Lead,
+    on an open task -- checked step by step through a task's life, with
+    and without review."""
+    from apps.tasks.services import close_task, mark_own_done, mark_reviewed, verify_part
+
+    project, task, lead, contrib = _lead_only_task(user, other_user)
+    second = ProjectMember.objects.create(project=project)
+    second.users.add(third_user)
+    task.assigned_members.add(second)
+    TaskLog.objects.create(task=task, assigned_to=second)
+
+    def to_close(for_user=user):
+        return Task.objects.with_to_close(for_user).get(pk=task.pk).has_to_close
+
+    def full():
+        fresh = Task.objects.get(pk=task.pk)
+        return (
+            fresh.progress.state == "in_progress" and fresh.progress.percent == 100
+        )
+
+    # Nothing done.
+    assert not to_close() and not full()
+    # One part done and verified, the other not started.
+    verify_part(task_log=mark_own_done(task=task, member=contrib), lead=lead)
+    assert not to_close() and not full()
+    # The other part done but not verified.
+    second_log = mark_own_done(task=task, member=second)
+    assert not to_close() and not full()
+    # Every part done and verified: 100%, waiting on a Lead.
+    verify_part(task_log=second_log, lead=lead)
+    assert to_close() and full()
+    # Only a Lead closes a task, so only a Lead is asked to.
+    assert not to_close(other_user)
+
+    # Naming a reviewer puts the task under review: the verified parts now
+    # wait on their review too.
+    task.reviewers.add(lead)
+    assert not to_close() and not full()
+    for log in TaskLog.objects.filter(task=task, status=TaskStatus.COMPLETED):
+        mark_reviewed(task_log=log, reviewer=lead)
+    assert to_close() and full()
+
+    # Closed: nothing left to close.
+    close_task(task=task, closed_by=lead)
+    assert not to_close()
+
+
+@pytest.mark.django_db
+def test_with_to_close_needs_an_assignee(user):
+    """A task nobody is assigned to has no steps to take, so it is never
+    "every step taken"."""
+    project, col1, _col2 = _make_project_with_board(user)
+    lead = _primary_member(project, user)
+    task = Task.objects.create(
+        project=project, created_by=lead, container=col1,
+        container_task_order=0, name="Unassigned",
+    )
+    assert not Task.objects.with_to_close(user).get(pk=task.pk).has_to_close
+
+
+@pytest.mark.django_db
+def test_dashboard_lists_a_lead_their_tasks_to_verify_and_close(client, user, other_user):
+    """A Lead who is neither assigned to a task nor reviewing it still sees
+    it on the dashboard while it waits on them: To Verify once a part is
+    done, To Close once every part is verified. Clicking opens the task --
+    the pills carry no action of their own."""
+    from apps.tasks.services import mark_own_done, verify_part
+
+    project, task, lead, contrib = _lead_only_task(user, other_user)
+    client.force_login(user)
+
+    # Nothing waits on the Lead yet: the task is not on their list.
+    response = client.get(reverse("projects:dashboard"))
+    assert task not in response.context["active_tasks"]
+
+    log = mark_own_done(task=task, member=contrib)
+    row = _dashboard_row(client, task)
+    assert ">To Verify</span>" in row
+    assert ">To Close</span>" not in row
+    detail_url = reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk})
+    page = client.get(reverse("projects:dashboard")).content.decode()
+    assert f'<a href="{detail_url}"' in page
+
+    verify_part(task_log=log, lead=lead)
+    row = _dashboard_row(client, task)
+    assert ">To Close</span>" in row
+    assert ">To Verify</span>" not in row
+    assert "<button" not in row
+
+    close = client.get(reverse("projects:dashboard"), {"type": "close"})
+    assert [t.pk for t in close.context["active_tasks"]] == [task.pk]
+    verify = client.get(reverse("projects:dashboard"), {"type": "verify"})
+    assert verify.context["active_tasks"] == []
+
+
+@pytest.mark.django_db
+def test_dashboard_to_do_pill_follows_the_users_own_part(client, user, other_user):
+    """To Do marks a task whose assignee has still to mark their own part
+    done; once they have, the mark goes, and where nothing else waits on
+    them, so does the row."""
+    from apps.tasks.services import mark_own_done
+
+    project, task, lead, contrib = _lead_only_task(other_user, user)
+    client.force_login(user)  # The contributor, not the Lead.
+
+    row = _dashboard_row(client, task)
+    assert ">To Do</span>" in row
+    todo = client.get(reverse("projects:dashboard"), {"type": "todo"})
+    assert [t.pk for t in todo.context["active_tasks"]] == [task.pk]
+
+    mark_own_done(task=task, member=contrib)
+    response = client.get(reverse("projects:dashboard"))
+    assert task not in response.context["active_tasks"]
+    assert response.context["active_tasks_total"] == 0
+
+
+@pytest.mark.django_db
+def test_dashboard_pills_run_in_a_fixed_order(client, user, other_user):
+    """A row waiting on several things carries each, To Do first."""
+    from apps.tasks.services import mark_own_done
+
+    project, task, lead, contrib = _lead_only_task(user, other_user)
+    task.assigned_members.add(lead)
+    TaskLog.objects.create(task=task, assigned_to=lead)
+    task.reviewers.add(lead)
+    mark_own_done(task=task, member=contrib)
+    client.force_login(user)
+
+    row = _dashboard_row(client, task)
+    assert row.index(">To Do</span>") < row.index(">To Review</span>")
+
+
+# ---------------------------------------------------------------------------
+# Dashboard: hiding a task
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_hiding_a_task_takes_it_off_the_dashboard_list_only(client, user, other_user):
+    """Hide takes the task off the dashboard's list, and only for the user
+    who hid it; the Tasks tile, the Tasks page and the task are as they
+    were. "Show hidden" lists it with an Unhide button, which brings it
+    back."""
+    from apps.tasks.models import DashboardHiddenTask
+
+    project, task, lead, contrib = _lead_only_task(other_user, user)
+    client.force_login(user)
+    url = reverse("projects:dashboard")
+
+    page = client.get(url).content.decode()
+    hide_url = reverse("tasks:dashboard_hide", kwargs={"pk": task.pk})
+    assert f'action="{hide_url}"' in page
+    assert f'aria-label="Hide {task.name} from the dashboard"' in page
+
+    response = client.post(hide_url, {"next": url + "?sort=newest"})
+    assert response.status_code == 302
+    assert response["Location"] == url + "?sort=newest"
+    assert DashboardHiddenTask.objects.filter(user=user, task=task).exists()
+
+    response = client.get(url)
+    content = response.content.decode()
+    assert response.context["active_tasks"] == []
+    assert response.context["hidden_task_count"] == 1
+    assert response.context["active_tasks_total"] == 1
+    assert "1 hidden" in content
+    # Not the "nothing waiting on you" panel: something is, only hidden.
+    assert "Nothing waiting on you" not in content
+    # Still on the Tasks page.
+    assert task.name in client.get(reverse("tasks:my_list")).content.decode()
+
+    hidden = client.get(url, {"hidden": "1"})
+    content = hidden.content.decode()
+    assert [t.pk for t in hidden.context["active_tasks"]] == [task.pk]
+    unhide_url = reverse("tasks:dashboard_unhide", kwargs={"pk": task.pk})
+    assert f'action="{unhide_url}"' in content
+    assert "Back to active tasks" in content
+
+    client.post(unhide_url)
+    assert not DashboardHiddenTask.objects.filter(user=user, task=task).exists()
+    assert [t.pk for t in client.get(url).context["active_tasks"]] == [task.pk]
+
+
+@pytest.mark.django_db
+def test_hiding_is_per_user(client, user, other_user):
+    """One user hiding a task leaves it on everyone else's dashboard."""
+    from apps.tasks.services import mark_own_done
+
+    project, task, lead, contrib = _lead_only_task(user, other_user)
+    mark_own_done(task=task, member=contrib)  # To Verify for the Lead.
+
+    client.force_login(other_user)
+    client.post(reverse("tasks:dashboard_hide", kwargs={"pk": task.pk}))
+
+    client.force_login(user)
+    assert [t.pk for t in client.get(reverse("projects:dashboard")).context["active_tasks"]] == [task.pk]
+
+
+@pytest.mark.django_db
+def test_hiding_refuses_a_task_the_user_has_no_stake_in(client, user, other_user, third_user):
+    project, task, lead, contrib = _lead_only_task(user, other_user)
+    client.force_login(third_user)
+    response = client.post(reverse("tasks:dashboard_hide", kwargs={"pk": task.pk}))
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_hiding_takes_post_only_and_ignores_an_offsite_next(client, user, other_user):
+    project, task, lead, contrib = _lead_only_task(user, other_user)
+    client.force_login(user)
+    hide_url = reverse("tasks:dashboard_hide", kwargs={"pk": task.pk})
+
+    assert client.get(hide_url).status_code == 405
+    response = client.post(hide_url, {"next": "https://evil.example.com/"})
+    assert response["Location"] == reverse("projects:dashboard")
 
 
 @pytest.mark.django_db
