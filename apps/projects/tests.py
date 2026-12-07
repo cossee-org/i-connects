@@ -1432,8 +1432,9 @@ def test_dashboard_groups_active_work_by_project(client, user, other_user):
     """Under the one list, the same tasks and requests are grouped by
     project: each project with something active is a closed <details>
     naming it, counting what waits there and its next due date, and
-    listing its rows next-first. A project with nothing active has no
-    group; projects run by their first row."""
+    showing its tasks and its requests as two tables, next first. A
+    project with nothing active has no group; projects run by their most
+    pressing row."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1468,11 +1469,11 @@ def test_dashboard_groups_active_work_by_project(client, user, other_user):
 
     assert [g["project"].name for g in groups] == ["Due Soon Project", "Far Off Project"]
     first = groups[0]
-    assert [
-        i["obj"].name if i["kind"] == "task" else i["obj"].user.name for i in first["items"]
-    ] == ["Late in soon", other_user.name, "Later in soon"]
+    assert [t.name for t in first["tasks"]] == ["Late in soon", "Later in soon"]
+    assert [i["obj"].user.name for i in first["requests"]] == [other_user.name]
     assert (first["task_count"], first["request_count"], first["overdue_count"]) == (2, 1, 1)
-    assert first["next_deadline"] == first["items"][0]["obj"].my_deadline
+    assert first["next_deadline"] == first["tasks"][0].my_deadline
+    assert groups[1]["requests"] == []
 
     section = _project_groups_section(response.content.decode())
     assert "Quiet Project" not in section
@@ -1483,13 +1484,31 @@ def test_dashboard_groups_active_work_by_project(client, user, other_user):
     # The next due date is red once past.
     soon_summary = section[section.index("Due Soon Project") : section.index("</summary>")]
     assert "Next due" in soon_summary and "text-error" in soon_summary
-    # Inside a group the task cards drop the project name the group gives.
+    # Tasks and requests are two tables, each under its own heading; a
+    # project with no requests has no Requests table.
     soon_group = section[: section.index("Far Off Project")]
-    assert "Late in soon" in soon_group
-    assert '<p class="text-xs text-brand-text/60">Due Soon Project</p>' not in soon_group
-    assert '<p class="text-xs text-brand-text/60">Due Soon Project</p>' in _open_work_section(
-        response.content.decode()
-    )
+    far_group = section[section.index("Far Off Project") :]
+    assert soon_group.count("<table") == 2
+    assert soon_group.index(">Tasks</h3>") < soon_group.index(">Requests</h3>")
+    tasks_table = soon_group[soon_group.index(">Tasks</h3>") : soon_group.index(">Requests</h3>")]
+    requests_table = soon_group[soon_group.index(">Requests</h3>") :]
+    assert "Late in soon" in tasks_table and other_user.name not in tasks_table
+    assert other_user.name in requests_table and "Late in soon" not in requests_table
+    for header in ("Task", "Status", "Due", "Priority"):
+        assert f'<th scope="col">{header}</th>' in tasks_table
+    for header in ("From", "Type", "Role", "Received"):
+        assert f'<th scope="col">{header}</th>' in requests_table
+    assert "To Do" in tasks_table and "Join Request" in requests_table
+    assert ">Member</span>" in requests_table
+    assert far_group.count("<table") == 1 and ">Requests</h3>" not in far_group
+    # Each row links to what it opens: the task, or the request on top of
+    # the project's Join requests page.
+    from apps.tasks.models import Task
+
+    late = Task.objects.get(name="Late in soon")
+    assert reverse("tasks:detail", kwargs={"project_pk": soon.pk, "pk": late.pk}) in tasks_table
+    jr = first["requests"][0]["obj"]
+    assert f'{reverse("projects:join_requests", kwargs={"pk": soon.pk})}?request={jr.pk}' in requests_table
 
 
 @pytest.mark.django_db
@@ -1521,7 +1540,7 @@ def test_dashboard_project_groups_ignore_the_lists_controls(client, user, other_
         response = client.get(url, params)
         [group] = response.context["project_groups"]
         assert (group["task_count"], group["request_count"]) == (count, 1)
-        assert len(group["items"]) == count + 1
+        assert len(group["tasks"]) == count and len(group["requests"]) == 1
         section = _project_groups_section(response.content.decode())
         assert f"Task {count - 1}" in section
 
@@ -1806,8 +1825,10 @@ def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
 
 @pytest.mark.django_db
 def test_dashboard_request_rows_pill_lead_requests_only(client, user, other_user):
-    """"Member" is what nearly every request asks for, so only the
-    exception -- a request to lead the project -- carries a pill."""
+    """"Member" is what nearly every request asks for, so on the list's
+    request cards only the exception -- a request to lead the project --
+    carries a pill. (The "By project" tables spell the role out in their
+    Role column.)"""
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Pilled", "status": ProjectStatus.ACTIVE, "is_public": True},
@@ -1817,7 +1838,7 @@ def test_dashboard_request_rows_pill_lead_requests_only(client, user, other_user
     )
 
     client.force_login(user)
-    content = client.get(reverse("projects:dashboard")).content.decode()
+    content = _open_work_section(client.get(reverse("projects:dashboard")).content.decode())
     assert other_user.name in content
     assert "Member" not in content
 
@@ -1827,7 +1848,7 @@ def test_dashboard_request_rows_pill_lead_requests_only(client, user, other_user
     create_join_request(
         project=project, user=lead_asker, requested_privilege=MemberPrivileges.PROJECT_MANAGER
     )
-    content = client.get(reverse("projects:dashboard")).content.decode()
+    content = _open_work_section(client.get(reverse("projects:dashboard")).content.decode())
     assert "Lead" in content
     assert "Member" not in content
 

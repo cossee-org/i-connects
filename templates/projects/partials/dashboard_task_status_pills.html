@@ -1,0 +1,25 @@
+{% comment %}
+A task's status pills on the dashboard, one for each thing it waits on the
+user for, always in this order: To Do, To Review, To Verify, To Close
+(DashboardView spells out each rule). Used by the list's task cards
+(dashboard_task_row.html) and the Status column of the "By project" task
+tables (dashboard_project_groups.html).
+
+  pills_class  the classes of the wrapper the pills sit in
+{% endcomment %}
+{% if task.has_to_do or task.has_to_review or task.has_to_verify or task.has_to_close %}
+  <div class="{{ pills_class }}">
+    {% if task.has_to_do %}
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-gray-100 text-gray-700">To Do</span>
+    {% endif %}
+    {% if task.has_to_review %}
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-brand-coral/10 text-brand-coral">To Review</span>
+    {% endif %}
+    {% if task.has_to_verify %}
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-brand-navy/10 text-brand-navy">To Verify</span>
+    {% endif %}
+    {% if task.has_to_close %}
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap bg-success/10 text-green-700">To Close</span>
+    {% endif %}
+  </div>
+{% endif %}

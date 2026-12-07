@@ -219,16 +219,19 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 
         Unlike the list above it, the groups take no Type, Sort or Show all:
         they always hold every active task and request, so each project
-        shows all that is next in it. Inside a group the rows run in the
-        list's default order -- by the date each shows (a task's deadline,
-        the user's own; a request's arrival), oldest first, undated tasks
-        last -- so the next thing to do leads. Projects follow the same
-        rule by their first row, and a project with nothing active has no
-        group at all.
+        shows all that is next in it. Inside a group the tasks run by
+        deadline (the user's own), soonest first and undated last, and the
+        requests by arrival, oldest first -- so the next thing to do leads.
+        Projects run by their most pressing row on the list's own rule (a
+        task's deadline, a request's arrival, oldest first), and a project
+        with nothing active has no group at all.
 
-        Each group is {"project", "items", "task_count", "request_count",
-        "next_deadline", "next_deadline_tz", "overdue_count"}, its items
-        shaped like the list's ({"kind", "obj", "date"}).
+        Each group is {"project", "tasks", "requests", "task_count",
+        "request_count", "next_deadline", "next_deadline_tz",
+        "overdue_count"}: the project's tasks (Task objects, next due first)
+        and requests (shaped like the list's, {"kind", "obj", "date"},
+        longest waiting first) kept apart, as the group shows them in two
+        tables.
         """
         from django.db.models import F
 
@@ -251,18 +254,20 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             project = item["obj"].project
             group = groups.setdefault(project.pk, {
                 "project": project,
-                "items": [],
+                "tasks": [],
+                "requests": [],
                 "task_count": 0,
                 "request_count": 0,
                 "next_deadline": None,
                 "next_deadline_tz": None,
                 "overdue_count": 0,
             })
-            group["items"].append(item)
             if item["kind"] != "task":
+                group["requests"].append(item)
                 group["request_count"] += 1
                 continue
             task = item["obj"]
+            group["tasks"].append(task)
             group["task_count"] += 1
             if task.my_deadline is not None:
                 # Tasks arrive deadline-first, so the first dated one is next.

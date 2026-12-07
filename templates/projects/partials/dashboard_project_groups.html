@@ -7,10 +7,15 @@ group.
 
 Each group is a native <details>, closed at first: its summary names the
 project and counts what waits there, with the next due date (red once
-past); opening it lists the project's rows -- the list's own task and
-request cards, the task cards without the project name the group already
-gives. <details> opens and closes without JavaScript and is announced as
-expandable by screen readers.
+past); opening it shows the project's work as two tables, tasks apart from
+requests, each under its own heading and left out when empty. <details>
+opens and closes without JavaScript and is announced as expandable by
+screen readers.
+
+A table row opens what it is about, as a card does in the list: its first
+cell holds the real link (keyboard and screen-reader users reach it
+there), and a click anywhere else on the row follows the same link, the
+convenience the board's table view also gives.
 
 The section sits outside #dashboard-open-work, so the list's Type, Sort
 and Show all (which swap only that section) leave the groups, and which of
@@ -26,15 +31,15 @@ them are open, as they are.
     <div class="flex flex-col gap-2">
       {% for group in project_groups %}
         <details class="dashboard-project-group brand-card group" data-project="{{ group.project.pk }}">
-          <summary class="flex items-center gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[inherit] hover:bg-brand-lighter/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-navy">
+          <summary class="flex items-center flex-wrap gap-x-3 gap-y-1 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-[inherit] hover:bg-brand-lighter/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-navy">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
                  stroke-width="2.2" stroke="currentColor"
                  class="w-3.5 h-3.5 shrink-0 text-brand-text/50 transition-transform group-open:rotate-90" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
             </svg>
-            <span class="flex-1 min-w-0 text-base font-semibold text-brand-navy leading-snug truncate">{{ group.project.name }}</span>
+            <span class="flex-1 min-w-[12rem] text-base font-semibold text-brand-navy leading-snug">{{ group.project.name }}</span>
 
-            <span class="shrink-0 flex items-center gap-3 flex-wrap justify-end text-xs text-brand-text/60">
+            <span class="ml-auto pl-6 sm:pl-0 flex items-center gap-3 flex-wrap justify-end text-xs text-brand-text/60">
               {% if group.next_deadline %}
                 <span class="inline-flex items-center gap-1 {% if group.next_deadline < now %}text-error font-medium{% endif %}">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
@@ -50,16 +55,78 @@ them are open, as they are.
             </span>
           </summary>
 
-          <ul aria-label="{{ group.project.name }}: active tasks and requests"
-              class="flex flex-col gap-2 list-none m-0 px-3 pb-3 pt-1">
-            {% for item in group.items %}
-              {% if item.kind == 'task' %}
-                {% include "projects/partials/dashboard_task_row.html" with task=item.obj hide_project=True %}
-              {% else %}
-                {% include "projects/partials/dashboard_request_row.html" %}
-              {% endif %}
-            {% endfor %}
-          </ul>
+          <div class="flex flex-col gap-4 px-4 pb-4 pt-1">
+            {% if group.tasks %}
+              <div class="flex flex-col gap-2">
+                <h3 class="text-xs font-semibold uppercase tracking-wide text-brand-text/60">Tasks</h3>
+                <div class="overflow-x-auto rounded-lg border border-brand-navy/10">
+                  <table class="table table-sm">
+                    <caption class="sr-only">Tasks waiting on you in {{ group.project.name }}</caption>
+                    <thead class="bg-brand-lighter text-brand-navy">
+                      <tr>
+                        <th scope="col">Task</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Due</th>
+                        <th scope="col">Priority</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for task in group.tasks %}
+                        {% url 'tasks:detail' project_pk=task.project_id pk=task.pk as task_url %}
+                        <tr class="hover:bg-brand-lighter/60 cursor-pointer transition-colors"
+                            @click="window.location.href = '{{ task_url }}'">
+                          <th scope="row" class="font-medium text-brand-navy min-w-[11rem] max-w-md">
+                            <a href="{{ task_url }}" @click.stop class="hover:text-brand-coral transition-colors">{{ task.name }}</a>
+                          </th>
+                          <td>
+                            {% include "projects/partials/dashboard_task_status_pills.html" with pills_class="flex items-center gap-1.5 flex-wrap" %}
+                          </td>
+                          <td class="text-xs whitespace-nowrap">
+                            {% if task.my_deadline %}
+                              <span class="{% if task.my_deadline < now %}text-error font-medium{% else %}text-brand-text/80{% endif %}">{{ task.my_deadline|in_zone:task.my_deadline_tz|date:"M j, Y" }}</span>{% if task.my_deadline != task.deadline %} <span class="text-brand-text/60" title="An individual deadline a Lead set for you{% if task.deadline %}; the task is due {{ task.deadline|in_zone:task.timezone|date:"M j, Y" }}{% endif %}">(your deadline)</span>{% endif %}
+                            {% else %}
+                              <span class="text-brand-text/40">&mdash;</span>
+                            {% endif %}
+                          </td>
+                          <td class="text-xs whitespace-nowrap">
+                            {% if task.is_priority %}
+                              {% include "_components/priority_flag.html" %}
+                            {% else %}
+                              <span class="text-brand-text/40">&mdash;</span>
+                            {% endif %}
+                          </td>
+                        </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            {% endif %}
+
+            {% if group.requests %}
+              <div class="flex flex-col gap-2">
+                <h3 class="text-xs font-semibold uppercase tracking-wide text-brand-text/60">Requests</h3>
+                <div class="overflow-x-auto rounded-lg border border-brand-navy/10">
+                  <table class="table table-sm">
+                    <caption class="sr-only">Requests waiting on you in {{ group.project.name }}</caption>
+                    <thead class="bg-brand-lighter text-brand-navy">
+                      <tr>
+                        <th scope="col">From</th>
+                        <th scope="col">Type</th>
+                        <th scope="col">Role</th>
+                        <th scope="col">Received</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for item in group.requests %}
+                        {% include "projects/partials/dashboard_request_table_row.html" %}
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            {% endif %}
+          </div>
         </details>
       {% endfor %}
     </div>
