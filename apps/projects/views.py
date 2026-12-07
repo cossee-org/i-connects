@@ -1786,23 +1786,50 @@ class ReviewJoinRequestView(ProjectManagerRequiredMixin, ProjectContextMixin, Vi
 class ProjectJoinRequestListView(
     ProjectManagerRequiredMixin, ProjectContextMixin, ListView
 ):
-    """PM-facing list of pending join requests for a project."""
+    """PM-facing list of pending join requests for a project.
+
+    ``?request=<pk>`` names one request to bring to the top of the list and
+    mark -- the one the Lead clicked on their dashboard -- with the rest
+    after it, oldest first as ever. A pk that is not a pending request of
+    this project (already answered, say, when the page reloads after the
+    Review dialog) is ignored.
+    """
 
     template_name = "projects/join_requests.html"
     context_object_name = "join_requests"
 
+    def _focused_pk(self):
+        try:
+            return int(self.request.GET.get("request", ""))
+        except ValueError:
+            return None
+
     def get_queryset(self):
-        return (
-            JoinRequest.objects.filter(
-                project=self.project, status=JoinRequestStatus.PENDING
+        from django.db.models import Case, IntegerField, Value, When
+
+        queryset = JoinRequest.objects.filter(
+            project=self.project, status=JoinRequestStatus.PENDING
+        ).select_related("user")
+        focused_pk = self._focused_pk()
+        if focused_pk is None:
+            return queryset.order_by("created_at")
+        return queryset.annotate(
+            _focus_rank=Case(
+                When(pk=focused_pk, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
             )
-            .select_related("user")
-            .order_by("created_at")
-        )
+        ).order_by("_focus_rank", "created_at")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["decline_form"] = JoinRequestDeclineForm()
+        focused_pk = self._focused_pk()
+        context["focused_join_request_pk"] = (
+            focused_pk
+            if any(jr.pk == focused_pk for jr in context["join_requests"])
+            else None
+        )
         return context
 
 

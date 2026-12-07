@@ -1264,10 +1264,8 @@ def test_dashboard_request_list_merges_join_requests_and_invitations(client, use
     assert other_user.name in content
     assert "Invited" in content
     assert (
-        reverse(
-            "projects:review_join_request",
-            kwargs={"pk": project.pk, "join_request_pk": join_request.pk},
-        )
+        reverse("projects:join_requests", kwargs={"pk": project.pk})
+        + f"?request={join_request.pk}"
         in content
     )
     assert (
@@ -1699,9 +1697,9 @@ def test_dashboard_request_rows_pill_lead_requests_only(client, user, other_user
 
 @pytest.mark.django_db
 def test_dashboard_request_rows_are_links_without_a_review_button(client, user, other_user):
-    """Each request row is one link to where it is answered, as a task row
-    is to its task -- no separate Review button -- and its type pill is the
-    word alone, "Join Request" or "Invitation"."""
+    """Each request row is one link, as a task row is to its task -- no
+    separate Review button -- and its type pill is the word alone, "Join
+    Request" or "Invitation"."""
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Managed", "status": ProjectStatus.ACTIVE, "is_public": True},
@@ -1725,12 +1723,15 @@ def test_dashboard_request_rows_are_links_without_a_review_button(client, user, 
     start = content.index('<ul aria-label="Active tasks and requests"')
     rows = content[start : content.index("</ul>", start)]
 
-    review_url = reverse(
+    # A join request opens Contributors > Join requests with it on top, not
+    # the review page itself: the Lead reviews it from there.
+    list_url = reverse("projects:join_requests", kwargs={"pk": project.pk})
+    invite_url = reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code})
+    assert f'<a href="{list_url}?request={join_request.pk}"' in rows
+    assert reverse(
         "projects:review_join_request",
         kwargs={"pk": project.pk, "join_request_pk": join_request.pk},
-    )
-    invite_url = reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code})
-    assert f'<a href="{review_url}?source=incoming"' in rows
+    ) not in rows
     assert f'<a href="{invite_url}"' in rows
     assert ">\n                Review\n" not in rows
     assert "btn-primary" not in rows
@@ -1742,6 +1743,88 @@ def test_dashboard_request_rows_are_links_without_a_review_button(client, user, 
     for label in ("Join Request", "Invitation"):
         pill_start = rows.rindex("<span", 0, rows.index(f">{label}</span>"))
         assert "<svg" not in rows[pill_start : rows.index(f">{label}</span>")]
+
+
+@pytest.mark.django_db
+def test_join_requests_page_puts_the_requested_one_on_top(client, user, other_user):
+    """?request=<pk> -- where a dashboard join request leads -- brings that
+    request to the top of Contributors > Join requests and shades it, the
+    rest following oldest first. Its Review button opens the usual dialog."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.projects.models import JoinRequest
+
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Wanted", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    names = ["First Asker", "Second Asker", "Third Asker"]
+    requests = []
+    for days_ago, name in zip((3, 2, 1), names):
+        asker = get_user_model().objects.create_user(
+            email=f"{name.split()[0].lower()}@test.com", password="password123", name=name
+        )
+        jr = create_join_request(
+            project=project, user=asker, requested_privilege=MemberPrivileges.CONTRIBUTOR
+        )
+        JoinRequest.objects.filter(pk=jr.pk).update(
+            created_at=timezone.now() - timedelta(days=days_ago)
+        )
+        requests.append(jr)
+
+    client.force_login(user)
+    url = reverse("projects:join_requests", kwargs={"pk": project.pk})
+
+    plain = client.get(url)
+    assert [jr.user.name for jr in plain.context["join_requests"]] == names
+    assert plain.context["focused_join_request_pk"] is None
+    assert "data-focused-request" not in plain.content.decode()
+
+    focused = client.get(url, {"request": requests[1].pk})
+    assert [jr.user.name for jr in focused.context["join_requests"]] == [
+        "Second Asker", "First Asker", "Third Asker",
+    ]
+    content = focused.content.decode()
+    assert content.count("data-focused-request") == 1
+    row = content[content.index("data-focused-request") :]
+    row = row[: row.index("</tr>")]
+    assert "Second Asker" in row
+    assert reverse(
+        "projects:review_join_request",
+        kwargs={"pk": project.pk, "join_request_pk": requests[1].pk},
+    ) in row
+
+
+@pytest.mark.django_db
+def test_join_requests_page_ignores_a_request_it_cannot_focus(client, user, other_user):
+    """An answered request, another project's, or a garbled pk leaves the
+    list in its usual order, unmarked."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Mine", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    elsewhere = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Elsewhere", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    answered = create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    answered.status = JoinRequestStatus.APPROVED
+    answered.save(update_fields=["status"])
+    foreign = create_join_request(
+        project=elsewhere, user=user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+
+    client.force_login(user)
+    url = reverse("projects:join_requests", kwargs={"pk": project.pk})
+    for value in (answered.pk, foreign.pk, "abc", ""):
+        response = client.get(url, {"request": value})
+        assert response.status_code == 200
+        assert response.context["focused_join_request_pk"] is None
+        assert "data-focused-request" not in response.content.decode()
 
 
 # ---------------------------------------------------------------------------

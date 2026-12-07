@@ -5,9 +5,11 @@ join request to a project the user leads, or an invitation addressed to
 them. dashboard.html interleaves these with the task rows
 (dashboard_task_row.html) by date.
 
-The row is one link to where the request is answered -- the join
-request's review page, or the invitation's accept-or-decline page -- as a
-task row is one link to its task. Its sentence names who asked for what,
+The row is one link to where the request is answered -- for a join
+request, the project's Join requests page (Contributors > Join requests)
+with this request brought to the top, where its Review button opens the
+approve / decline dialog; for an invitation, its accept-or-decline page --
+as a task row is one link to its task. Its sentence names who asked for what,
 which is also the link's accessible name.
 
 Rows share their shape with the task rows so the two read as one list:
@@ -18,7 +20,7 @@ behind a clock. Keep the two partials in step.
 <li>
   {% if item.kind == 'join_request' %}
     {% with jr=item.obj %}
-      <a href="{% url 'projects:review_join_request' pk=jr.project.pk join_request_pk=jr.pk %}?source=incoming"
+      <a href="{% url 'projects:join_requests' pk=jr.project.pk %}?request={{ jr.pk }}"
          class="brand-card px-3 py-2 hover:shadow-md transition flex items-start gap-3">
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
           <p class="text-sm leading-snug truncate">
