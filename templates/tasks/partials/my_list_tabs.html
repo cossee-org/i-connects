@@ -6,8 +6,8 @@
   the other filters carry over and the list starts again from page one. Each tab carries its total of open tasks
   (views.MyTaskListView.task_tabs, from TaskQuerySet.my_list_counts) —
   All's is the header's and the sidebar's — whatever the search and
-  filters, which the results summary counts instead. Waiting for Others'
-  count is grey, not coral: nothing there waits on the user.
+  filters, which the results summary counts instead. Every tab's count is
+  the same coral pill.
 {% endcomment %}
 <div id="task-tabs"
      class="flex gap-6 border-b border-brand-light mb-6 overflow-x-auto overflow-y-hidden" role="tablist" aria-label="Task type">
@@ -41,7 +41,7 @@
       </svg>
       {{ tab.label }}
       {% if tab.count %}
-        <span class="text-[11px] font-semibold leading-none rounded-full px-1.5 py-0.5 min-w-[1.25rem] text-center {% if tab.value == "waiting" %}bg-gray-200 text-gray-700{% else %}bg-brand-coral text-white{% endif %}">{{ tab.count }}</span>
+        <span class="text-[11px] font-semibold leading-none rounded-full px-1.5 py-0.5 min-w-[1.25rem] text-center bg-brand-coral text-white">{{ tab.count }}</span>
       {% endif %}
     </button>
   {% endfor %}
