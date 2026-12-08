@@ -1064,7 +1064,7 @@ def _active_task_rows(content):
 
 @pytest.mark.django_db
 def test_dashboard_list_orders_by_deadline_and_caps(client, user):
-    """The list is ordered by deadline (undated last either way) and shows
+    """Due soon orders the list by deadline (undated last) and shows
     its first ITEM_LIMIT rows, then a "Show all" that lists the rest right
     on the dashboard -- not a link out to the Tasks page."""
     from datetime import timedelta
@@ -1088,12 +1088,12 @@ def test_dashboard_list_orders_by_deadline_and_caps(client, user):
     undated.assigned_members.add(member)
 
     client.force_login(user)
-    response = client.get(reverse("projects:dashboard"), {"sort": "oldest"})
+    response = client.get(reverse("projects:dashboard"), {"sort": "due"})
     content = response.content.decode()
 
     assert response.status_code == 200
     assert 'id="dashboard-open-work-heading"' in content
-    # Oldest first, capped: the earliest deadlines are shown...
+    # Due soon, capped: the earliest deadlines are shown...
     names = [t.name for t in response.context["active_tasks"]]
     assert names == [f"Dated task {i}" for i in range(DashboardView.ITEM_LIMIT)]
     # ...and everything past the cap is not, undated tasks included even
@@ -1102,11 +1102,11 @@ def test_dashboard_list_orders_by_deadline_and_caps(client, user):
     assert "Undated task" not in content
     assert response.context["active_tasks_total"] == overflow + 1
     # Show all stays on the dashboard, keeping the sort it was on.
-    show_all = reverse("projects:dashboard") + "?sort=oldest&amp;all=1"
+    show_all = reverse("projects:dashboard") + "?sort=due&amp;all=1"
     assert f'href="{show_all}"' in content
     assert reverse("tasks:my_list") + '"' not in content.split('id="dashboard-open-work-list"')[1]
 
-    expanded = client.get(reverse("projects:dashboard"), {"sort": "oldest", "all": "1"})
+    expanded = client.get(reverse("projects:dashboard"), {"sort": "due", "all": "1"})
     names = [t.name for t in expanded.context["active_tasks"]]
     assert names == [f"Dated task {i}" for i in range(overflow)] + ["Undated task"]
     assert "Show less" in expanded.content.decode()
@@ -1365,9 +1365,10 @@ def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_use
 
 @pytest.mark.django_db
 def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_user):
-    """Tasks and requests are one list, not two groups: rows fall into one
-    order by the date each shows -- a task's deadline, a request's arrival
-    -- with undated tasks last whichever way it runs."""
+    """Tasks and requests are one list, not two groups. Newest first and
+    Oldest first run every row by when it came in; Due soon runs the dated
+    tasks by deadline, then the rest -- requests and undated tasks -- the
+    longest-waiting first."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1380,9 +1381,16 @@ def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_us
         form_data={"name": "Mixed", "status": ProjectStatus.ACTIVE, "is_public": True},
     )
     member = ProjectMember.objects.filter(project=project, users=user).first()
-    _task(project, member, "Overdue task", deadline=now - timedelta(days=2)).assigned_members.add(member)
-    _task(project, member, "Upcoming task", deadline=now + timedelta(days=2)).assigned_members.add(member)
-    _task(project, member, "Undated task").assigned_members.add(member)
+    from apps.tasks.models import Task
+
+    for name, deadline, age in (
+        ("Overdue task", now - timedelta(days=2), timedelta(days=4)),
+        ("Upcoming task", now + timedelta(days=2), timedelta(minutes=30)),
+        ("Undated task", None, timedelta(hours=3)),
+    ):
+        task = _task(project, member, name, deadline=deadline)
+        task.assigned_members.add(member)
+        Task.objects.filter(pk=task.pk).update(created_at=now - age)
     old_request = create_join_request(
         project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
     )
@@ -1404,14 +1412,19 @@ def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_us
             i["obj"].name if i["kind"] == "task" else i["obj"].user.name for i in items
         ]
 
+    newest = ["Upcoming task", "Newcomer", "Undated task", "Overdue task", other_user.name]
     # Newest first is the default.
-    assert order() == ["Upcoming task", "Newcomer", "Overdue task", other_user.name, "Undated task"]
-    assert order(sort="oldest") == [other_user.name, "Overdue task", "Newcomer", "Upcoming task", "Undated task"]
+    assert order() == newest
+    assert order(sort="newest") == newest
+    assert order(sort="oldest") == newest[::-1]
+    assert order(sort="due") == [
+        "Overdue task", "Upcoming task", other_user.name, "Undated task", "Newcomer",
+    ]
 
     # One list in the page, too: a request row sits between task rows.
     content = client.get(url).content.decode()
     assert content.count("<ul aria-label=\"Active tasks and requests\"") == 1
-    assert content.index("Upcoming task") < content.index("Newcomer") < content.index("Overdue task")
+    assert content.index("Upcoming task") < content.index("Newcomer") < content.index("Undated task")
 
 
 @pytest.mark.django_db
@@ -1454,9 +1467,9 @@ def test_dashboard_show_all_covers_tasks_and_requests_together(client, user, oth
 
 
 @pytest.mark.django_db
-def test_dashboard_sort_runs_tasks_by_deadline_in_both_directions(client, user):
-    """Both sorts key off the deadline the row shows; a task with no
-    deadline sorts last either way rather than leading the oldest list."""
+def test_dashboard_sorts_tasks_by_creation_or_by_deadline(client, user):
+    """Newest first and Oldest first run tasks by when they were made; Due
+    soon by deadline, a task with no deadline last."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1467,21 +1480,29 @@ def test_dashboard_sort_runs_tasks_by_deadline_in_both_directions(client, user):
     )
     member = ProjectMember.objects.filter(project=project, users=user).first()
     now = timezone.now()
-    _task(project, member, "Soon", deadline=now + timedelta(days=1)).assigned_members.add(member)
-    _task(project, member, "Later", deadline=now + timedelta(days=9)).assigned_members.add(member)
-    _task(project, member, "Undated").assigned_members.add(member)
+    from apps.tasks.models import Task
+
+    # Made in this order: Undated, Later, Soon.
+    for name, deadline, age in (
+        ("Undated", None, 3),
+        ("Later", now + timedelta(days=9), 2),
+        ("Soon", now + timedelta(days=1), 1),
+    ):
+        task = _task(project, member, name, deadline=deadline)
+        task.assigned_members.add(member)
+        Task.objects.filter(pk=task.pk).update(created_at=now - timedelta(days=age))
 
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    # Newest first is the default: the latest deadline leads, undated trails.
-    newest = client.get(url)
-    assert [t.name for t in newest.context["active_tasks"]] == ["Later", "Soon", "Undated"]
-    assert newest.context["current_sort"] == "newest"
+    def names(**params):
+        response = client.get(url, params)
+        return response.context["current_sort"], [t.name for t in response.context["active_tasks"]]
 
-    oldest = client.get(url, {"sort": "oldest"})
-    assert [t.name for t in oldest.context["active_tasks"]] == ["Soon", "Later", "Undated"]
-    assert oldest.context["current_sort"] == "oldest"
+    # Newest first is the default.
+    assert names() == ("newest", ["Soon", "Later", "Undated"])
+    assert names(sort="oldest") == ("oldest", ["Undated", "Later", "Soon"])
+    assert names(sort="due") == ("due", ["Soon", "Later", "Undated"])
 
 
 @pytest.mark.django_db
@@ -1511,10 +1532,27 @@ def test_dashboard_sort_runs_requests_by_age_in_both_directions(client, user, ot
         item["obj"].project.name for item in newest.context["incoming_requests"]
     ] == ["Second Asked", "First Asked"]
 
-    oldest = client.get(url, {"sort": "oldest"})
-    assert [
-        item["obj"].project.name for item in oldest.context["incoming_requests"]
-    ] == ["First Asked", "Second Asked"]
+    # Oldest first, and Due soon: a request has no deadline, so it waits
+    # its turn by age, the longest-waiting first.
+    for sort in ("oldest", "due"):
+        response = client.get(url, {"sort": sort})
+        assert [
+            item["obj"].project.name for item in response.context["incoming_requests"]
+        ] == ["First Asked", "Second Asked"]
+
+
+@pytest.mark.django_db
+def test_dashboard_sort_menu_offers_newest_oldest_and_due_soon(client, user):
+    """The Sort menu's three options, in order, and the button's accessible
+    name gives the one in effect."""
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard"), {"sort": "due"}).content.decode()
+    start = content.index('aria-label="Sort: ')
+    form = content[start : content.index("</form>", start)]
+    assert re.findall(r"pick\('([^']*)'\)[^>]*>([^<]*)<", form) == [
+        ("newest", "Newest first"), ("oldest", "Oldest first"), ("due", "Due soon"),
+    ]
+    assert form.startswith('aria-label="Sort: Due soon"')
 
 
 @pytest.mark.django_db

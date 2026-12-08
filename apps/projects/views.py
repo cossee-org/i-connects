@@ -188,16 +188,18 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     TYPE_INDENTED = (
         "todo", "review", "verify", "close", "overdue", "join_requests", "invitations",
     )
-    # Both sorts key off the date each row already shows -- a task's
-    # deadline, a request's date of arrival -- so tasks and requests fall
-    # into one order that always matches what is on screen. A task with no
-    # deadline has nothing to compare, so it sorts last either way rather
-    # than leading the "oldest" list.
+    # Newest first / Oldest first run every row by when it came in -- a
+    # task's creation, a request's arrival -- so tasks and requests fall
+    # into one order. Due soon runs the tasks with a deadline (the user's
+    # own) soonest first, overdue ones leading; the rows with no deadline --
+    # requests and undated tasks -- follow, the longest-waiting first.
     #
-    # "newest" is the default, and first in the menu.
+    # "newest" is the default, and first in the menu. Each option is
+    # (value, menu label, the name the button's aria-label gives it).
     SORT_OPTIONS = (
-        ("newest", "Date (newest first)", "Newest"),
-        ("oldest", "Date (oldest first)", "Oldest"),
+        ("newest", "Newest first", "Newest first"),
+        ("oldest", "Oldest first", "Oldest first"),
+        ("due", "Due soon", "Due soon"),
     )
     _SORTS = tuple(value for value, _label, _short in SORT_OPTIONS)
 
@@ -379,12 +381,15 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         if current_type in type_filters:
             matching_tasks_qs = matching_tasks_qs.filter(type_filters[current_type])
 
-        # nulls_last keeps undated tasks at the end in both directions
+        # In the merged list's order, so the first ITEM_LIMIT are the ones
+        # it can need. nulls_last keeps undated tasks after the dated ones
         # (SQLite orders NULLs before everything by default, Postgres after).
-        if current_sort == "newest":
-            task_order = (F("my_deadline").desc(nulls_last=True), "-created_at", "id")
-        else:
+        if current_sort == "due":
             task_order = (F("my_deadline").asc(nulls_last=True), "created_at", "id")
+        elif current_sort == "oldest":
+            task_order = ("created_at", "id")
+        else:
+            task_order = ("-created_at", "-id")
 
         if not shows_tasks:
             context["active_tasks"] = []
@@ -467,25 +472,29 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             matching_requests = []
         context["incoming_request_match_count"] = len(matching_requests)
 
-        # --- The one list: tasks and requests, interleaved by date ---------
-        # Each row keyed on the date it shows: a task's deadline (the user's
-        # own), a request's arrival. Dated rows run in the Sort's direction;
-        # undated tasks trail either way, in the order they came. Both
-        # sources are already in that order, and Python's sort is stable, so
-        # rows on the same date keep it.
+        # --- The one list: tasks and requests, interleaved -----------------
+        # In the Sort's order (see SORT_OPTIONS). Both sources are already
+        # in it, and Python's sort is stable, so rows on the same key keep
+        # it.
         items = [
-            {"kind": "task", "obj": task, "date": task.my_deadline}
-            for task in context["active_tasks"]
-        ] + [
-            {**item, "date": item["obj"].created_at} for item in matching_requests
-        ]
-        dated = sorted(
-            (item for item in items if item["date"] is not None),
-            key=lambda item: item["date"],
-            reverse=current_sort == "newest",
-        )
-        undated = [item for item in items if item["date"] is None]
-        open_work = dated + undated
+            {"kind": "task", "obj": task} for task in context["active_tasks"]
+        ] + list(matching_requests)
+        if current_sort == "due":
+            due = sorted(
+                (i for i in items if i["kind"] == "task" and i["obj"].my_deadline),
+                key=lambda i: i["obj"].my_deadline,
+            )
+            no_due = sorted(
+                (i for i in items if not (i["kind"] == "task" and i["obj"].my_deadline)),
+                key=lambda i: i["obj"].created_at,
+            )
+            open_work = due + no_due
+        else:
+            open_work = sorted(
+                items,
+                key=lambda i: i["obj"].created_at,
+                reverse=current_sort == "newest",
+            )
 
         match_count = (
             context["active_tasks_match_count"] + context["incoming_request_match_count"]
