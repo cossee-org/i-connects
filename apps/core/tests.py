@@ -312,3 +312,40 @@ def test_beat_scheduler_leaves_no_heartbeat_when_the_tick_fails(
         _scheduler_without_init().tick()
 
     assert not heartbeat.exists()
+
+
+@pytest.mark.django_db
+def test_flash_messages_render_as_brand_cards(client, user):
+    """Flash messages are white cards with a coloured left edge, in line
+    with the page: navy with a check for success, fading after 5 seconds;
+    navy with "!" for a warning and coral with "!" for an error, both
+    staying until dismissed, the error announced at once. Each has a close
+    button; none is a DaisyUI alert any more."""
+    from django.contrib.messages import constants
+    from django.contrib.messages.storage.base import Message
+    from django.contrib.messages.storage.cookie import CookieStorage
+    from django.test import RequestFactory
+
+    storage = CookieStorage(RequestFactory().get("/"))
+    client.cookies["messages"] = storage._encode([
+        Message(constants.SUCCESS, "Project updated."),
+        Message(constants.WARNING, "Check the dates."),
+        Message(constants.ERROR, "Could not send."),
+    ])
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+
+    start = content.index('id="flash-messages"')
+    assert 'role="status" aria-live="polite"' in content[start : start + 80]
+    assert "alert-success" not in content and "alert-error" not in content
+
+    cards = re.split(r'(?=<div x-data="flash\()', content[start : content.index("</main>", start)])[1:]
+    assert len(cards) == 3
+    success, warning, error = cards
+    assert 'x-data="flash(5000)"' in success and "border-l-brand-navy" in success
+    assert "Project updated." in success and 'role="alert"' not in success
+    assert 'x-data="flash(0)"' in warning and "border-l-brand-navy" in warning
+    assert 'x-data="flash(0)"' in error and "border-l-brand-coral" in error
+    assert 'role="alert"' in error
+    for card in cards:
+        assert "bg-white" in card and 'aria-label="Dismiss message"' in card

@@ -939,6 +939,39 @@
   </script>
 
   {% comment %}Vendored locally so the UI works in environments whose network policy blocks external hosts.{% endcomment %}
+  <script>
+    // A flash message (the list at the top of <main>). One that closes
+    // itself waits `duration` ms, the clock stopping while the pointer is
+    // over it or focus is in it, so it never goes while being read. One
+    // with no duration stays until dismissed.
+    document.addEventListener("alpine:init", () => {
+      Alpine.data("flash", (duration) => ({
+        shown: true,
+        paused: false,
+        remaining: duration,
+        startedAt: 0,
+        handle: null,
+        init() { this.resume(); },
+        resume() {
+          if (!duration || !this.shown) return;
+          this.paused = false;
+          this.startedAt = Date.now();
+          this.handle = setTimeout(() => this.dismiss(), this.remaining);
+        },
+        pause() {
+          if (!duration || this.paused || !this.handle) return;
+          this.paused = true;
+          clearTimeout(this.handle);
+          this.handle = null;
+          this.remaining = Math.max(0, this.remaining - (Date.now() - this.startedAt));
+        },
+        dismiss() {
+          clearTimeout(this.handle);
+          this.shown = false;
+        },
+      }));
+    });
+  </script>
   <script src="{% static 'js/vendor/htmx.min.js' %}"></script>
   <script defer src="{% static 'js/vendor/alpine.min.js' %}"></script>
   <script src="{% static 'js/vendor/sortable.min.js' %}"></script>
@@ -1279,14 +1312,52 @@
 
     <main id="main-content" tabindex="-1" class="flex-1 min-w-0" role="main">
       {% block sidebar %}{% endblock %}
-      {# Flash messages #}
+      {% comment %}
+        Flash messages, at the top of the page in line with its content: a
+        white card with a coloured left edge, the style of the project
+        page's invitation and join-request panels. An icon goes with the
+        colour so the kind never rests on colour alone: navy with a check
+        for success and info, navy with "!" for a warning, coral with "!"
+        for an error. Success and info fade after 5 seconds (the clock stops
+        while the pointer is over the card or focus is in it); a warning or
+        an error stays until dismissed. Every card has a close button. The
+        list is a polite live region, and an error is role="alert", so
+        screen readers announce each, an error at once. Without JavaScript
+        they simply stay.
+      {% endcomment %}
       {% if messages %}
-        <div class="px-4 sm:px-6 lg:px-8 pt-4 space-y-2" role="status" aria-live="polite">
+        <div id="flash-messages" role="status" aria-live="polite"
+             class="container mx-auto px-4 sm:px-6 lg:px-8 pt-4 max-w-7xl flex flex-col gap-2">
           {% for message in messages %}
-            <div class="alert {% if message.tags == 'success' %}alert-success{% elif message.tags == 'error' %}alert-error{% elif message.tags == 'warning' %}alert-warning{% else %}alert-info{% endif %} shadow-sm"
-                 {% if message.tags == 'error' %}role="alert"{% endif %}>
-              <span>{{ message }}</span>
+            {% with level=message.level_tag %}
+            <div x-data="flash({% if level == 'error' or level == 'warning' %}0{% else %}5000{% endif %})"
+                 x-show="shown"
+                 x-transition:leave="transition ease-in duration-300 motion-reduce:transition-none"
+                 x-transition:leave-start="opacity-100"
+                 x-transition:leave-end="opacity-0"
+                 @mouseenter="pause()" @mouseleave="resume()" @focusin="pause()" @focusout="resume()"
+                 {% if level == 'error' %}role="alert"{% endif %}
+                 data-flash-level="{{ level }}"
+                 class="flex items-center gap-3 bg-white border border-gray-200 border-l-4 {% if level == 'error' %}border-l-brand-coral{% else %}border-l-brand-navy{% endif %} rounded-lg px-3.5 py-2.5 shadow-sm text-sm text-brand-text">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                   stroke-width="1.8" stroke="currentColor"
+                   class="w-5 h-5 shrink-0 {% if level == 'error' %}text-brand-coral{% else %}text-brand-navy{% endif %}" aria-hidden="true">
+                {% if level == 'error' or level == 'warning' %}
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" />
+                {% else %}
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+                {% endif %}
+              </svg>
+              <span class="flex-1">{{ message }}</span>
+              <button type="button" @click="dismiss()" aria-label="Dismiss message"
+                      class="shrink-0 -m-1 p-1 rounded text-gray-400 hover:text-gray-600 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-navy/40">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                     stroke-width="2" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+                </svg>
+              </button>
             </div>
+            {% endwith %}
           {% endfor %}
         </div>
       {% endif %}
