@@ -3413,6 +3413,11 @@ def test_dashboard_marks_a_task_new_until_it_is_opened_and_again_when_work_arriv
     content = client.get(url).content.decode()
     card = _dashboard_row(content, "Fresh task")
     assert "data-new" in card and "border-l-brand-navy" in card
+    # White like the rest, with a navy "New" pill after the name.
+    assert "bg-brand-light" not in card
+    start = content.index(card)
+    row = content[start : content.index("</a>", start)]
+    assert re.search(r'<span aria-hidden="true" class="[^"]*bg-brand-navy[^"]*">New</span>', row)
     assert ">1 new</span>" in content
 
     client.get(reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk}))

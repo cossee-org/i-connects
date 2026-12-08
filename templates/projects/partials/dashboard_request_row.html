@@ -19,8 +19,9 @@ together they are the link's accessible name.
 Rows share their shape with the task rows so the two read as one list:
 line one at text-sm with the name in semibold navy and a pill cluster at
 the top right, then the project in text-xs grey, then a text-xs meta line
-with the date behind a clock. A new row (DashboardView.NEW_FOR) is a tinted
-card with a navy outline and edge and its first line in bold. Keep the two partials in
+with the date behind a clock. A new row (DashboardView.NEW_FOR) is a white
+card like the rest with a navy left edge, its first line in bold and a
+navy "New" pill after it. Keep the two partials in
 step.
 {% endcomment %}
 <li>
@@ -28,12 +29,15 @@ step.
     {% with jr=item.obj %}
       <a href="{% url 'projects:join_requests' pk=jr.project.pk %}?request={{ jr.pk }}"
          {% if item.is_new %}data-new{% endif %}
-         class="brand-card {% if item.is_new %}bg-brand-light/30 border-brand-navy/35 border-l-4 border-l-brand-navy pl-[9px] pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
+         class="brand-card {% if item.is_new %}border-l-4 border-l-brand-navy pl-[9px] pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
-          <p class="text-sm leading-snug truncate">
-            {% if item.is_new %}<span class="sr-only">New: </span>{% endif %}
-            <span class="{% if item.is_new %}font-bold{% else %}font-semibold{% endif %} text-brand-navy">{{ jr.user.name|default:jr.user.email }}</span>
-            <span class="{% if item.is_new %}font-semibold text-brand-text/80{% else %}text-brand-text/70{% endif %}">requested to join your project.</span>
+          <p class="flex items-center gap-2 min-w-0 text-sm leading-snug">
+            <span class="truncate min-w-0">
+              {% if item.is_new %}<span class="sr-only">New: </span>{% endif %}
+              <span class="{% if item.is_new %}font-bold{% else %}font-semibold{% endif %} text-brand-navy">{{ jr.user.name|default:jr.user.email }}</span>
+              <span class="{% if item.is_new %}font-semibold text-brand-text/80{% else %}text-brand-text/70{% endif %}">requested to join your project.</span>
+            </span>
+            {% if item.is_new %}<span aria-hidden="true" class="shrink-0 inline-flex items-center px-[7px] rounded-full bg-brand-navy text-white text-[10px] font-semibold uppercase tracking-wider leading-4">New</span>{% endif %}
           </p>
           <p class="text-xs text-brand-text/75 truncate">{{ jr.project.name }}</p>
 
@@ -67,12 +71,15 @@ step.
     {% with inv=item.obj %}
       <a href="{% url 'projects:detail' pk=inv.project_id %}"
          {% if item.is_new %}data-new{% endif %}
-         class="brand-card {% if item.is_new %}bg-brand-light/30 border-brand-navy/35 border-l-4 border-l-brand-navy pl-[9px] pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
+         class="brand-card {% if item.is_new %}border-l-4 border-l-brand-navy pl-[9px] pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
-          <p class="text-sm leading-snug truncate">
-            {% if item.is_new %}<span class="sr-only">New: </span>{% endif %}
-            <span class="{% if item.is_new %}font-bold{% else %}font-semibold{% endif %} text-brand-navy">{{ inv.added_by }}</span>
-            <span class="{% if item.is_new %}font-semibold text-brand-text/80{% else %}text-brand-text/70{% endif %}">invited you to join a project.</span>
+          <p class="flex items-center gap-2 min-w-0 text-sm leading-snug">
+            <span class="truncate min-w-0">
+              {% if item.is_new %}<span class="sr-only">New: </span>{% endif %}
+              <span class="{% if item.is_new %}font-bold{% else %}font-semibold{% endif %} text-brand-navy">{{ inv.added_by }}</span>
+              <span class="{% if item.is_new %}font-semibold text-brand-text/80{% else %}text-brand-text/70{% endif %}">invited you to join a project.</span>
+            </span>
+            {% if item.is_new %}<span aria-hidden="true" class="shrink-0 inline-flex items-center px-[7px] rounded-full bg-brand-navy text-white text-[10px] font-semibold uppercase tracking-wider leading-4">New</span>{% endif %}
           </p>
           <p class="text-xs text-brand-text/75 truncate">{{ inv.project.name }}</p>
 
