@@ -374,7 +374,9 @@
                  this.sortRows()
                },
                sortRows() {
-                 const table = this.$el
+                 // $root, not $el: called from a header's @click, $el is
+                 // that button; $root is this table (it holds the x-data).
+                 const table = this.$root
                  const field = { name: 'sortName', done: 'sortDone', reviewed: 'sortReviewed', verified: 'sortVerified' }[sortKey]
                  const dir = sortDesc ? -1 : 1
                  const people = [...table.tBodies].sort((a, b) => {

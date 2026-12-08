@@ -3112,6 +3112,11 @@ def test_the_matrix_headers_sort_its_rows(client, user, other_user):
         html = client.get(url).content.decode()
         for key in ("name", "done", "reviewed"):
             assert f"@click=\"sortBy('{key}')\"" in html, f"{name} cannot sort by {key}"
+        # The rows are the table's: called from a header's @click, Alpine's
+        # $el is that button, which has no rows to move -- the sort ran,
+        # flipped the arrow and moved nothing. $root is the table.
+        assert "const table = this.$root" in html, f"{name}: the sort reads the wrong element"
+        assert "const table = this.$el" not in html
         # The keys sit on each person's tbody, so their details row sorts with them.
         lead_row = html[html.index(f'data-assignee-person="{lead.pk}"') :]
         lead_row = lead_row[: lead_row.index(">")]
