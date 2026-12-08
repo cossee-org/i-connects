@@ -82,8 +82,9 @@
 
   {% comment %}
   Everything waiting on the user in one list: their active tasks and the
-  requests they can act on, interleaved in the Sort's order: Newest first,
-  Oldest first (by when each came in) or Due soon (by deadline).
+  requests they can act on, interleaved in the Sort's order: Newest first
+  (the default: newly assigned tasks and new requests lead) or Oldest
+  first, by when each came in.
 
   Every row is in the page; past the first ITEM_LIMIT they are hidden
   until "Show all", which shows them right here (the Tasks and Requests
@@ -100,12 +101,6 @@
           class="text-sm font-semibold uppercase tracking-wide text-brand-text/70 focus:outline-none">
         Active tasks and requests
       </h2>
-      {% if open_work_new_count %}
-        {# The rows that arrived since the user last opened them (DashboardView.NEW_FOR). #}
-        <span id="dashboard-open-work-new-count"
-              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-brand-navy/10 text-brand-navy">{{ open_work_new_count }} new</span>
-      {% endif %}
-
       <form method="get" id="filter-form-open-work" class="ml-auto flex items-center gap-2">
         <input type="hidden" name="type" id="type-input-open-work" value="{{ current_type }}">
         <input type="hidden" name="sort" id="sort-input-open-work" value="{{ current_sort }}">
@@ -189,13 +184,4 @@
   </section>
 
 </div>{# end main content #}
-
-<script>
-  // Back from a task or request opened from the list: the browser may show
-  // the dashboard as it was left, from its cache, with the row still new
-  // and on top. Load it again so the row takes its place among the rest.
-  window.addEventListener('pageshow', function (evt) {
-    if (evt.persisted) window.location.reload();
-  });
-</script>
 {% endblock %}

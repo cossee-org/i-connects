@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import redirect_to_login
@@ -147,15 +145,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     # the list already do that.
     ITEM_LIMIT = 10
 
-    # A row is "new" -- a navy edge and a "New" pill, and counted in the
-    # "N new" beside the list's heading -- from the moment it arrives for
-    # the user until they open it, for at most NEW_FOR. A task arrives
-    # when the user is put on it, and again whenever a part of it is marked
-    # done, reviewed or verified so that it waits on them to review, verify
-    # or close (TaskQuerySet.with_action_at); a request when it is sent.
-    # Opening it (SeenItem) clears the mark until something new arrives.
-    NEW_FOR = timedelta(days=7)
-
     # Controls on the "Active tasks and requests" list. "" is no type
     # filter (tasks and requests both); each other type narrows to tasks or
     # to requests and, for the finer ones, to a slice of them. Which map a
@@ -210,18 +199,14 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     # user -- for a task, when they were put on it or a part was marked
     # done, reviewed or verified so that it now waits on them
     # (TaskQuerySet.with_action_at); for a request, when it was sent -- so
-    # tasks and requests fall into one order. Due soon runs the tasks with a deadline (the user's
-    # own) soonest first, overdue ones leading; the rows with no deadline --
-    # requests and undated tasks -- follow, the longest-waiting first.
-    #
-    # In every sort the new rows (NEW_FOR) come first, then the rest.
+    # tasks and requests fall into one order: the newly assigned tasks and
+    # the new requests lead under Newest first.
     #
     # "newest" is the default, and first in the menu. Each option is
     # (value, menu label, the name the button's aria-label gives it).
     SORT_OPTIONS = (
         ("newest", "Newest first", "Newest first"),
         ("oldest", "Oldest first", "Oldest first"),
-        ("due", "Due soon", "Due soon"),
     )
     _SORTS = tuple(value for value, _label, _short in SORT_OPTIONS)
 
@@ -234,7 +219,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         user = self.request.user
 
         from django.db.models import (
-            BooleanField, Case, Count, Exists, F, OuterRef, Subquery, Q, Value, When,
+            BooleanField, Case, Count, Exists, OuterRef, Subquery, Q, Value, When,
         )
         from django.utils import timezone
         from apps.core.enums import TaskStatus, MemberPrivileges
@@ -368,32 +353,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 
         # When each task came to need the user (TaskQuerySet.with_action_at):
         # put on it, or a part marked done, reviewed or verified that now
-        # waits on their review, verification or close. "Newest first" and
-        # the "new" marks (NEW_FOR) both run on it.
-        new_since = timezone.now() - self.NEW_FOR
-        # When the user last opened the task. Compared to action_at here,
-        # not inside the subquery: an OuterRef to action_at would inline its
-        # own nested subqueries a level too deep.
-        last_seen = Subquery(
-            SeenItem.objects.filter(
-                user=user, kind=SeenItem.Kind.TASK, object_id=OuterRef("pk")
-            ).values("seen_at")[:1]
-        )
-        active_tasks_qs = (
-            active_tasks_qs.with_action_at(user)
-            .annotate(last_seen_at=last_seen)
-            .annotate(
-                is_new=Case(
-                    When(
-                        Q(action_at__gte=new_since)
-                        & (Q(last_seen_at__isnull=True) | Q(last_seen_at__lt=F("action_at"))),
-                        then=Value(True),
-                    ),
-                    default=Value(False),
-                    output_field=BooleanField(),
-                )
-            )
-        )
+        # waits on their review, verification or close. The Sort runs on it.
+        active_tasks_qs = active_tasks_qs.with_action_at(user)
 
         # The Tasks card's number is the Tasks page's (its All tab, and the
         # sidebar's): every open task on the user's list, Waiting ones
@@ -419,27 +380,17 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         if current_type in type_filters:
             matching_tasks_qs = matching_tasks_qs.filter(type_filters[current_type])
 
-        # In the merged list's order. nulls_last keeps undated tasks after
-        # the dated ones (SQLite orders NULLs before everything by default,
-        # Postgres after). New rows lead in every sort (see the merged list
-        # below), so the new tasks come first here too.
-        if current_sort == "due":
-            task_order = ("-is_new", F("my_deadline").asc(nulls_last=True), "action_at", "id")
-        elif current_sort == "oldest":
-            task_order = ("-is_new", "action_at", "id")
+        # In the merged list's order.
+        if current_sort == "oldest":
+            task_order = ("action_at", "id")
         else:
-            task_order = ("-is_new", "-action_at", "-id")
+            task_order = ("-action_at", "-id")
 
         if not shows_tasks:
             context["active_tasks"] = []
             context["active_tasks_match_count"] = 0
-            new_task_count = 0
         else:
-            counts = matching_tasks_qs.aggregate(
-                total=Count("pk"), new=Count("pk", filter=Q(is_new=True))
-            )
-            context["active_tasks_match_count"] = counts["total"]
-            new_task_count = counts["new"]
+            context["active_tasks_match_count"] = matching_tasks_qs.count()
             matching_tasks_qs = (
                 matching_tasks_qs.select_related("project", "container")
                 .prefetch_related("assigned_members")
@@ -499,18 +450,6 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             key=lambda item: item["obj"].created_at,
             reverse=current_sort == "newest",
         )
-        # New (see NEW_FOR): sent within NEW_FOR and not opened since.
-        seen_at = {
-            (kind, object_id): when
-            for kind, object_id, when in SeenItem.objects.filter(
-                user=user,
-                kind__in=(SeenItem.Kind.JOIN_REQUEST, SeenItem.Kind.INVITATION),
-            ).values_list("kind", "object_id", "seen_at")
-        }
-        for item in incoming_requests:
-            sent = item["obj"].created_at
-            seen = seen_at.get((item["kind"], item["obj"].pk))
-            item["is_new"] = sent >= new_since and (seen is None or seen < sent)
         context["incoming_request_count"] = len(incoming_requests)
 
         if current_type == "join_requests":
@@ -538,37 +477,12 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             obj = item["obj"]
             return obj.action_at if item["kind"] == "task" else obj.created_at
 
-        if current_sort == "due":
-            due = sorted(
-                (i for i in items if i["kind"] == "task" and i["obj"].my_deadline),
-                key=lambda i: i["obj"].my_deadline,
-            )
-            no_due = sorted(
-                (i for i in items if not (i["kind"] == "task" and i["obj"].my_deadline)),
-                key=arrived,
-            )
-            open_work = due + no_due
-        else:
-            open_work = sorted(
-                items,
-                key=arrived,
-                reverse=current_sort == "newest",
-            )
-        # New rows always lead: the ones not opened since they arrived, then
-        # the rest, each group in the Sort's order (the sort is stable). A
-        # task opened from here drops below them on the way back.
-        open_work.sort(
-            key=lambda i: not (i["obj"].is_new if i["kind"] == "task" else i["is_new"])
-        )
+        open_work = sorted(items, key=arrived, reverse=current_sort == "newest")
 
         match_count = (
             context["active_tasks_match_count"] + context["incoming_request_match_count"]
         )
         context["open_work_match_count"] = match_count
-        # Every new row the list holds.
-        context["open_work_new_count"] = new_task_count + sum(
-            1 for item in matching_requests if item["is_new"]
-        )
         # More rows than show at first: Show all reveals the rest.
         context["has_more_items"] = match_count > self.ITEM_LIMIT
         context["open_work"] = open_work

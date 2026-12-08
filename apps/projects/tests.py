@@ -1111,11 +1111,10 @@ def _active_task_rows(content):
 
 
 @pytest.mark.django_db
-def test_dashboard_list_orders_by_deadline_and_caps(client, user):
-    """Due soon orders the list by deadline (undated last). Every row is on
-    the page, those past the first ITEM_LIMIT hidden until "Show all" shows
-    them in the browser -- no request, and not a link out to the Tasks
-    page."""
+def test_dashboard_list_holds_every_row_and_collapses(client, user):
+    """Every row is on the page, newest first, those past the first
+    ITEM_LIMIT hidden until "Show all" shows them in the browser -- no
+    request, and not a link out to the Tasks page."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1137,14 +1136,14 @@ def test_dashboard_list_orders_by_deadline_and_caps(client, user):
     undated.assigned_members.add(member)
 
     client.force_login(user)
-    response = client.get(reverse("projects:dashboard"), {"sort": "due"})
+    response = client.get(reverse("projects:dashboard"))
     content = response.content.decode()
 
     assert response.status_code == 200
     assert 'id="dashboard-open-work-heading"' in content
-    # Due soon: earliest deadline first, undated last, every row rendered.
+    # Newest first, every row rendered: the last made leads.
     names = [t.name for t in response.context["active_tasks"]]
-    assert names == [f"Dated task {i}" for i in range(overflow)] + ["Undated task"]
+    assert names == ["Undated task"] + [f"Dated task {i}" for i in reversed(range(overflow))]
     assert "Undated task" in content
     assert response.context["active_tasks_total"] == overflow + 1
     # The list starts collapsed: rows past ITEM_LIMIT are hidden by CSS, and
@@ -1410,9 +1409,7 @@ def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_use
 @pytest.mark.django_db
 def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_user):
     """Tasks and requests are one list, not two groups. Newest first and
-    Oldest first run every row by when it came in; Due soon runs the dated
-    tasks by deadline, then the rest -- requests and undated tasks -- the
-    longest-waiting first."""
+    Oldest first run every row by when it came in, deadlines aside."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1461,9 +1458,8 @@ def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_us
     assert order() == newest
     assert order(sort="newest") == newest
     assert order(sort="oldest") == newest[::-1]
-    assert order(sort="due") == [
-        "Overdue task", "Upcoming task", other_user.name, "Undated task", "Newcomer",
-    ]
+    # Due soon is gone: an old link to it gets Newest first.
+    assert order(sort="due") == newest
 
     # One list in the page, too: a request row sits between task rows.
     content = client.get(url).content.decode()
@@ -1524,9 +1520,9 @@ def test_dashboard_short_list_has_no_show_all(client, user):
 
 
 @pytest.mark.django_db
-def test_dashboard_sorts_tasks_by_creation_or_by_deadline(client, user):
-    """Newest first and Oldest first run tasks by when they were made; Due
-    soon by deadline, a task with no deadline last."""
+def test_dashboard_sorts_tasks_by_when_they_were_made(client, user):
+    """Newest first and Oldest first run tasks by when they were made, not
+    by deadline."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1559,7 +1555,7 @@ def test_dashboard_sorts_tasks_by_creation_or_by_deadline(client, user):
     # Newest first is the default.
     assert names() == ("newest", ["Soon", "Later", "Undated"])
     assert names(sort="oldest") == ("oldest", ["Undated", "Later", "Soon"])
-    assert names(sort="due") == ("due", ["Soon", "Later", "Undated"])
+    assert names(sort="due") == ("newest", ["Soon", "Later", "Undated"])
 
 
 @pytest.mark.django_db
@@ -1589,27 +1585,26 @@ def test_dashboard_sort_runs_requests_by_age_in_both_directions(client, user, ot
         item["obj"].project.name for item in newest.context["incoming_requests"]
     ] == ["Second Asked", "First Asked"]
 
-    # Oldest first, and Due soon: a request has no deadline, so it waits
-    # its turn by age, the longest-waiting first.
-    for sort in ("oldest", "due"):
-        response = client.get(url, {"sort": sort})
-        assert [
-            item["obj"].project.name for item in response.context["incoming_requests"]
-        ] == ["First Asked", "Second Asked"]
+    # Oldest first: the longest-waiting first.
+    response = client.get(url, {"sort": "oldest"})
+    assert [
+        item["obj"].project.name for item in response.context["incoming_requests"]
+    ] == ["First Asked", "Second Asked"]
 
 
 @pytest.mark.django_db
-def test_dashboard_sort_menu_offers_newest_oldest_and_due_soon(client, user):
-    """The Sort menu's three options, in order, and the button's accessible
-    name gives the one in effect."""
+def test_dashboard_sort_menu_offers_newest_and_oldest(client, user):
+    """The Sort menu's two options, in order, Newest first the default; the
+    button's accessible name gives the one in effect. There is no Due soon."""
     client.force_login(user)
-    content = client.get(reverse("projects:dashboard"), {"sort": "due"}).content.decode()
+    content = client.get(reverse("projects:dashboard"), {"sort": "oldest"}).content.decode()
     start = content.index('aria-label="Sort: ')
     form = content[start : content.index("</form>", start)]
     assert re.findall(r"pick\('([^']*)'\)[^>]*>([^<]*)<", form) == [
-        ("newest", "Newest first"), ("oldest", "Oldest first"), ("due", "Due soon"),
+        ("newest", "Newest first"), ("oldest", "Oldest first"),
     ]
-    assert form.startswith('aria-label="Sort: Due soon"')
+    assert form.startswith('aria-label="Sort: Oldest first"')
+    assert "Due soon" not in client.get(reverse("projects:dashboard")).content.decode()
 
 
 @pytest.mark.django_db
@@ -3401,7 +3396,7 @@ def test_dashboard_newest_first_runs_on_when_the_task_came_to_need_the_user(
     """Newest first puts first the task that most recently came to need the
     user -- put on it, or a part done that now waits on their review or
     verification -- not the most recently created. Oldest first reverses
-    it. In every sort the new (unopened) rows lead."""
+    it. Opening a task does not move it."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -3455,21 +3450,12 @@ def test_dashboard_newest_first_runs_on_when_the_task_came_to_need_the_user(
 
     client.force_login(user)
     assert order("newest") == expected
-    # "Ten days old" is past NEW_FOR, so not new: it follows the new rows
-    # in either sort.
-    assert order("oldest") == expected[-2::-1] + ["Ten days old"]
+    assert order("oldest") == expected[::-1]
 
-    # Opened, a task drops below the unopened ones -- new rows always lead.
+    # Opening a task leaves it where it was.
     opened = Task.objects.get(name="Old task just done, to review")
     client.get(reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": opened.pk}))
-    assert order("newest") == [
-        "Old task just done, to verify",
-        "Old task newly assigned",
-        "Five days old",
-        "Old task just done, to review",
-        "Ten days old",
-    ]
-    assert order("due").index("Old task just done, to review") > 2  # after the 3 new
+    assert order("newest") == expected
 
     # Back from the task, the browser fetches the list again.
     response = client.get(reverse("projects:dashboard"))
@@ -3477,81 +3463,19 @@ def test_dashboard_newest_first_runs_on_when_the_task_came_to_need_the_user(
 
 
 @pytest.mark.django_db
-def test_dashboard_marks_a_task_new_until_it_is_opened_and_again_when_work_arrives(
-    client, user, other_user
-):
-    """A task just put on the user's list is new -- a pale card with a navy
-    edge, counted beside the heading -- until they open it. A part marked
-    done after that puts it back on their list to verify: new again."""
+def test_dashboard_marks_nothing_new(client, user, other_user):
+    """The Dashboard has no "New" marks for now: a task just put on the
+    user's list, a join request and an invitation just sent all look like
+    any other row, and there is no "N new" beside the heading."""
     from apps.tasks.models import TaskLog
-    from apps.tasks.services import mark_own_done
 
     project = _owned_project(user, "Fresh work")
     lead = ProjectMember.objects.filter(project=project, users=user).first()
-    ProjectPrivilege.objects.create(
-        project=project, user=other_user, privilege=MemberPrivileges.CONTRIBUTOR
-    )
-    helper = ProjectMember.objects.create(project=project)
-    helper.users.add(other_user)
     task = _task(project, lead, "Fresh task")
-    task.assigned_members.add(lead, helper)
-    TaskLog.objects.create(task=task, assigned_to=lead)
-    TaskLog.objects.create(task=task, assigned_to=helper)
-
-    client.force_login(user)
-    url = reverse("projects:dashboard")
-    content = client.get(url).content.decode()
-    card = _dashboard_row(content, "Fresh task")
-    assert "data-new" in card and "border-l-brand-navy" in card
-    # White like the rest, with a navy "New" pill after the name.
-    assert "bg-brand-light" not in card
-    start = content.index(card)
-    row = content[start : content.index("</a>", start)]
-    assert re.search(r'<span aria-hidden="true" class="[^"]*bg-brand-navy[^"]*">New</span>', row)
-    assert ">1 new</span>" in content
-
-    client.get(reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk}))
-    content = client.get(url).content.decode()
-    assert "data-new" not in _dashboard_row(content, "Fresh task")
-    assert 'id="dashboard-open-work-new-count"' not in content
-
-    # The helper marks their part done: it now waits on the Lead's check.
-    mark_own_done(task=task, member=helper)
-    content = client.get(url).content.decode()
-    assert "data-new" in _dashboard_row(content, "Fresh task")
-
-
-@pytest.mark.django_db
-def test_dashboard_does_not_mark_work_older_than_a_week_new(client, user):
-    """Something that arrived more than NEW_FOR ago is not new, opened or
-    not."""
-    from django.utils import timezone
-
-    from apps.projects.views import DashboardView
-    from apps.tasks.models import Task, TaskLog
-
-    project = _owned_project(user, "Old work")
-    lead = ProjectMember.objects.filter(project=project, users=user).first()
-    task = _task(project, lead, "Old task")
     task.assigned_members.add(lead)
     TaskLog.objects.create(task=task, assigned_to=lead)
-    long_ago = timezone.now() - DashboardView.NEW_FOR - timezone.timedelta(hours=1)
-    Task.objects.filter(pk=task.pk).update(created_at=long_ago)
-    TaskLog.objects.filter(task=task).update(created_at=long_ago)
-
-    client.force_login(user)
-    content = client.get(reverse("projects:dashboard")).content.decode()
-    assert "data-new" not in _dashboard_row(content, "Old task")
-    assert 'id="dashboard-open-work-new-count"' not in content
-
-
-@pytest.mark.django_db
-def test_dashboard_marks_requests_new_until_they_are_opened(client, user, other_user):
-    """A join request is new to the Lead until they open the project's join
-    requests; an invitation to its invitee until they open the project."""
-    led = _owned_project(user, "Led project")
     create_join_request(
-        project=led, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
     )
     elsewhere = _owned_project(other_user, "Inviting project")
     create_invitation(
@@ -3560,18 +3484,12 @@ def test_dashboard_marks_requests_new_until_they_are_opened(client, user, other_
     )
 
     client.force_login(user)
-    url = reverse("projects:dashboard")
-    content = client.get(url).content.decode()
-    assert "data-new" in _dashboard_row(content, "requested to join your project.")
-    assert "data-new" in _dashboard_row(content, "invited you to join a project.")
-    assert ">2 new</span>" in content
-
-    client.get(reverse("projects:join_requests", kwargs={"pk": led.pk}))
-    content = client.get(url).content.decode()
-    assert "data-new" not in _dashboard_row(content, "requested to join your project.")
-    assert ">1 new</span>" in content
-
-    client.get(reverse("projects:detail", kwargs={"pk": elsewhere.pk}))
-    content = client.get(url).content.decode()
-    assert "data-new" not in _dashboard_row(content, "invited you to join a project.")
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    for text in ("Fresh task", "requested to join your project.", "invited you to join a project."):
+        card = _dashboard_row(content, text)
+        assert "data-new" not in card and "border-l-brand-navy" not in card
+    rows = content[content.index('id="dashboard-open-work-list"'):]
+    rows = rows[: rows.index("</ul>")]
+    assert ">New</span>" not in rows
+    assert "New: " not in rows
     assert 'id="dashboard-open-work-new-count"' not in content

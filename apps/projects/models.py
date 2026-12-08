@@ -372,9 +372,9 @@ class SeenItem(models.Model):
     """When a user last opened one of the things the Dashboard lists for
     them: a task, a join request to a project they lead, or an invitation.
 
-    The Dashboard marks a row "new" until its user opens it -- and again
-    when something new arrives on it after they did (a part marked done
-    that now waits on them, say). See ``DashboardView.NEW_FOR``.
+    Recorded on opening. The Dashboard used it to mark rows "new" until
+    their user opened them; those marks are off for now, and the record is
+    kept so they can come back without losing the history.
     """
 
     class Kind(models.TextChoices):
