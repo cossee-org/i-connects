@@ -2940,7 +2940,7 @@ def test_full_task_page_orders_its_sections_like_the_pane(client, user, other_us
         assert piece in card, f"the task's card is missing {piece}"
 
     assert (
-        detail.index('id="task-completion-button"')   # the action row
+        detail.index('id="task-completion-button"')   # the Next step box
         < start                                       # the task's card
         < detail.index(">Completion<")
         < detail.index("Comments")
@@ -6525,3 +6525,87 @@ def test_sidebar_header_and_tabs_give_the_same_totals(
     assert client.get(url, {"type": "none"}).context["current_type"] == "waiting"
     # The old ?type=assigned still lands on To Do.
     assert client.get(url, {"type": "todo"}).context["current_type"] == "todo"
+
+
+# ---------------------------------------------------------------------------
+# The task page's Next step box
+# ---------------------------------------------------------------------------
+
+
+def _next_step_box(client, project, task):
+    page = client.get(
+        reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk})
+    ).content.decode()
+    start = page.index('<section id="task-next-step"')
+    return page, page[start : page.index("</section>", start)]
+
+
+@pytest.mark.django_db
+def test_next_step_box_sits_between_the_way_back_and_the_action_row(client, user, other_user):
+    """In the Request pending panel's style, with the Lead's Close Task on
+    its right; the action row keeps only Edit and the menu."""
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    client.force_login(user)
+    page, box = _next_step_box(client, project, task)
+
+    assert page.index("&larr; ") < page.index('id="task-next-step"') < page.index('id="task-summary"')
+    assert "border-l-4 border-l-brand-coral" in box
+    assert 'class="text-xs uppercase tracking-wider text-brand-coral font-semibold">Next step' in box
+    assert 'id="task-completion-button"' in box and "Close Task" in box and "btn-sm" in box
+    assert page.count('id="task-completion-button"') == 1
+
+
+@pytest.mark.django_db
+def test_next_step_box_follows_the_part_through_its_steps(client, user, other_user):
+    from apps.tasks.services import close_task, mark_own_done, verify_part
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+
+    # The contributor: their own part first.
+    client.force_login(other_user)
+    _page, box = _next_step_box(client, project, task)
+    assert "Finish your part, then tick Done in Completion below." in box
+    assert "Close Task" not in box
+
+    mark_own_done(task=task, member=contrib)
+    _page, box = _next_step_box(client, project, task)
+    assert ">Waiting<" in box
+    assert "Your part is marked done. Waiting for a Lead to verify it." in box
+
+    # The Lead: their own part, and the contributor's to verify.
+    client.force_login(user)
+    _page, box = _next_step_box(client, project, task)
+    assert ">Next steps<" in box
+    assert box.index("Finish your part") < box.index(
+        f"Verify the part marked done by {contrib.display_name}."
+    )
+
+    mark_own_done(task=task, member=lead)
+    for member in (lead, contrib):
+        verify_part(task_log=TaskLog.objects.filter(task=task, assigned_to=member).first(), lead=lead)
+    _page, box = _next_step_box(client, project, task)
+    assert "Every part is done and verified. Close the task." in box
+
+    close_task(task=task, closed_by=lead)
+    _page, box = _next_step_box(client, project, task)
+    assert ">Task closed<" in box and "Re-open Task" in box
+
+
+@pytest.mark.django_db
+def test_next_step_box_comes_back_with_each_completion_swap(client, user, other_user):
+    """From the full page (page=task) the block's swap sends the box out of
+    band, button and all; from the side pane it sends just the button."""
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    client.force_login(user)
+    close = reverse("tasks:close", kwargs={"pk": task.pk})
+
+    page = client.post(
+        close, {"pane_mode": "1", "surface": "pane", "page": "task"}, HTTP_HX_REQUEST="true"
+    ).content.decode()
+    assert '<section id="task-next-step" hx-swap-oob="true"' in page
+    assert ">Task closed<" in page and "Re-open Task" in page
+
+    reopen = reverse("tasks:reopen", kwargs={"pk": task.pk})
+    pane = client.post(reopen, {"pane_mode": "1", "surface": "pane"}, HTTP_HX_REQUEST="true").content.decode()
+    assert 'id="task-next-step"' not in pane
+    assert '<span id="task-completion-button" hx-swap-oob="true"' in pane

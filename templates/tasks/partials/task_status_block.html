@@ -855,7 +855,12 @@
 {% endcomment %}
 {% if pane_mode and oob %}
   {% include "tasks/partials/task_completion_chip.html" with task=task oob=True %}
-  {% include "tasks/partials/task_completion_button.html" with task=task is_project_manager=is_project_manager oob=True %}
+  {% if task_page %}
+    {# The full task page: the button lives in its Next step box, which comes back whole. #}
+    {% include "tasks/partials/task_next_step.html" with task=task is_project_manager=is_project_manager next_step=next_step oob=True %}
+  {% else %}
+    {% include "tasks/partials/task_completion_button.html" with task=task is_project_manager=is_project_manager oob=True %}
+  {% endif %}
   {% comment %}
     Closing and reopening are what write and clear the closer, so the line
     naming them has to move with the same swap — otherwise a task just

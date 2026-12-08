@@ -24,6 +24,7 @@ from django.http import (
     JsonResponse,
 )
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.defaultfilters import pluralize
 from django.urls import resolve, reverse, Resolver404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -2134,7 +2135,105 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         # column is waiting on. Read live, like everything else here: a
         # reviewer added or removed shows up on the next render.
         "reviewers": list(task.reviewers.all()),
+        # The Next step box above the task (task_next_step.html).
+        "next_step": _next_step(
+            task,
+            assignee_states=assignee_states,
+            my_state=my_state,
+            is_project_manager=is_project_manager,
+            needs_review=needs_review,
+            reviewers=task_reviewers,
+        ),
     }
+
+
+def _name_list(states):
+    """The members of ``states`` by name: "A", "A and B", "A, B and 2 others"."""
+    names = [s["member"].display_name for s in states]
+    if len(names) <= 2:
+        return " and ".join(names)
+    rest = len(names) - 2
+    return f"{names[0]}, {names[1]} and {rest} other{pluralize(rest)}"
+
+
+def _next_step(task, *, assignee_states, my_state, is_project_manager, needs_review, reviewers):
+    """What the task page's Next step box says to the viewer.
+
+    ``{"heading", "steps", "waiting"}``: ``steps`` lists what is waiting on
+    the viewer now, in the order a part moves -- their own part to do, parts
+    to review, parts to verify, the task to close. With none, ``waiting`` is
+    True and the one step says what the task is waiting on instead.
+    """
+    done = [s for s in assignee_states if s["done"]]
+    total = len(assignee_states)
+    progress = f"{len(done)} of {total} part{pluralize(total)} marked done."
+
+    if task.status == TaskStatus.COMPLETED:
+        if my_state and not my_state["done"]:
+            text = "This task is closed. You can still mark your part done to record it."
+        elif is_project_manager:
+            text = "This task is closed. Re-open it to change it or its marks."
+        else:
+            text = "This task is closed. Nothing more is needed from you."
+        return {"heading": "Task closed", "steps": [text], "waiting": True}
+
+    steps = []
+    if my_state and not my_state["done"]:
+        steps.append(
+            "Your part is overdue. Finish it and tick Done in Completion below."
+            if my_state["overdue"]
+            else "Finish your part, then tick Done in Completion below."
+        )
+    to_review = [
+        s for s in assignee_states
+        if needs_review and s["awaiting_review"] and s["can_review"]
+    ]
+    if to_review:
+        steps.append(f"Review the part{pluralize(len(to_review))} marked done by {_name_list(to_review)}.")
+    if is_project_manager:
+        to_verify = [
+            s for s in assignee_states
+            if s["awaiting_verification"] and (s["reviewed"] or not needs_review)
+        ]
+        if to_verify:
+            steps.append(f"Verify the part{pluralize(len(to_verify))} marked done by {_name_list(to_verify)}.")
+        finished = total and all(
+            s["done"] and s["verified"] and (s["reviewed"] or not needs_review)
+            for s in assignee_states
+        )
+        if finished:
+            steps.append("Every part is done and verified. Close the task.")
+    if steps:
+        return {
+            "heading": "Next step" if len(steps) == 1 else "Next steps",
+            "steps": steps,
+            "waiting": False,
+        }
+
+    # Nothing waits on the viewer: say what the task waits on.
+    if not total:
+        text = (
+            "No one is assigned yet. Edit the task to assign people."
+            if is_project_manager
+            else "No one is assigned to this task yet."
+        )
+    elif my_state and needs_review and not my_state["reviewed"]:
+        part_reviewers = my_state.get("part_reviewers") or reviewers
+        who = " or ".join(r.display_name for r in part_reviewers[:3]) or "a reviewer"
+        text = f"Your part is marked done. Waiting for review by {who}."
+    elif my_state and not my_state["verified"]:
+        text = "Your part is marked done. Waiting for a Lead to verify it."
+    elif my_state and len(done) < total:
+        text = f"Your part is verified. Waiting on the others: {progress}"
+    elif my_state:
+        text = "Your part is verified. Waiting for a Lead to close the task."
+    elif len(done) < total:
+        text = f"Nothing is waiting on you. Waiting on the assignees: {progress}"
+    elif needs_review and any(not s["reviewed"] for s in assignee_states):
+        text = "Nothing is waiting on you. Waiting for the reviewers."
+    else:
+        text = "Nothing is waiting on you. Waiting for a Lead to verify and close the task."
+    return {"heading": "Waiting", "steps": [text], "waiting": True}
 
 
 def _reminder_context(
@@ -2246,6 +2345,9 @@ def _respond_status_block(
         # (an inherited hx-vals on its root), so pieces that are laid out
         # differently there come back in the pane's shape.
         ctx["surface"] = request.POST.get("surface", "")
+        # The full task page also sends page=task: its Next step box comes
+        # back out of band with the block (task_next_step.html).
+        ctx["task_page"] = request.POST.get("page") == "task"
         # A swap response: the chip and the two action-bar buttons sit outside
         # the block on every surface that renders it, so they come back out of
         # band with it. First renders leave this off — the markup around the
@@ -2270,6 +2372,7 @@ class TaskStatusBlockView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
         ctx["pane_mode"] = pane_mode
         ctx["surface"] = request.GET.get("surface", "")  # see _respond_status_block
+        ctx["task_page"] = request.GET.get("page") == "task"
         ctx["oob"] = True  # a swap response — see _respond_status_block
         return render(request, "tasks/partials/task_status_block.html", ctx)
 

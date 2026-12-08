@@ -37,18 +37,22 @@
     Closed by row, the days-left hint) come back in the card's shape here
     too. Milestone and GitHub are not shown, as in the pane.
   {% endcomment %}
-  <div class="space-y-3 [&_.brand-card]:shadow-none" hx-vals='{"surface": "pane"}'>
+  <div class="space-y-3 [&_.brand-card]:shadow-none" hx-vals='{"surface": "pane", "page": "task"}'>
 
     {% comment %}
-      The pane's top bar: the Lead's task-level toggle on the left, Edit and
-      the ⋯ menu on the right. The toggle lives outside #task-status-block, so
-      the block's swap refreshes it out of band. An assignee marks their own
-      part from their row's Done box in the Completion table.
+      Next step: what is waiting on the viewer, or what the task waits on,
+      with a Lead's Close Task / Re-open Task. page=task (hx-vals above)
+      tells the Completion block's swaps to send it back out of band.
     {% endcomment %}
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-1 min-w-0">
-        {% include "tasks/partials/task_completion_button.html" with task=task is_project_manager=is_project_manager %}
-      </div>
+    {% include "tasks/partials/task_next_step.html" with task=task is_project_manager=is_project_manager next_step=status_block.next_step %}
+
+    {% comment %}
+      The pane's top bar: Edit and the ⋯ menu, on the right. The Lead's
+      task-level toggle, on the left of the pane's bar, is in the Next step
+      box here. An assignee marks their own part from their row's Done box
+      in the Completion table.
+    {% endcomment %}
+    <div class="flex flex-wrap items-center justify-end gap-2">
       {% include "tasks/partials/task_lead_actions.html" with task=task project=project is_project_manager=is_project_manager %}
     </div>
 
