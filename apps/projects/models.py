@@ -54,6 +54,15 @@ class Project(models.Model):
     # Communications pages are still reached from the project's Settings.
     show_communications_tab = models.BooleanField(default=False)
 
+    # The users who have starred this project as a favorite: it leads their
+    # Projects page (views.MyProjectListView). Each user's own choice --
+    # only members can set it (views.toggle_project_favorite).
+    favorited_by = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        related_name="favorite_projects",
+        blank=True,
+    )
+
     discord_webhook_url = models.URLField(
         max_length=500,
         blank=True,

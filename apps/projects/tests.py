@@ -3105,3 +3105,101 @@ def test_pending_requests_tables_write_dates_as_tasks_do(client, user, other_use
     html = client.get(reverse("projects:project_invitations", kwargs={"pk": project.pk})).content.decode()
     assert '<td class="text-xs text-brand-text/70 whitespace-nowrap">Mar 4, 2026</td>' in html
     assert "2026-03-04" not in html
+
+
+# ---------------------------------------------------------------------------
+# Favorite projects
+# ---------------------------------------------------------------------------
+
+
+def _owned_project(user, name):
+    return create_project_with_owner(
+        user=user,
+        form_data={"name": name, "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+
+
+@pytest.mark.django_db
+def test_favorite_projects_lead_the_projects_page_in_the_sorts_order(client, user, other_user):
+    """A user's favorites come first on their Projects page, each group in
+    the chosen Sort's order; a favorite is the user's own, not shared."""
+    first = _owned_project(user, "Alpha")
+    second = _owned_project(user, "Bravo")
+    third = _owned_project(user, "Charlie")
+    third.favorited_by.add(user)
+    first.favorited_by.add(user)
+    # Another member's favorite does not move it on this user's page.
+    ProjectPrivilege.objects.create(
+        project=second, user=other_user, privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    second.favorited_by.add(other_user)
+
+    client.force_login(user)
+    url = reverse("projects:my_list")
+
+    def names(**params):
+        return [row["project"].name for row in client.get(url, params).context["project_rows"]]
+
+    assert names(sort="name_asc") == ["Alpha", "Charlie", "Bravo"]
+    assert names(sort="name_desc") == ["Charlie", "Alpha", "Bravo"]
+    # Newest first is the default: Charlie was made after Alpha.
+    assert names() == ["Charlie", "Alpha", "Bravo"]
+
+    content = client.get(url, {"sort": "name_asc"}).content.decode()
+    for project, pressed in ((first, "true"), (second, "false"), (third, "true")):
+        star = content[content.index(f'id="favorite-{project.pk}"') :]
+        assert star[: star.index(">")].count(f'aria-pressed="{pressed}"') == 1
+
+
+@pytest.mark.django_db
+def test_favorite_star_toggles_on_and_off(client, user):
+    """The star stars an unstarred project and unstars a starred one. Through
+    HTMX it answers 204 with the event that reloads the list; without
+    JavaScript it goes back to the page it came from."""
+    project = _owned_project(user, "Starred")
+    client.force_login(user)
+    url = reverse("projects:toggle_favorite", kwargs={"pk": project.pk})
+
+    response = client.post(url, HTTP_HX_REQUEST="true")
+    assert response.status_code == 204
+    assert response["HX-Trigger"] == "project-favorites-changed"
+    assert project.favorited_by.filter(pk=user.pk).exists()
+
+    back = reverse("projects:my_list") + "?sort=name_asc"
+    response = client.post(url, {"next": back})
+    assert response.status_code == 302 and response["Location"] == back
+    assert not project.favorited_by.filter(pk=user.pk).exists()
+
+    # Somewhere off the site is no place to go back to.
+    response = client.post(url, {"next": "https://evil.example/"})
+    assert response["Location"] == reverse("projects:my_list")
+
+
+@pytest.mark.django_db
+def test_only_members_can_favorite_a_project(client, user, other_user):
+    """A project the user is not a member of is not on their list: 404, and
+    the star takes a POST alone."""
+    project = _owned_project(other_user, "Someone else's")
+    client.force_login(user)
+    url = reverse("projects:toggle_favorite", kwargs={"pk": project.pk})
+
+    assert client.post(url).status_code == 404
+    assert not project.favorited_by.exists()
+
+    client.force_login(other_user)
+    assert client.get(url).status_code == 405
+
+
+@pytest.mark.django_db
+def test_projects_page_reloads_its_list_when_a_favorite_changes(client, user):
+    """The list listens for the star's event and reloads with the page's
+    search and filters, the card's title link still opening the project."""
+    project = _owned_project(user, "Linked")
+    client.force_login(user)
+    content = client.get(reverse("projects:my_list")).content.decode()
+
+    results = content[content.index('<div id="project-results"') :]
+    opening = results[: results.index(">")]
+    assert 'hx-trigger="project-favorites-changed from:body"' in opening
+    assert 'hx-include="#filter-form-my"' in opening
+    assert f'href="{reverse("projects:detail", kwargs={"pk": project.pk})}"' in results

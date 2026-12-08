@@ -21,7 +21,7 @@ from django.views.generic import (
 )
 
 from django.contrib.auth.decorators import login_required
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 
 from apps.audit.services import AuditAction, log_action
 from apps.communications.services import last_sent_by_user
@@ -638,7 +638,7 @@ class MyProjectListView(LoginRequiredMixin, ListView):
         return per_page if per_page in self._VALID_PER_PAGE else self.paginate_by
 
     def get_queryset(self):
-        from django.db.models import Q
+        from django.db.models import Exists, OuterRef, Q
         user = self.request.user
         role = self.request.GET.get("role", "")
         privilege_filter = {"privileges__user": user}
@@ -665,7 +665,13 @@ class MyProjectListView(LoginRequiredMixin, ListView):
             ).distinct()
         sort = self.request.GET.get("sort", "newest")
         order = self._SORT_MAP.get(sort, "-created_at")
-        return qs.order_by(order)
+        # The user's favorites lead the list, each group in the Sort's order.
+        is_favorite = Exists(
+            Project.favorited_by.through.objects.filter(
+                project_id=OuterRef("pk"), user_id=user.pk
+            )
+        )
+        return qs.annotate(is_favorite=is_favorite).order_by("-is_favorite", order, "-pk")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -1468,6 +1474,39 @@ class RemoveMemberView(ProjectManagerRequiredMixin, ProjectContextMixin, View):
         return HttpResponseRedirect(
             reverse("projects:members", kwargs={"pk": self.project.pk})
         )
+
+
+@login_required
+@require_POST
+def toggle_project_favorite(request, pk):
+    """Star or unstar a project as one of the user's favorites, which lead
+    their Projects page. Members only: anyone else gets a 404, as the
+    project is not on their list.
+
+    From the Projects page (HTMX) the answer is empty, with a
+    ``project-favorites-changed`` event that has the list reload in its new
+    order; without JavaScript, a redirect back to ``next`` (or the
+    Projects page)."""
+    from django.utils.http import url_has_allowed_host_and_scheme
+
+    project = get_object_or_404(
+        Project.objects.filter(privileges__user=request.user).distinct(), pk=pk
+    )
+    if project.favorited_by.filter(pk=request.user.pk).exists():
+        project.favorited_by.remove(request.user)
+    else:
+        project.favorited_by.add(request.user)
+
+    if request.headers.get("HX-Request"):
+        response = HttpResponse(status=204)
+        response["HX-Trigger"] = "project-favorites-changed"
+        return response
+    next_url = request.POST.get("next", "")
+    if not url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        next_url = reverse("projects:my_list")
+    return redirect(next_url)
 
 
 # ---------------------------------------------------------------------------
