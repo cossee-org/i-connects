@@ -23,6 +23,8 @@ from django.views.generic import (
 )
 
 from django.contrib.auth.decorators import login_required
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.audit.services import AuditAction, log_action
@@ -130,6 +132,9 @@ from .services import (
 # ---------------------------------------------------------------------------
 
 
+# Never from the browser's cache: back from a task opened here, the list
+# must be fetched again for that task to drop below the new ones.
+@method_decorator(never_cache, name="dispatch")
 class DashboardView(LoginRequiredMixin, TemplateView):
     """Personal dashboard — active tasks, overdue, pending approvals, stats."""
 
@@ -207,6 +212,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     # tasks and requests fall into one order. Due soon runs the tasks with a deadline (the user's
     # own) soonest first, overdue ones leading; the rows with no deadline --
     # requests and undated tasks -- follow, the longest-waiting first.
+    #
+    # In every sort the new rows (NEW_FOR) come first, then the rest.
     #
     # "newest" is the default, and first in the menu. Each option is
     # (value, menu label, the name the button's aria-label gives it).
@@ -433,12 +440,14 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         # In the merged list's order, so the first ITEM_LIMIT are the ones
         # it can need. nulls_last keeps undated tasks after the dated ones
         # (SQLite orders NULLs before everything by default, Postgres after).
+        # New rows lead in every sort (see the merged list below), so the
+        # new tasks come first here too, or the slice could cut them.
         if current_sort == "due":
-            task_order = (F("my_deadline").asc(nulls_last=True), "action_at", "id")
+            task_order = ("-is_new", F("my_deadline").asc(nulls_last=True), "action_at", "id")
         elif current_sort == "oldest":
-            task_order = ("action_at", "id")
+            task_order = ("-is_new", "action_at", "id")
         else:
-            task_order = ("-action_at", "-id")
+            task_order = ("-is_new", "-action_at", "-id")
 
         if not shows_tasks:
             context["active_tasks"] = []
@@ -568,6 +577,12 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 key=arrived,
                 reverse=current_sort == "newest",
             )
+        # New rows always lead: the ones not opened since they arrived, then
+        # the rest, each group in the Sort's order (the sort is stable). A
+        # task opened from here drops below them on the way back.
+        open_work.sort(
+            key=lambda i: not (i["obj"].is_new if i["kind"] == "task" else i["is_new"])
+        )
 
         match_count = (
             context["active_tasks_match_count"] + context["incoming_request_match_count"]

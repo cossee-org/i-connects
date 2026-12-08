@@ -3393,7 +3393,7 @@ def test_dashboard_newest_first_runs_on_when_the_task_came_to_need_the_user(
     """Newest first puts first the task that most recently came to need the
     user -- put on it, or a part done that now waits on their review or
     verification -- not the most recently created. Oldest first reverses
-    it."""
+    it. In every sort the new (unopened) rows lead."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -3447,7 +3447,25 @@ def test_dashboard_newest_first_runs_on_when_the_task_came_to_need_the_user(
 
     client.force_login(user)
     assert order("newest") == expected
-    assert order("oldest") == expected[::-1]
+    # "Ten days old" is past NEW_FOR, so not new: it follows the new rows
+    # in either sort.
+    assert order("oldest") == expected[-2::-1] + ["Ten days old"]
+
+    # Opened, a task drops below the unopened ones -- new rows always lead.
+    opened = Task.objects.get(name="Old task just done, to review")
+    client.get(reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": opened.pk}))
+    assert order("newest") == [
+        "Old task just done, to verify",
+        "Old task newly assigned",
+        "Five days old",
+        "Old task just done, to review",
+        "Ten days old",
+    ]
+    assert order("due").index("Old task just done, to review") > 2  # after the 3 new
+
+    # Back from the task, the browser fetches the list again.
+    response = client.get(reverse("projects:dashboard"))
+    assert "no-store" in response["Cache-Control"]
 
 
 @pytest.mark.django_db

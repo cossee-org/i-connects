@@ -198,4 +198,12 @@
 
 </div>{# end main content #}
 
+<script>
+  // Back from a task or request opened from the list: the browser may show
+  // the dashboard as it was left, from its cache, with the row still new
+  // and on top. Load it again so the row takes its place among the rest.
+  window.addEventListener('pageshow', function (evt) {
+    if (evt.persisted) window.location.reload();
+  });
+</script>
 {% endblock %}
