@@ -64,7 +64,7 @@ def test_progress_counts_parts_done_and_verified(user, other_user):
 def test_progress_counts_reviews_on_a_task_under_review(user, other_user):
     """With reviewers each part is three steps: done, reviewed, verified."""
     _project, task, lead, contrib = _two_assignee_task(user, other_user)
-    task.reviewers.add(lead)
+    task.reviewers.add(lead, contrib)
 
     mark_own_done(task=task, member=contrib)
     assert _fresh(task).progress.percent == 16  # 1 of 6, floored
@@ -77,7 +77,7 @@ def test_progress_counts_reviews_on_a_task_under_review(user, other_user):
     assert _fresh(task).progress.percent == 50
 
     mark_own_done(task=task, member=lead)
-    mark_reviewed(task_log=_current_log(task, lead), reviewer=lead)
+    mark_reviewed(task_log=_current_log(task, lead), reviewer=contrib)
     verify_part(task_log=_current_log(task, lead), lead=lead)
     assert _fresh(task).progress.percent == 100
 

@@ -94,7 +94,7 @@ from apps.tasks.mixins import (
     ProjectManagerRequiredMixin,
     TaskMemberAccessMixin,
 )
-from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskProgress, TaskAttachment, TaskLog, TaskQuerySet
+from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskProgress, TaskAttachment, TaskLog, TaskQuerySet, is_own_part
 from apps.tasks.services import (
     UNSET,
     AttachmentsLocked,
@@ -1443,6 +1443,12 @@ _REVIEW_LOCKED_MESSAGE = (
     "locked. A Lead has to re-open the task before it can be withdrawn."
 )
 
+_OWN_PART_MESSAGE = (
+    "You can't review your own part. Someone else has to review it: one of "
+    "the task's other reviewers, or a Lead."
+)
+
+
 def review_refusal(*, assignee, part_reviewers) -> str:
     """Why the viewer cannot review ``assignee``'s part, as the completion
     table shows it when they click its Reviewed box and the review endpoint
@@ -1696,6 +1702,19 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     ).order_by("task_log_id", "position", "id").values_list("task_log_id", "url"):
         links_by_log.setdefault(log_id, []).append(url)
     assignees = list(task.assigned_members.all())
+    # The parts that are the viewer's own -- their membership's, and any
+    # team's they are in (``is_own_part``): nobody reviews their own part,
+    # a Lead included. One query for the whole table.
+    own_part_ids = (
+        set(
+            ProjectMember.users.through.objects.filter(
+                projectmember_id__in=[a.id for a in assignees],
+                user_id__in=project_member.users.values("pk"),
+            ).values_list("projectmember_id", flat=True)
+        ) | {project_member.pk}
+        if project_member is not None
+        else set()
+    )
     # A Lead can review as well as the task's named reviewers, and a Lead can
     # also set or clear anyone's done mark — the two per-member actions they
     # borrow from assignees and reviewers.
@@ -1801,6 +1820,8 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         ]
         viewer_reviews_part = bool(
             viewer_reviews
+            # Nobody reviews their own part, a Lead included.
+            and member.id not in own_part_ids
             and (
                 is_project_manager
                 or not assigned_reviewer_ids
@@ -1821,8 +1842,12 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
             and not log.is_reviewed
             and not closed_review
         ):
-            review_blocked = review_refusal(
-                assignee=member, part_reviewers=assigned_reviewers
+            review_blocked = (
+                _OWN_PART_MESSAGE
+                if member.id in own_part_ids
+                else review_refusal(
+                    assignee=member, part_reviewers=assigned_reviewers
+                )
             )
         # The person the name stands for: the same user display_name reads
         # (the first by name), whose public profile the name links to. None
@@ -2275,8 +2300,28 @@ def _next_step(
             else "No one is assigned to this task yet."
         )
     elif my_state and needs_review and not my_state["reviewed"]:
-        who = _reviewers_phrase(my_state.get("part_reviewers") or reviewers)
-        text = f"Your part is marked done. Waiting for review by {who}."
+        # Nobody reviews their own part, so the viewer is not one of those
+        # it waits on, even when they review the task.
+        others = [
+            r for r in (my_state.get("part_reviewers") or reviewers)
+            if not is_own_part(r, project_member)
+        ]
+        if others:
+            text = (
+                "Your part is marked done. Waiting for review by "
+                f"{_reviewers_phrase(others)}."
+            )
+        elif is_project_manager:
+            text = (
+                "Your part is marked done. You can't review your own part: "
+                "add another reviewer to the task, or ask another Lead to "
+                "review it."
+            )
+        else:
+            text = (
+                "Your part is marked done. You can't review your own part, "
+                "so it waits for a Lead to review it or add another reviewer."
+            )
     elif my_state and not my_state["verified"]:
         text = "Your part is marked done. Waiting for a Lead to verify it."
     elif my_state and len(done) < total:
@@ -2833,6 +2878,12 @@ class TaskLogReviewView(LoginRequiredMixin, TaskMemberAccessMixin, View):
                 )
             if review_closed(self.task, log):
                 return HttpResponseForbidden(_REVIEW_CLOSED_MESSAGE)
+            # Nobody reviews their own part, a Lead included.
+            if is_own_part(self.project_member, log.assigned_to_id) or (
+                log.assigned_to_id is not None
+                and log.assigned_to.users.filter(pk=request.user.pk).exists()
+            ):
+                return HttpResponseForbidden(_OWN_PART_MESSAGE)
             # A part a Lead assigned reviewers to is theirs to review.
             if not self.task.may_review_part(
                 self.project_member, log.assigned_to_id,

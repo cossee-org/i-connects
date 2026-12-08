@@ -574,11 +574,15 @@ def test_a_project_not_tracking_credit_credits_no_reviewer(user, other_user, pm_
 
 @pytest.mark.django_db
 def test_reviewing_ones_own_part_earns_no_validation(user, other_user, pm_user):
+    """Nobody reviews their own part, so it can earn no Validation."""
+    from apps.tasks.services import OwnPartReview
+
     project, col, lead = _make_project(user)
     both = _member_for(project, pm_user)  # an assignee and a reviewer
     task = _make_task(project, col, lead, assignees=[both], reviewers=[both])
     log = mark_own_done(task=task, member=both)
-    mark_reviewed(task_log=log, reviewer=both)
+    with pytest.raises(OwnPartReview):
+        mark_reviewed(task_log=log, reviewer=both)
 
     verify_part(task_log=log, lead=lead)
 
@@ -599,7 +603,11 @@ def test_reviewing_a_team_part_one_belongs_to_earns_no_validation(
     team.users.add(pm_user, other_user)
     task = _make_task(project, col, lead, assignees=[team], reviewers=[reviewer])
     log = mark_own_done(task=task, member=team)
-    mark_reviewed(task_log=log, reviewer=reviewer)
+    # A team's part is each of its people's own, so it is not theirs to review.
+    from apps.tasks.services import OwnPartReview
+
+    with pytest.raises(OwnPartReview):
+        mark_reviewed(task_log=log, reviewer=reviewer)
 
     verify_part(task_log=log, lead=lead)
 

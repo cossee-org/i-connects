@@ -14,4 +14,4 @@ Note from {{ sender_name }}:
 
 {{ note }}
 {% endif %}
-Any of the task's reviewers can review a part: open the task and tick Reviewed beside each one you've checked.{% endblock %}
+Any of the task's reviewers can review a part other than their own: open the task and tick Reviewed beside each one you've checked.{% endblock %}

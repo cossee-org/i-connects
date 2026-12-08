@@ -1443,7 +1443,7 @@ def test_task_cards_show_only_the_green_completed_check(client, user, other_user
     from apps.tasks.services import close_task, mark_own_done, mark_reviewed
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
-    task.reviewers.add(lead)
+    task.reviewers.add(lead, contrib)
     client.force_login(user)
     kwargs = {"project_pk": project.pk}
     views = (
@@ -1454,7 +1454,7 @@ def test_task_cards_show_only_the_green_completed_check(client, user, other_user
     mark_own_done(task=task, member=contrib)
     mark_own_done(task=task, member=lead)
     mark_reviewed(task_log=_current_log(task, contrib), reviewer=lead)
-    mark_reviewed(task_log=_current_log(task, lead), reviewer=lead)
+    mark_reviewed(task_log=_current_log(task, lead), reviewer=contrib)
     close_task(task=task, closed_by=lead)
     for url in views:
         page = client.get(url).content.decode()
@@ -3521,13 +3521,12 @@ def test_only_a_reviewer_or_lead_can_review(client, user, other_user):
 
 
 @pytest.mark.django_db
-def test_a_reviewer_may_review_their_own_row(client, user, other_user):
-    """A reviewer's two actions carry no exception for their own submission.
-
-    Only the task being completed stops them, so a reviewer who is also an
-    assignee gets the button on their own row like any other.
-    """
-    from apps.tasks.services import mark_own_done
+def test_nobody_reviews_their_own_part_not_even_a_lead(client, user, other_user):
+    """A reviewer who is also an assignee reviews everyone's part but their
+    own -- and so does a Lead: a submission is reviewed by someone other
+    than the person who made it. Their own row offers no Reviewed button,
+    only the reason, and the endpoint and the service refuse it."""
+    from apps.tasks.services import OwnPartReview, mark_own_done, mark_reviewed
 
     project, task, lead, contrib = _reviewed_task(user, other_user, reviewer_is_lead=True)
     mark_own_done(task=task, member=lead)
@@ -3535,7 +3534,9 @@ def test_a_reviewer_may_review_their_own_row(client, user, other_user):
 
     client.force_login(user)
     pane = client.get(_pane_url(project, task)).content.decode()
-    assert MARK_REVIEWED in _row_for(pane, lead)
+    own_row = _row_for(pane, lead)
+    assert MARK_REVIEWED not in own_row
+    assert "You can&#x27;t review your own part" in own_row
     assert MARK_REVIEWED in _row_for(pane, contrib)
 
     response = client.post(
@@ -3543,9 +3544,53 @@ def test_a_reviewer_may_review_their_own_row(client, user, other_user):
         {"reviewed": "1", "pane_mode": "1"},
         HTTP_HX_REQUEST="true",
     )
-    assert response.status_code == 200
+    assert response.status_code == 403
+    assert "your own part" in response.content.decode()
     own_log.refresh_from_db()
-    assert own_log.reviewed_by == lead
+    assert not own_log.is_reviewed
+
+    assert not task.may_review_part(lead, lead, is_lead=True)
+    assert task.may_review_part(lead, contrib, is_lead=True)
+    with pytest.raises(OwnPartReview):
+        mark_reviewed(task_log=own_log, reviewer=lead)
+
+    # A plain reviewer, not a Lead, is held to the same.
+    task.reviewers.add(contrib)
+    client.force_login(other_user)
+    contrib_log = _current_log(task, contrib)
+    assert client.post(
+        _review_url(task, contrib_log), {"reviewed": "1"}, HTTP_HX_REQUEST="true"
+    ).status_code == 403
+    assert client.post(
+        _review_url(task, own_log), {"reviewed": "1"}, HTTP_HX_REQUEST="true"
+    ).status_code == 200
+    own_log.refresh_from_db()
+    assert own_log.reviewed_by == contrib
+
+
+@pytest.mark.django_db
+def test_a_team_part_is_each_of_its_people_s_own(client, user, other_user, pm_user):
+    """A part shared by a team membership is each of its people's own: a
+    reviewer in the team cannot review it, though their own membership is a
+    different one."""
+    from apps.tasks.services import OwnPartReview, mark_own_done, mark_reviewed
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    team = ProjectMember.objects.create(project=project, name="Screening team")
+    team.users.add(user, pm_user)
+    task.assigned_members.add(team)
+    TaskLog.objects.create(task=task, assigned_to=team)
+    task.reviewers.add(lead)
+    team_log = mark_own_done(task=task, member=team)
+
+    client.force_login(user)
+    pane = client.get(_pane_url(project, task)).content.decode()
+    assert MARK_REVIEWED not in _row_for(pane, team)
+    assert client.post(
+        _review_url(task, team_log), {"reviewed": "1"}, HTTP_HX_REQUEST="true"
+    ).status_code == 403
+    with pytest.raises(OwnPartReview):
+        mark_reviewed(task_log=team_log, reviewer=lead)
 
 
 @pytest.mark.django_db
@@ -4036,7 +4081,7 @@ def test_completed_task_locks_earlier_reviews_and_keeps_later_ones_open(client, 
     from apps.tasks.services import mark_own_done, mark_reviewed
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
-    task.reviewers.add(lead)
+    task.reviewers.add(lead, contrib)
     mark_own_done(task=task, member=contrib)
     reviewed_log = _current_log(task, contrib)
     mark_reviewed(task_log=reviewed_log, reviewer=lead)
@@ -4047,7 +4092,8 @@ def test_completed_task_locks_earlier_reviews_and_keeps_later_ones_open(client, 
     unreviewed_log = _current_log(task, lead)
 
     pane = client.get(_pane_url(project, task)).content.decode()
-    assert MARK_REVIEWED in _row_for(pane, lead)
+    # The Lead's own part, which they cannot review themself.
+    assert MARK_REVIEWED not in _row_for(pane, lead)
     early_row = _row_for(pane, contrib)
     assert MARK_NOT_REVIEWED not in early_row
     assert "reviewed (locked)" in early_row
@@ -4061,8 +4107,11 @@ def test_completed_task_locks_earlier_reviews_and_keeps_later_ones_open(client, 
     reviewed_log.refresh_from_db()
     assert reviewed_log.is_reviewed
 
-    # The part marked after completion is reviewed, and that review can
-    # still be withdrawn.
+    # The part marked after completion is reviewed (by the other reviewer:
+    # it is the Lead's own), and that review can still be withdrawn.
+    client.force_login(other_user)
+    pane = client.get(_pane_url(project, task)).content.decode()
+    assert MARK_REVIEWED in _row_for(pane, lead)
     assert client.post(
         _review_url(task, unreviewed_log), {"reviewed": "1"}, HTTP_HX_REQUEST="true"
     ).status_code == 200
@@ -4077,6 +4126,7 @@ def test_completed_task_locks_earlier_reviews_and_keeps_later_ones_open(client, 
     assert task.status == TaskStatus.COMPLETED
 
     # Reopening the task lifts the lock.
+    client.force_login(user)
     client.post(reverse("tasks:reopen", kwargs={"pk": task.pk}))
     assert client.post(
         _review_url(task, reviewed_log), {"reviewed": "0"}, HTTP_HX_REQUEST="true"
@@ -6670,6 +6720,71 @@ def test_to_review_is_only_for_assigned_reviewers_on_every_surface(
     assert "Moded" in review_tab
     assert f"Review the part marked done by {contrib.display_name}." in box
 
+
+
+@pytest.mark.django_db
+def test_nobody_is_asked_to_review_their_own_part(client, user, other_user):
+    """Nobody reviews their own part, a Lead included, so it is on nobody's
+    To Review of their own -- not the Dashboard's, the Tasks page's or the
+    Next step box's -- and the box names only the others it waits on."""
+    from apps.tasks.services import mark_own_done
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    task.reviewers.add(lead, contrib)  # each an assignee and a reviewer
+    mark_own_done(task=task, member=lead)
+
+    def surfaces():
+        dashboard = client.get(reverse("projects:dashboard")).content.decode()
+        review_tab = client.get(reverse("tasks:my_list"), {"type": "review"}).content.decode()
+        _page, box = _next_step_box(client, project, task)
+        return dashboard, review_tab, box
+
+    client.force_login(user)  # the Lead, whose own part is waiting
+    dashboard, review_tab, box = surfaces()
+    assert ">To Review</span>" not in dashboard
+    assert "Moded" not in review_tab
+    assert "Review the part" not in box
+    assert f"Waiting for review by {contrib.display_name}." in box
+    assert f"review by {lead.display_name}" not in box
+
+    client.force_login(other_user)  # the other reviewer
+    dashboard, review_tab, box = surfaces()
+    assert ">To Review</span>" in dashboard
+    assert "Moded" in review_tab
+    assert f"Review the part marked done by {lead.display_name}." in box
+
+    # With the Lead the only reviewer left, their own part waits on others.
+    task.reviewers.remove(contrib)
+    client.force_login(user)
+    _dashboard, _review_tab, box = surfaces()
+    assert "You can&#x27;t review your own part" in box
+
+
+@pytest.mark.django_db
+def test_a_lead_cannot_assign_anyone_to_review_their_own_part(client, user, other_user):
+    """Nobody reviews their own part, so a Lead cannot assign a reviewer to
+    it, and the dialog does not offer them for it."""
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    task.reviewers.add(lead, contrib)
+    client.force_login(user)
+
+    response = client.post(
+        reverse("tasks:member_reviewers", kwargs={"pk": task.pk}),
+        {"member": contrib.pk, "reviewers": [contrib.pk], "pane_mode": "1"},
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 400
+    assert "can't review their own part" in response.content.decode()
+    assert not task.part_reviewer_ids(contrib)
+
+    assert client.post(
+        reverse("tasks:member_reviewers", kwargs={"pk": task.pk}),
+        {"member": contrib.pk, "reviewers": [lead.pk], "pane_mode": "1"},
+        HTTP_HX_REQUEST="true",
+    ).status_code == 200
+
+    pane = client.get(_pane_url(project, task)).content.decode()
+    assert f"x-show=\"String(member) !== '{contrib.pk}'\"" in pane
 
 def test_next_step_wording_scales_to_many_people():
     """Counts come first, and past two names the rest are counted, never

@@ -21,6 +21,7 @@ from apps.tasks.models import (
     AssigneeDeadline,
     AssigneeReviewer,
     MAX_ATTACHMENTS,
+    is_own_part,
     KanbanBoard,
     Task,
     TaskActivity,
@@ -571,6 +572,11 @@ def all_submissions_reviewed(task: Task) -> bool:
     return True
 
 
+class OwnPartReview(ValueError):
+    """Raised by :func:`mark_reviewed` when the reviewer is the part's own
+    assignee: nobody reviews their own part, a Lead included."""
+
+
 @transaction.atomic
 def mark_reviewed(
     *, task_log: TaskLog, reviewer: ProjectMember, comment: str = ""
@@ -585,6 +591,8 @@ def mark_reviewed(
 
     Callers are responsible for checking that ``reviewer`` may review this
     task and that the submission exists (see ``views.TaskLogReviewView``).
+    The one rule kept here too, as a backstop: nobody reviews their own
+    part (``Task.may_review_part``), so that raises :class:`OwnPartReview`.
 
     Open whether or not the task is completed, and it does not change the
     task's status: closing is a Lead's call. It credits the assignee nothing
@@ -592,6 +600,8 @@ def mark_reviewed(
     part already verified it earns an assigned reviewer their Validation
     credit (:func:`apps.contributions.services.sync_reviewer_contribution`).
     """
+    if is_own_part(reviewer, task_log.assigned_to_id):
+        raise OwnPartReview("Nobody reviews their own part.")
     now = timezone.now()
     comment = (comment or "").strip()
     previous_reviewer = task_log.reviewed_by
@@ -1268,7 +1278,8 @@ def set_part_reviewers(
 
     Only the reviewers assigned to a part may review it, besides Leads
     (``Task.may_review_part``). They have to be reviewers on the task
-    already, or :class:`PartReviewersInvalid` is raised and nothing changes.
+    already, and not the part's own assignee (nobody reviews their own
+    part), or :class:`PartReviewersInvalid` is raised and nothing changes.
     Callers check that ``lead`` is a Lead and ``member`` is assigned
     (``views.TaskMemberReviewersView``).
 
@@ -1284,6 +1295,12 @@ def set_part_reviewers(
     if not wanted <= task_reviewers:
         raise PartReviewersInvalid(
             "Choose reviewers from the task's reviewers."
+        )
+    # Nobody reviews their own part, so nobody is assigned to.
+    if any(is_own_part(r, member) for r in reviewers):
+        raise PartReviewersInvalid(
+            f"{member.display_name} can't review their own part. Choose "
+            "other reviewers."
         )
     rows = AssigneeReviewer.objects.filter(task=task, member=member)
     current = set(rows.values_list("reviewer_id", flat=True))

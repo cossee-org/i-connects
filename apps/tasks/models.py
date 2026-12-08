@@ -161,6 +161,9 @@ class TaskQuerySet(models.QuerySet):
         to_review = done_parts.filter(
             reviewed_at__isnull=True,
             task__reviewers__users=user,
+        ).exclude(
+            # Nobody reviews their own part (``Task.may_review_part``).
+            assigned_to__users=user,
         ).filter(
             ~Exists(part_rows) | Exists(part_rows.filter(reviewer__users=user))
         ).filter(
@@ -921,7 +924,9 @@ class Task(models.Model):
     def may_review_part(self, member, assignee, *, is_lead: bool = False) -> bool:
         """True when ``member`` may review ``assignee``'s part of this task.
 
-        Nobody reviews on a task that asks for no review. Otherwise a Lead
+        Nobody reviews on a task that asks for no review, and nobody reviews
+        their own part -- not even a Lead: a submission is reviewed by
+        someone other than the person who made it. Otherwise a Lead
         (``is_lead``) reviews any part; a reviewer reviews a part a Lead
         assigned them to, and any part a Lead assigned nobody to. A reviewer
         the Lead did not assign to a part cannot review it.
@@ -932,6 +937,8 @@ class Task(models.Model):
         """
         if not self.needs_review:
             return False
+        if is_own_part(member, assignee):
+            return False
         if is_lead:
             return True
         if not self.is_reviewer(member):
@@ -939,6 +946,27 @@ class Task(models.Model):
         assigned = self.part_reviewer_ids(assignee)
         return not assigned or member.pk in assigned
 
+
+
+def is_own_part(member, assignee) -> bool:
+    """True when ``assignee``'s part is ``member``'s own: the same
+    membership, or a team membership one of ``member``'s people is in (a
+    team's part is each of its people's own). Either may be a
+    ``ProjectMember`` or its id; None is never anyone's."""
+    member_id = getattr(member, "pk", member)
+    assignee_id = getattr(assignee, "pk", assignee)
+    if member_id is None or assignee_id is None:
+        return False
+    if member_id == assignee_id:
+        return True
+    from django.contrib.auth import get_user_model
+
+    return (
+        get_user_model()
+        .objects.filter(project_memberships=member_id)
+        .filter(project_memberships=assignee_id)
+        .exists()
+    )
 
 class TaskLog(models.Model):
     """Audit trail of task assignment and completion events."""
