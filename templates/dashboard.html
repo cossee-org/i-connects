@@ -85,21 +85,12 @@
   requests they can act on, interleaved in the Sort's order: Newest first,
   Oldest first (by when each came in) or Due soon (by deadline).
 
-  The list shows its first rows and a "Show all" that lists the rest right
-  here, on the page itself rather than in a scroll box (the Tasks and
-  Requests cards above are the way to those pages). Show all / Show less
-  swap this section in place through HTMX, and are plain links without
-  JavaScript. The wrapper outside the swap then puts focus where the
-  control asked (data-focus-after) -- the first row Show all revealed, or
-  the Show all that Show less collapsed back to -- else on the heading,
-  as the control that had focus is gone.
+  Every row is in the page; past the first ITEM_LIMIT they are hidden
+  until "Show all", which shows them right here (the Tasks and Requests
+  cards above are the way to those pages). Show all / Show less only show
+  and hide rows already loaded: no request, nothing in the URL. Without
+  JavaScript every row shows and the toggle is hidden.
   {% endcomment %}
-  <div hx-on::after-settle="
-         const src = event.detail.requestConfig && event.detail.requestConfig.elt;
-         if (!document.getElementById('dashboard-open-work').contains(event.target)) return;
-         const sel = src && src.dataset && src.dataset.focusAfter;
-         const el = (sel && document.querySelector(sel)) || document.getElementById('dashboard-open-work-heading');
-         el.focus();">
   <section id="dashboard-open-work" aria-labelledby="dashboard-open-work-heading" class="flex flex-col gap-3">
     <div class="flex items-center gap-3 flex-wrap">
       {# Small-uppercase grey, the app's label treatment for a heading over a #}
@@ -143,10 +134,23 @@
     </div>
 
     {% if open_work or current_type %}
-      <div class="flex flex-col gap-3">
+      <div class="flex flex-col gap-3" x-data="{ showAll: false }">
         {% if open_work %}
+          {% if has_more_items %}
+            {# Rows past the first ITEM_LIMIT hide while the list is collapsed. #}
+            <style>
+              #dashboard-open-work-list.is-collapsed > li:nth-child(n+{{ view.ITEM_LIMIT|add:1 }}) { display: none; }
+            </style>
+            <noscript>
+              <style>
+                #dashboard-open-work-list.is-collapsed > li:nth-child(n) { display: list-item; }
+                #dashboard-open-work-toggle { display: none; }
+              </style>
+            </noscript>
+          {% endif %}
           <ul aria-label="Active tasks and requests" id="dashboard-open-work-list"
-              class="flex flex-col gap-2 list-none p-0 m-0">
+              class="flex flex-col gap-2 list-none p-0 m-0{% if has_more_items %} is-collapsed{% endif %}"
+              {% if has_more_items %}:class="{ 'is-collapsed': !showAll }"{% endif %}>
             {% for item in open_work %}
               {% if item.kind == 'task' %}
                 {% include "projects/partials/dashboard_task_row.html" with task=item.obj %}
@@ -157,33 +161,22 @@
           </ul>
           {% if has_more_items %}
             {% comment %}
-            Show all lists the rest of the rows right here; the cards above
-            are the way to the Tasks and Requests pages. Focus goes to the
-            first row it reveals, and from Show less back to this control.
+            Shows or hides the rows past the first ITEM_LIMIT, which are
+            already on the page. Focus goes to the first row Show all
+            reveals; on Show less it stays on the button.
             {% endcomment %}
-            {% if show_all %}
-              <a id="dashboard-open-work-toggle" href="{{ show_fewer_url }}"
-                 hx-get="{{ show_fewer_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
-                 data-focus-after="#dashboard-open-work-toggle"
-                 class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
-                Show less
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                     stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
-                </svg>
-              </a>
-            {% else %}
-              <a id="dashboard-open-work-toggle" href="{{ show_all_url }}"
-                 hx-get="{{ show_all_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
-                 data-focus-after="#dashboard-open-work-list > li:nth-child({{ view.ITEM_LIMIT|add:1 }}) > a"
-                 class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
-                Show all
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                     stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
-                </svg>
-              </a>
-            {% endif %}
+            <button type="button" id="dashboard-open-work-toggle"
+                    aria-controls="dashboard-open-work-list" :aria-expanded="showAll.toString()" aria-expanded="false"
+                    @click="showAll = !showAll;
+                            if (showAll) $nextTick(() => document.querySelector('#dashboard-open-work-list > li:nth-child({{ view.ITEM_LIMIT|add:1 }}) a')?.focus())"
+                    class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
+              <span x-text="showAll ? 'Show less' : 'Show all'">Show all</span>
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                   stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5 transition-transform"
+                   :class="showAll && 'rotate-180'" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+              </svg>
+            </button>
           {% endif %}
         {% else %}
           {# One muted line, not a full panel: the list was narrowed, not empty. #}
@@ -194,7 +187,6 @@
       {% include "_components/empty_state.html" with title="Nothing waiting on you" body="Tasks to do, to review, to verify or to close, join requests to the projects you lead, and invitations you've received will all appear here." %}
     {% endif %}
   </section>
-  </div>
 
 </div>{# end main content #}
 

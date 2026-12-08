@@ -1112,9 +1112,10 @@ def _active_task_rows(content):
 
 @pytest.mark.django_db
 def test_dashboard_list_orders_by_deadline_and_caps(client, user):
-    """Due soon orders the list by deadline (undated last) and shows
-    its first ITEM_LIMIT rows, then a "Show all" that lists the rest right
-    on the dashboard -- not a link out to the Tasks page."""
+    """Due soon orders the list by deadline (undated last). Every row is on
+    the page, those past the first ITEM_LIMIT hidden until "Show all" shows
+    them in the browser -- no request, and not a link out to the Tasks
+    page."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1141,23 +1142,18 @@ def test_dashboard_list_orders_by_deadline_and_caps(client, user):
 
     assert response.status_code == 200
     assert 'id="dashboard-open-work-heading"' in content
-    # Due soon, capped: the earliest deadlines are shown...
+    # Due soon: earliest deadline first, undated last, every row rendered.
     names = [t.name for t in response.context["active_tasks"]]
-    assert names == [f"Dated task {i}" for i in range(DashboardView.ITEM_LIMIT)]
-    # ...and everything past the cap is not, undated tasks included even
-    # though they sort last only because of the nulls_last ordering.
-    assert f"Dated task {overflow - 1}" not in content
-    assert "Undated task" not in content
-    assert response.context["active_tasks_total"] == overflow + 1
-    # Show all stays on the dashboard, keeping the sort it was on.
-    show_all = reverse("projects:dashboard") + "?sort=due&amp;all=1"
-    assert f'href="{show_all}"' in content
-    assert reverse("tasks:my_list") + '"' not in content.split('id="dashboard-open-work-list"')[1]
-
-    expanded = client.get(reverse("projects:dashboard"), {"sort": "due", "all": "1"})
-    names = [t.name for t in expanded.context["active_tasks"]]
     assert names == [f"Dated task {i}" for i in range(overflow)] + ["Undated task"]
-    assert "Show less" in expanded.content.decode()
+    assert "Undated task" in content
+    assert response.context["active_tasks_total"] == overflow + 1
+    # The list starts collapsed: rows past ITEM_LIMIT are hidden by CSS, and
+    # Show all is a button that reveals them, not a link that reloads.
+    assert 'class="flex flex-col gap-2 list-none p-0 m-0 is-collapsed"' in content
+    assert f"li:nth-child(n+{DashboardView.ITEM_LIMIT + 1})" in content
+    assert '<button type="button" id="dashboard-open-work-toggle"' in content
+    assert "all=1" not in content
+    assert reverse("tasks:my_list") + '"' not in content.split('id="dashboard-open-work-list"')[1]
 
 
 @pytest.mark.django_db
@@ -1364,7 +1360,7 @@ def test_dashboard_request_list_ignores_requests_the_user_cannot_act_on(client, 
     assert response.context["incoming_request_count"] == 0
     # The list holds the task alone.
     assert [i["kind"] for i in response.context["open_work"]] == ["task"]
-    assert "Show all" not in response.content.decode()
+    assert 'id="dashboard-open-work-toggle"' not in response.content.decode()
 
 
 @pytest.mark.django_db
@@ -1500,18 +1496,31 @@ def test_dashboard_show_all_covers_tasks_and_requests_together(client, user, oth
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    capped = client.get(url)
-    content = capped.content.decode()
-    assert len(capped.context["open_work"]) == DashboardView.ITEM_LIMIT
-    assert content.count("Show all") == 1
-    assert f'href="{url}?all=1"' in content
+    response = client.get(url)
+    content = response.content.decode()
+    # Every row is on the page; one Show all covers them all.
+    assert len(response.context["open_work"]) == tasks + requests
+    assert content.count('id="dashboard-open-work-toggle"') == 1
+    assert "is-collapsed" in content
 
-    expanded = client.get(url, {"all": "1"})
-    assert len(expanded.context["open_work"]) == tasks + requests
-    content = expanded.content.decode()
-    assert "Show less" in content
-    # Show less goes back to the capped list.
-    assert f'href="{url}"' in content
+
+@pytest.mark.django_db
+def test_dashboard_short_list_has_no_show_all(client, user):
+    """A list that fits in ITEM_LIMIT rows has no toggle and nothing hidden."""
+    from apps.projects.views import DashboardView
+
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Short", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    for i in range(DashboardView.ITEM_LIMIT):
+        _task(project, member, f"Task {i}").assigned_members.add(member)
+
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    assert 'id="dashboard-open-work-toggle"' not in content
+    assert "is-collapsed" not in content
 
 
 @pytest.mark.django_db
@@ -1764,7 +1773,7 @@ def test_dashboard_splits_requests_into_join_requests_and_invitations(client, us
 
 @pytest.mark.django_db
 def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
-    """A filtered list's Show all keeps the filter, and its empty line says
+    """A filtered list holds every matching row, and its empty line says
     what it was filtered to."""
     from datetime import timedelta
 
@@ -1787,11 +1796,10 @@ def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    overdue = client.get(url, {"type": "overdue"}).content.decode()
-    assert f'href="{url}?type=overdue&amp;all=1"' in overdue
-    expanded = client.get(url, {"type": "overdue", "all": "1"})
-    assert expanded.context["active_tasks_match_count"] == overflow
-    assert len(expanded.context["open_work"]) == overflow
+    overdue = client.get(url, {"type": "overdue"})
+    assert overdue.context["active_tasks_match_count"] == overflow
+    assert len(overdue.context["open_work"]) == overflow
+    assert 'id="dashboard-open-work-toggle"' in overdue.content.decode()
 
     # Nothing waits on the user's review.
     review = client.get(url, {"type": "review"}).content.decode()
