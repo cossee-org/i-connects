@@ -2148,13 +2148,36 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     }
 
 
-def _name_list(states):
-    """The members of ``states`` by name: "A", "A and B", "A, B and 2 others"."""
-    names = [s["member"].display_name for s in states]
+def _name_list(names):
+    """``names`` in a sentence, the count kept short: "A", "A and B",
+    "A, B and 2 others"."""
+    names = list(names)
     if len(names) <= 2:
         return " and ".join(names)
     rest = len(names) - 2
     return f"{names[0]}, {names[1]} and {rest} other{pluralize(rest)}"
+
+
+def _parts_step(verb, states):
+    """A step on other members' parts, the count first: "Verify the part
+    marked done by A." / "Verify 5 parts marked done: A, B and 3 others."
+    """
+    names = _name_list(s["member"].display_name for s in states)
+    if len(states) == 1:
+        return f"{verb} the part marked done by {names}."
+    return f"{verb} {len(states)} parts marked done: {names}."
+
+
+def _reviewers_phrase(reviewers):
+    """Who a part waits on for review: "A", "A or B", "A, B or C", and past
+    three "A, B or one of 4 other reviewers" -- every reviewer counted."""
+    names = [r.display_name for r in reviewers]
+    if not names:
+        return "a reviewer"
+    if len(names) <= 3:
+        return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+    rest = len(names) - 2
+    return f"{names[0]}, {names[1]} or one of {rest} other reviewers"
 
 
 def _next_step(
@@ -2163,10 +2186,13 @@ def _next_step(
 ):
     """What the task page's Next step box says to the viewer.
 
-    ``{"heading", "steps", "waiting"}``: ``steps`` lists what is waiting on
-    the viewer now, in the order a part moves -- their own part to do, parts
-    to review, parts to verify, the task to close. With none, ``waiting`` is
-    True and the one step says what the task is waiting on instead.
+    ``{"heading", "steps", "waiting", "summary"}``: ``steps`` lists what is
+    waiting on the viewer now, in the order a part moves -- their own part
+    to do, parts to review, parts to verify, the task to close. With none,
+    ``waiting`` is True and the one step says what the task is waiting on
+    instead. ``summary``, for a Lead on an open task, is where every part
+    stands ("20 of 30 parts done · 10 waiting for review"), so the whole
+    picture is in front of them beside Close Task; empty for everyone else.
     """
     done = [s for s in assignee_states if s["done"]]
     total = len(assignee_states)
@@ -2179,7 +2205,23 @@ def _next_step(
             text = "This task is closed. Re-open it to change it or its marks."
         else:
             text = "This task is closed. Nothing more is needed from you."
-        return {"heading": "Task closed", "steps": [text], "waiting": True}
+        return {"heading": "Task closed", "steps": [text], "waiting": True, "summary": ""}
+
+    summary = ""
+    if is_project_manager and total:
+        awaiting_review = sum(
+            1 for s in assignee_states if needs_review and s["done"] and not s["reviewed"]
+        )
+        awaiting_verification = sum(
+            1 for s in assignee_states
+            if s["awaiting_verification"] and (s["reviewed"] or not needs_review)
+        )
+        pieces = [f"{len(done)} of {total} part{pluralize(total)} done"]
+        if awaiting_review:
+            pieces.append(f"{awaiting_review} waiting for review")
+        if awaiting_verification:
+            pieces.append(f"{awaiting_verification} waiting for verification")
+        summary = " · ".join(pieces)
 
     steps = []
     if my_state and not my_state["done"]:
@@ -2202,14 +2244,14 @@ def _next_step(
         and (not s["part_reviewer_ids"] or project_member.pk in s["part_reviewer_ids"])
     ]
     if to_review:
-        steps.append(f"Review the part{pluralize(len(to_review))} marked done by {_name_list(to_review)}.")
+        steps.append(_parts_step("Review", to_review))
     if is_project_manager:
         to_verify = [
             s for s in assignee_states
             if s["awaiting_verification"] and (s["reviewed"] or not needs_review)
         ]
         if to_verify:
-            steps.append(f"Verify the part{pluralize(len(to_verify))} marked done by {_name_list(to_verify)}.")
+            steps.append(_parts_step("Verify", to_verify))
         finished = total and all(
             s["done"] and s["verified"] and (s["reviewed"] or not needs_review)
             for s in assignee_states
@@ -2221,9 +2263,11 @@ def _next_step(
             "heading": "Next step" if len(steps) == 1 else "Next steps",
             "steps": steps,
             "waiting": False,
+            "summary": summary,
         }
 
-    # Nothing waits on the viewer: say what the task waits on.
+    # Nothing waits on the viewer: say what the task waits on. A Lead has
+    # the counts in the summary line, so their sentence leaves them out.
     if not total:
         text = (
             "No one is assigned yet. Edit the task to assign people."
@@ -2231,22 +2275,29 @@ def _next_step(
             else "No one is assigned to this task yet."
         )
     elif my_state and needs_review and not my_state["reviewed"]:
-        part_reviewers = my_state.get("part_reviewers") or reviewers
-        who = " or ".join(r.display_name for r in part_reviewers[:3]) or "a reviewer"
+        who = _reviewers_phrase(my_state.get("part_reviewers") or reviewers)
         text = f"Your part is marked done. Waiting for review by {who}."
     elif my_state and not my_state["verified"]:
         text = "Your part is marked done. Waiting for a Lead to verify it."
     elif my_state and len(done) < total:
-        text = f"Your part is verified. Waiting on the others: {progress}"
+        text = (
+            "Your part is verified. Waiting on the others."
+            if summary
+            else f"Your part is verified. Waiting on the others: {progress}"
+        )
     elif my_state:
         text = "Your part is verified. Waiting for a Lead to close the task."
     elif len(done) < total:
-        text = f"Nothing is waiting on you. Waiting on the assignees: {progress}"
+        text = (
+            "Nothing is waiting on you. Waiting on the assignees."
+            if summary
+            else f"Nothing is waiting on you. Waiting on the assignees: {progress}"
+        )
     elif needs_review and any(not s["reviewed"] for s in assignee_states):
         text = "Nothing is waiting on you. Waiting for the reviewers."
     else:
         text = "Nothing is waiting on you. Waiting for a Lead to verify and close the task."
-    return {"heading": "Waiting", "steps": [text], "waiting": True}
+    return {"heading": "Waiting", "steps": [text], "waiting": True, "summary": summary}
 
 
 def _reminder_context(

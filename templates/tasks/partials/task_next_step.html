@@ -6,7 +6,8 @@
   pending panel (projects/partials/join_action.html): a white card with a
   coral edge and a small coral heading.
 
-  A Lead gets Close Task / Re-open Task on the right
+  A Lead also gets a line under the steps counting where every part
+  stands (next_step.summary), and Close Task / Re-open Task on the right
   (task_completion_button.html). Every completion action swaps the
   Completion block, which sends this box back out of band (oob=True), so
   it follows each mark, review, verification and close.
@@ -24,6 +25,10 @@
       <ol class="text-sm text-brand-text list-decimal pl-5 flex flex-col gap-0.5">
         {% for step in next_step.steps %}<li>{{ step }}</li>{% endfor %}
       </ol>
+    {% endif %}
+    {% if next_step.summary %}
+      {# A Lead's view of every part, beside Close Task. #}
+      <p class="text-xs text-brand-text/75" data-next-step-summary>{{ next_step.summary }}</p>
     {% endif %}
   </div>
   {% if is_project_manager %}

@@ -6656,3 +6656,44 @@ def test_to_review_is_only_for_assigned_reviewers_on_every_surface(
     assert ">To Review</span>" in dashboard
     assert "Moded" in review_tab
     assert f"Review the part marked done by {contrib.display_name}." in box
+
+
+def test_next_step_wording_scales_to_many_people():
+    """Counts come first, and past two names the rest are counted, never
+    dropped: every reviewer a part waits on is accounted for."""
+    from types import SimpleNamespace
+
+    from apps.tasks.views import _parts_step, _reviewers_phrase
+
+    people = [SimpleNamespace(display_name=n) for n in ("Ana", "Bo", "Cy", "Di", "Ed", "Fa")]
+    parts = [{"member": p} for p in people]
+
+    assert _parts_step("Verify", parts[:1]) == "Verify the part marked done by Ana."
+    assert _parts_step("Verify", parts[:2]) == "Verify 2 parts marked done: Ana and Bo."
+    assert _parts_step("Review", parts[:3]) == "Review 3 parts marked done: Ana, Bo and 1 other."
+    assert _parts_step("Review", parts) == "Review 6 parts marked done: Ana, Bo and 4 others."
+
+    assert _reviewers_phrase([]) == "a reviewer"
+    assert _reviewers_phrase(people[:1]) == "Ana"
+    assert _reviewers_phrase(people[:2]) == "Ana or Bo"
+    assert _reviewers_phrase(people[:3]) == "Ana, Bo or Cy"
+    assert _reviewers_phrase(people) == "Ana, Bo or one of 4 other reviewers"
+
+
+@pytest.mark.django_db
+def test_next_step_box_gives_a_lead_where_every_part_stands(client, user, other_user):
+    """A Lead's box adds a line counting the parts, so Close Task never sits
+    beside a step that hides how much is still open."""
+    from apps.tasks.services import mark_own_done
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    task.reviewers.add(lead)
+    mark_own_done(task=task, member=contrib)
+
+    client.force_login(user)
+    _page, box = _next_step_box(client, project, task)
+    assert "data-next-step-summary>1 of 2 parts done · 1 waiting for review</p>" in box
+
+    client.force_login(other_user)  # not a Lead: no summary
+    _page, box = _next_step_box(client, project, task)
+    assert "data-next-step-summary" not in box
