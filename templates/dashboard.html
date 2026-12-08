@@ -85,14 +85,13 @@
   requests they can act on, interleaved in the Sort's order: Newest first,
   Oldest first (by when each came in) or Due soon (by deadline).
 
-  The list shows its first rows and a "Show more" that lists a few more
-  right here each time it is pressed, on the page itself rather than in a
-  scroll box (the Tasks and Requests cards above are the way to those
-  pages); a long list takes several presses. Show more / Show less swap
-  this section in place through HTMX, and are plain links without
+  The list shows its first rows and a "Show all" that lists the rest right
+  here, on the page itself rather than in a scroll box (the Tasks and
+  Requests cards above are the way to those pages). Show all / Show less
+  swap this section in place through HTMX, and are plain links without
   JavaScript. The wrapper outside the swap then puts focus where the
-  control asked (data-focus-after) -- the first row Show more revealed, or
-  the Show more that Show less collapsed back to -- else on the heading,
+  control asked (data-focus-after) -- the first row Show all revealed, or
+  the Show all that Show less collapsed back to -- else on the heading,
   as the control that had focus is gone.
   {% endcomment %}
   <div hx-on::after-settle="
@@ -156,38 +155,35 @@
               {% endif %}
             {% endfor %}
           </ul>
-          {% if has_more_items or has_fewer_items %}
+          {% if has_more_items %}
             {% comment %}
-            Show more lists a few more rows right here each time; the cards
-            above are the way to the Tasks and Requests pages. Focus goes to
-            the first row it reveals, and from Show less to Show more.
+            Show all lists the rest of the rows right here; the cards above
+            are the way to the Tasks and Requests pages. Focus goes to the
+            first row it reveals, and from Show less back to this control.
             {% endcomment %}
-            <div class="flex items-center gap-4 flex-wrap">
-              {% if has_more_items %}
-                <a id="dashboard-open-work-more" href="{{ show_more_url }}"
-                   hx-get="{{ show_more_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
-                   data-focus-after="#dashboard-open-work-list > li:nth-child({{ shown|add:1 }}) > a"
-                   class="inline-flex items-center gap-1 text-sm text-brand-navy hover:text-brand-coral">
-                  Show more
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                       stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
-                  </svg>
-                </a>
-              {% endif %}
-              {% if has_fewer_items %}
-                <a id="dashboard-open-work-less" href="{{ show_fewer_url }}"
-                   hx-get="{{ show_fewer_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
-                   data-focus-after="#dashboard-open-work-more"
-                   class="inline-flex items-center gap-1 text-sm text-brand-navy hover:text-brand-coral">
-                  Show less
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                       stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
-                  </svg>
-                </a>
-              {% endif %}
-            </div>
+            {% if show_all %}
+              <a id="dashboard-open-work-toggle" href="{{ show_fewer_url }}"
+                 hx-get="{{ show_fewer_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
+                 data-focus-after="#dashboard-open-work-toggle"
+                 class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
+                Show less
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                     stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
+                </svg>
+              </a>
+            {% else %}
+              <a id="dashboard-open-work-toggle" href="{{ show_all_url }}"
+                 hx-get="{{ show_all_url }}" hx-target="#dashboard-open-work" hx-select="#dashboard-open-work" hx-swap="outerHTML" hx-push-url="true"
+                 data-focus-after="#dashboard-open-work-list > li:nth-child({{ view.ITEM_LIMIT|add:1 }}) > a"
+                 class="inline-flex items-center gap-1 self-start text-sm text-brand-navy hover:text-brand-coral">
+                Show all
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                     stroke-width="2.2" stroke="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+                </svg>
+              </a>
+            {% endif %}
           {% endif %}
         {% else %}
           {# One muted line, not a full panel: the list was narrowed, not empty. #}
