@@ -3324,3 +3324,111 @@ def test_task_cards_show_the_date_before_the_flag_and_assignees_above_both(clien
     # The assignees row closes before the date's row opens.
     assignees_row_end = tasks.index("</div>", tasks.index(user.name))
     assert assignees_row_end < tasks.index(due)
+
+
+# ---------------------------------------------------------------------------
+# New items on the Dashboard
+# ---------------------------------------------------------------------------
+
+
+def _dashboard_row(content, text):
+    """The <a> card of the Dashboard row that mentions ``text``."""
+    at = content.index(text)
+    start = content.rindex("<a ", 0, at)
+    return content[start : content.index(">", start)]
+
+
+@pytest.mark.django_db
+def test_dashboard_marks_a_task_new_until_it_is_opened_and_again_when_work_arrives(
+    client, user, other_user
+):
+    """A task just put on the user's list is new -- a pale card with a navy
+    edge, counted beside the heading -- until they open it. A part marked
+    done after that puts it back on their list to verify: new again."""
+    from apps.tasks.models import TaskLog
+    from apps.tasks.services import mark_own_done
+
+    project = _owned_project(user, "Fresh work")
+    lead = ProjectMember.objects.filter(project=project, users=user).first()
+    ProjectPrivilege.objects.create(
+        project=project, user=other_user, privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    helper = ProjectMember.objects.create(project=project)
+    helper.users.add(other_user)
+    task = _task(project, lead, "Fresh task")
+    task.assigned_members.add(lead, helper)
+    TaskLog.objects.create(task=task, assigned_to=lead)
+    TaskLog.objects.create(task=task, assigned_to=helper)
+
+    client.force_login(user)
+    url = reverse("projects:dashboard")
+    content = client.get(url).content.decode()
+    card = _dashboard_row(content, "Fresh task")
+    assert "data-new" in card and "border-l-brand-navy" in card
+    assert ">1 new</span>" in content
+
+    client.get(reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk}))
+    content = client.get(url).content.decode()
+    assert "data-new" not in _dashboard_row(content, "Fresh task")
+    assert 'id="dashboard-open-work-new-count"' not in content
+
+    # The helper marks their part done: it now waits on the Lead's check.
+    mark_own_done(task=task, member=helper)
+    content = client.get(url).content.decode()
+    assert "data-new" in _dashboard_row(content, "Fresh task")
+
+
+@pytest.mark.django_db
+def test_dashboard_does_not_mark_work_older_than_a_week_new(client, user):
+    """Something that arrived more than NEW_FOR ago is not new, opened or
+    not."""
+    from django.utils import timezone
+
+    from apps.projects.views import DashboardView
+    from apps.tasks.models import Task, TaskLog
+
+    project = _owned_project(user, "Old work")
+    lead = ProjectMember.objects.filter(project=project, users=user).first()
+    task = _task(project, lead, "Old task")
+    task.assigned_members.add(lead)
+    TaskLog.objects.create(task=task, assigned_to=lead)
+    long_ago = timezone.now() - DashboardView.NEW_FOR - timezone.timedelta(hours=1)
+    Task.objects.filter(pk=task.pk).update(created_at=long_ago)
+    TaskLog.objects.filter(task=task).update(created_at=long_ago)
+
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    assert "data-new" not in _dashboard_row(content, "Old task")
+    assert 'id="dashboard-open-work-new-count"' not in content
+
+
+@pytest.mark.django_db
+def test_dashboard_marks_requests_new_until_they_are_opened(client, user, other_user):
+    """A join request is new to the Lead until they open the project's join
+    requests; an invitation to its invitee until they open the project."""
+    led = _owned_project(user, "Led project")
+    create_join_request(
+        project=led, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    elsewhere = _owned_project(other_user, "Inviting project")
+    create_invitation(
+        project=elsewhere, email=user.email,
+        privilege=MemberPrivileges.CONTRIBUTOR, added_by=other_user.name,
+    )
+
+    client.force_login(user)
+    url = reverse("projects:dashboard")
+    content = client.get(url).content.decode()
+    assert "data-new" in _dashboard_row(content, "requested to join your project.")
+    assert "data-new" in _dashboard_row(content, "invited you to join a project.")
+    assert ">2 new</span>" in content
+
+    client.get(reverse("projects:join_requests", kwargs={"pk": led.pk}))
+    content = client.get(url).content.decode()
+    assert "data-new" not in _dashboard_row(content, "requested to join your project.")
+    assert ">1 new</span>" in content
+
+    client.get(reverse("projects:detail", kwargs={"pk": elsewhere.pk}))
+    content = client.get(url).content.decode()
+    assert "data-new" not in _dashboard_row(content, "invited you to join a project.")
+    assert 'id="dashboard-open-work-new-count"' not in content

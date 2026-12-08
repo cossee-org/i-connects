@@ -19,17 +19,21 @@ together they are the link's accessible name.
 Rows share their shape with the task rows so the two read as one list:
 line one at text-sm with the name in semibold navy and a pill cluster at
 the top right, then the project in text-xs grey, then a text-xs meta line
-with the date behind a clock. Keep the two partials in step.
+with the date behind a clock. A new row (DashboardView.NEW_FOR) is a pale
+card with a navy edge and its first line in bold. Keep the two partials in
+step.
 {% endcomment %}
 <li>
   {% if item.kind == 'join_request' %}
     {% with jr=item.obj %}
       <a href="{% url 'projects:join_requests' pk=jr.project.pk %}?request={{ jr.pk }}"
-         class="brand-card px-3 py-2 hover:shadow-md transition flex items-start gap-3">
+         {% if item.is_new %}data-new{% endif %}
+         class="brand-card {% if item.is_new %}bg-brand-lighter/50 border-l-[3px] border-l-brand-navy pl-2.5 pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
           <p class="text-sm leading-snug truncate">
-            <span class="font-semibold text-brand-navy">{{ jr.user.name|default:jr.user.email }}</span>
-            <span class="text-brand-text/70">requested to join your project.</span>
+            {% if item.is_new %}<span class="sr-only">New: </span>{% endif %}
+            <span class="{% if item.is_new %}font-bold{% else %}font-semibold{% endif %} text-brand-navy">{{ jr.user.name|default:jr.user.email }}</span>
+            <span class="{% if item.is_new %}font-semibold text-brand-text/80{% else %}text-brand-text/70{% endif %}">requested to join your project.</span>
           </p>
           <p class="text-xs text-brand-text/60 truncate">{{ jr.project.name }}</p>
 
@@ -62,11 +66,13 @@ with the date behind a clock. Keep the two partials in step.
   {% else %}
     {% with inv=item.obj %}
       <a href="{% url 'projects:detail' pk=inv.project_id %}"
-         class="brand-card px-3 py-2 hover:shadow-md transition flex items-start gap-3">
+         {% if item.is_new %}data-new{% endif %}
+         class="brand-card {% if item.is_new %}bg-brand-lighter/50 border-l-[3px] border-l-brand-navy pl-2.5 pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
           <p class="text-sm leading-snug truncate">
-            <span class="font-semibold text-brand-navy">{{ inv.added_by }}</span>
-            <span class="text-brand-text/70">invited you to join a project.</span>
+            {% if item.is_new %}<span class="sr-only">New: </span>{% endif %}
+            <span class="{% if item.is_new %}font-bold{% else %}font-semibold{% endif %} text-brand-navy">{{ inv.added_by }}</span>
+            <span class="{% if item.is_new %}font-semibold text-brand-text/80{% else %}text-brand-text/70{% endif %}">invited you to join a project.</span>
           </p>
           <p class="text-xs text-brand-text/60 truncate">{{ inv.project.name }}</p>
 

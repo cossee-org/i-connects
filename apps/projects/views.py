@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import redirect_to_login
@@ -104,6 +106,7 @@ from .models import (
     Project,
     ProjectMember,
     ProjectPrivilege,
+    SeenItem,
 )
 from .services import (
     JoinRequestError,
@@ -137,6 +140,15 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     # the rest in place (all=1). It does not send the user off to the Tasks
     # or Requests page: the stat cards above the list already do that.
     ITEM_LIMIT = 10
+
+    # A row is "new" -- a pale card with a navy edge, and counted in the
+    # "N new" beside the list's heading -- from the moment it arrives for
+    # the user until they open it, for at most NEW_FOR. A task arrives
+    # when it is made, when the user is put on it, and again whenever a
+    # part of it is marked done, reviewed or verified (what puts it on
+    # their list to review, verify or close); a request when it is sent.
+    # Opening it (SeenItem) clears the mark until something new arrives.
+    NEW_FOR = timedelta(days=7)
 
     # Controls on the "Active tasks and requests" list. "" is no type
     # filter (tasks and requests both); each other type narrows to tasks or
@@ -366,6 +378,46 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         # The Tasks card's number is the Tasks page's (its All tab, and the
         # sidebar's): every open task on the user's list, Waiting ones
         # included, though the list below holds only those waiting on them.
+        # When each task last arrived for the user (see NEW_FOR): its
+        # creation, or the latest thing to happen to one of its parts --
+        # put on it, marked done, reviewed, verified.
+        from django.db.models.functions import Coalesce, Greatest
+
+        new_since = timezone.now() - self.NEW_FOR
+        last_part_event = (
+            TaskLog.objects.filter(task=OuterRef("pk"))
+            .annotate(
+                event_at=Greatest(
+                    F("created_at"),
+                    Coalesce(F("completed_at"), F("created_at")),
+                    Coalesce(F("reviewed_at"), F("created_at")),
+                    Coalesce(F("verified_at"), F("created_at")),
+                )
+            )
+            .order_by("-event_at")
+            .values("event_at")[:1]
+        )
+        seen_since_arrival = SeenItem.objects.filter(
+            user=user,
+            kind=SeenItem.Kind.TASK,
+            object_id=OuterRef("pk"),
+            seen_at__gte=OuterRef("arrived_at"),
+        )
+        active_tasks_qs = active_tasks_qs.annotate(
+            arrived_at=Greatest(
+                F("created_at"), Coalesce(Subquery(last_part_event), F("created_at"))
+            )
+        ).annotate(
+            is_new=Case(
+                When(
+                    Q(arrived_at__gte=new_since) & ~Exists(seen_since_arrival),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        )
+
         context["active_tasks_total"] = Task.objects.my_list_counts(user)["total"]
         # The Contributions card's number: every contribution credited to
         # the user, across all their projects -- the Contributions page's
@@ -400,8 +452,13 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         if not shows_tasks:
             context["active_tasks"] = []
             context["active_tasks_match_count"] = 0
+            new_task_count = 0
         else:
-            context["active_tasks_match_count"] = matching_tasks_qs.count()
+            counts = matching_tasks_qs.aggregate(
+                total=Count("pk"), new=Count("pk", filter=Q(is_new=True))
+            )
+            context["active_tasks_match_count"] = counts["total"]
+            new_task_count = counts["new"]
             matching_tasks_qs = (
                 matching_tasks_qs.select_related("project", "container")
                 .prefetch_related("assigned_members")
@@ -465,6 +522,18 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             key=lambda item: item["obj"].created_at,
             reverse=current_sort == "newest",
         )
+        # New (see NEW_FOR): sent within NEW_FOR and not opened since.
+        seen_at = {
+            (kind, object_id): when
+            for kind, object_id, when in SeenItem.objects.filter(
+                user=user,
+                kind__in=(SeenItem.Kind.JOIN_REQUEST, SeenItem.Kind.INVITATION),
+            ).values_list("kind", "object_id", "seen_at")
+        }
+        for item in incoming_requests:
+            sent = item["obj"].created_at
+            seen = seen_at.get((item["kind"], item["obj"].pk))
+            item["is_new"] = sent >= new_since and (seen is None or seen < sent)
         context["incoming_request_count"] = len(incoming_requests)
 
         if current_type == "join_requests":
@@ -506,6 +575,10 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             context["active_tasks_match_count"] + context["incoming_request_match_count"]
         )
         context["open_work_match_count"] = match_count
+        # Every new row the list holds, Show all or not.
+        context["open_work_new_count"] = new_task_count + sum(
+            1 for item in matching_requests if item["is_new"]
+        )
         context["has_more_items"] = match_count > self.ITEM_LIMIT
         if not show_all:
             open_work = open_work[: self.ITEM_LIMIT]
@@ -952,6 +1025,13 @@ class ProjectDetailView(DetailView):
                 .order_by("-created_at")
                 .first()
             )
+            if context["pending_invitation"]:
+                # Opened: no longer "new" on the user's Dashboard.
+                SeenItem.mark(
+                    self.request.user,
+                    SeenItem.Kind.INVITATION,
+                    context["pending_invitation"].pk,
+                )
             if context["user_privilege"] == MemberPrivileges.PROJECT_MANAGER:
                 context["pending_join_request_count"] = JoinRequest.objects.filter(
                     project=project, status=JoinRequestStatus.PENDING
@@ -1905,6 +1985,13 @@ class ProjectJoinRequestListView(
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        # The Lead has the project's pending requests in front of them: none
+        # is "new" on their Dashboard any more.
+        SeenItem.mark(
+            self.request.user,
+            SeenItem.Kind.JOIN_REQUEST,
+            [jr.pk for jr in context["join_requests"]],
+        )
         context["decline_form"] = JoinRequestDeclineForm()
         focused_pk = self._focused_pk()
         context["focused_join_request_pk"] = (

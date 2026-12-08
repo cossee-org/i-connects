@@ -109,6 +109,11 @@
           class="text-sm font-semibold uppercase tracking-wide text-brand-text/70 focus:outline-none">
         Active tasks and requests
       </h2>
+      {% if open_work_new_count %}
+        {# The rows that arrived since the user last opened them (DashboardView.NEW_FOR). #}
+        <span id="dashboard-open-work-new-count"
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-brand-navy/10 text-brand-navy">{{ open_work_new_count }} new</span>
+      {% endif %}
 
       <form method="get" id="filter-form-open-work" class="ml-auto flex items-center gap-2">
         <input type="hidden" name="type" id="type-input-open-work" value="{{ current_type }}">

@@ -995,6 +995,9 @@ class TaskDetailPaneView(LoginRequiredMixin, ProjectContextMixin, TemplateView):
             project=self.project,
             pk=kwargs["pk"],
         )
+        from apps.projects.models import SeenItem
+
+        SeenItem.mark(self.request.user, SeenItem.Kind.TASK, task.pk)
         context["task"] = task
         context["comment_form"] = CommentForm()
         context.update(comment_box_context(task, self.request.user))
@@ -1031,6 +1034,10 @@ class TaskDetailView(LoginRequiredMixin, ProjectContextMixin, TemplateView):
             .filter(project=self.project),
             pk=kwargs["pk"],
         )
+        # Opened: no longer "new" on the user's Dashboard.
+        from apps.projects.models import SeenItem
+
+        SeenItem.mark(self.request.user, SeenItem.Kind.TASK, task.pk)
         context["task"] = task
         context["task_activities"] = task.activities.select_related("actor", "member")
         context["comment_form"] = CommentForm()

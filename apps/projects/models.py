@@ -366,3 +366,53 @@ class JoinRequest(models.Model):
 
     def __str__(self) -> str:
         return f"JoinRequest #{self.pk} ({self.user_id} → {self.project_id}, {self.status})"
+
+
+class SeenItem(models.Model):
+    """When a user last opened one of the things the Dashboard lists for
+    them: a task, a join request to a project they lead, or an invitation.
+
+    The Dashboard marks a row "new" until its user opens it -- and again
+    when something new arrives on it after they did (a part marked done
+    that now waits on them, say). See ``DashboardView.NEW_FOR``.
+    """
+
+    class Kind(models.TextChoices):
+        TASK = "task", "Task"
+        JOIN_REQUEST = "join_request", "Join request"
+        INVITATION = "invitation", "Invitation"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="seen_items",
+    )
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    object_id = models.PositiveIntegerField()
+    seen_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "kind", "object_id"], name="uniq_seen_item_per_user"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} saw {self.kind} #{self.object_id} at {self.seen_at}"
+
+    @classmethod
+    def mark(cls, user, kind, object_ids):
+        """Record that ``user`` opened each of ``object_ids`` (one id or
+        several) of ``kind`` just now. Anonymous users leave no mark."""
+        from django.utils import timezone
+
+        if not getattr(user, "is_authenticated", False):
+            return
+        if isinstance(object_ids, int):
+            object_ids = [object_ids]
+        now = timezone.now()
+        for object_id in object_ids:
+            cls.objects.update_or_create(
+                user=user, kind=kind, object_id=object_id, defaults={"seen_at": now}
+            )
