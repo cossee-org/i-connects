@@ -3203,3 +3203,28 @@ def test_projects_page_reloads_its_list_when_a_favorite_changes(client, user):
     assert 'hx-trigger="project-favorites-changed from:body"' in opening
     assert 'hx-include="#filter-form-my"' in opening
     assert f'href="{reverse("projects:detail", kwargs={"pk": project.pk})}"' in results
+
+
+@pytest.mark.django_db
+def test_favorite_star_sits_bottom_right_and_hides_until_hovered(client, user):
+    """The star sits in the card's bottom-right corner. An unstarred one is
+    hidden until the card is hovered or the star has keyboard focus (and
+    shows on touch screens, which cannot hover); a starred one always
+    shows."""
+    starred = _owned_project(user, "Starred")
+    plain = _owned_project(user, "Plain")
+    starred.favorited_by.add(user)
+    client.force_login(user)
+    content = client.get(reverse("projects:my_list")).content.decode()
+
+    def star(project):
+        at = content.index(f'id="favorite-{project.pk}"')
+        form = content.rindex("<form", 0, at)
+        return content[form : content.index("</form>", at)]
+
+    for project in (starred, plain):
+        assert "absolute bottom-3 right-3" in star(project)
+    hidden = ("opacity-0", "group-hover:opacity-100", "focus-visible:opacity-100",
+              "[@media(hover:none)]:opacity-100")
+    assert all(cls in star(plain) for cls in hidden)
+    assert "opacity-0" not in star(starred)
