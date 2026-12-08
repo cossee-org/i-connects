@@ -3243,3 +3243,30 @@ def test_projects_page_pills_run_privilege_status_visibility(client, user):
     card = content[content.index("Pill order") :]
     pills = card[: card.index("</form>")]
     assert pills.index(">\n              Lead") < pills.index("Planning") < pills.index(">Public<")
+
+
+@pytest.mark.django_db
+def test_dashboard_contributions_card_counts_the_users_contributions(client, user, other_user):
+    """A Contributions card sits after Requests, shows every contribution
+    credited to the user across their projects -- not anyone else's -- and
+    opens the Contributions page."""
+    from django.utils import timezone
+
+    from apps.contributions.models import ContributionRecord
+
+    first = _owned_project(user, "First")
+    second = _owned_project(user, "Second")
+    for project in (first, first, second):
+        ContributionRecord.objects.create(user=user, project=project, closed_at=timezone.now())
+    ContributionRecord.objects.create(user=other_user, project=first, closed_at=timezone.now())
+
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+    assert response.context["contribution_total"] == 3
+
+    content = response.content.decode()
+    labels = re.findall(r'class="stat-label[^"]*">([^<]+)<', content)
+    assert labels == ["Projects", "Tasks", "Requests", "Contributions"]
+    card = content[content.index(f'href="{reverse("contributions:contributions")}"\n') :]
+    card = card[: card.index("</a>")]
+    assert ">Contributions<" in card and ">3</span>" in card

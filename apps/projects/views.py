@@ -367,6 +367,12 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         # sidebar's): every open task on the user's list, Waiting ones
         # included, though the list below holds only those waiting on them.
         context["active_tasks_total"] = Task.objects.my_list_counts(user)["total"]
+        # The Contributions card's number: every contribution credited to
+        # the user, across all their projects -- the Contributions page's
+        # total with no project filter.
+        from apps.contributions.services import get_user_contributions
+
+        context["contribution_total"] = get_user_contributions(user).count()
         now = timezone.now()
         context["now"] = now
 
