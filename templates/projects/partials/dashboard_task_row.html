@@ -19,13 +19,13 @@ lines with their gaps, the request card's name, project and date -- so a
 task with no due date or flag is not the one short card in the list.
 {% endcomment %}
 <li>
-  {# A new row (DashboardView.NEW_FOR): a pale card with a navy edge and its name in bold. #}
+  {# A new row (DashboardView.NEW_FOR): a navy-tinted card with a navy outline and edge and its name in bold. #}
   <a href="{% url 'tasks:detail' project_pk=task.project_id pk=task.pk %}"
      {% if task.is_new %}data-new{% endif %}
-     class="brand-card {% if task.is_new %}bg-brand-lighter/50 border-l-[3px] border-l-brand-navy pl-2.5 pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
+     class="brand-card {% if task.is_new %}bg-brand-light/30 border-brand-navy/35 border-l-4 border-l-brand-navy pl-[9px] pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
     <div class="flex-1 min-w-0 flex flex-col gap-0.5 min-h-[calc(0.875rem*1.375+2rem+0.25rem)]">
       <p class="text-sm {% if task.is_new %}font-bold{% else %}font-semibold{% endif %} text-brand-navy leading-snug">{% if task.is_new %}<span class="sr-only">New: </span>{% endif %}{{ task.name }}</p>
-      <p class="text-xs text-brand-text/60 truncate">{{ task.project.name }}</p>
+      <p class="text-xs text-brand-text/75 truncate">{{ task.project.name }}</p>
       {% include "tasks/partials/task_card_meta.html" with hide_assignees=True compact=True %}
     </div>
 

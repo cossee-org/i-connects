@@ -1856,7 +1856,7 @@ def test_dashboard_request_rows_put_the_project_under_the_sentence(client, user,
     assert "requested to join your project.</span>" in rows
     assert "invited you to join a project.</span>" in rows
     for name in ("Asked Into", "Invited Into"):
-        assert f'<p class="text-xs text-brand-text/60 truncate">{name}</p>' in rows
+        assert f'<p class="text-xs text-brand-text/75 truncate">{name}</p>' in rows
         assert f'font-semibold text-brand-navy">{name}' not in rows
 
 

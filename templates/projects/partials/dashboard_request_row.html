@@ -19,8 +19,8 @@ together they are the link's accessible name.
 Rows share their shape with the task rows so the two read as one list:
 line one at text-sm with the name in semibold navy and a pill cluster at
 the top right, then the project in text-xs grey, then a text-xs meta line
-with the date behind a clock. A new row (DashboardView.NEW_FOR) is a pale
-card with a navy edge and its first line in bold. Keep the two partials in
+with the date behind a clock. A new row (DashboardView.NEW_FOR) is a tinted
+card with a navy outline and edge and its first line in bold. Keep the two partials in
 step.
 {% endcomment %}
 <li>
@@ -28,16 +28,16 @@ step.
     {% with jr=item.obj %}
       <a href="{% url 'projects:join_requests' pk=jr.project.pk %}?request={{ jr.pk }}"
          {% if item.is_new %}data-new{% endif %}
-         class="brand-card {% if item.is_new %}bg-brand-lighter/50 border-l-[3px] border-l-brand-navy pl-2.5 pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
+         class="brand-card {% if item.is_new %}bg-brand-light/30 border-brand-navy/35 border-l-4 border-l-brand-navy pl-[9px] pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
           <p class="text-sm leading-snug truncate">
             {% if item.is_new %}<span class="sr-only">New: </span>{% endif %}
             <span class="{% if item.is_new %}font-bold{% else %}font-semibold{% endif %} text-brand-navy">{{ jr.user.name|default:jr.user.email }}</span>
             <span class="{% if item.is_new %}font-semibold text-brand-text/80{% else %}text-brand-text/70{% endif %}">requested to join your project.</span>
           </p>
-          <p class="text-xs text-brand-text/60 truncate">{{ jr.project.name }}</p>
+          <p class="text-xs text-brand-text/75 truncate">{{ jr.project.name }}</p>
 
-          <div class="flex items-center gap-2 text-xs text-brand-text/60 min-w-0">
+          <div class="flex items-center gap-2 text-xs text-brand-text/75 min-w-0">
             <span class="inline-flex items-center gap-1 shrink-0">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
                    stroke-width="1.8" stroke="currentColor" class="w-3 h-3 shrink-0" aria-hidden="true">
@@ -67,16 +67,16 @@ step.
     {% with inv=item.obj %}
       <a href="{% url 'projects:detail' pk=inv.project_id %}"
          {% if item.is_new %}data-new{% endif %}
-         class="brand-card {% if item.is_new %}bg-brand-lighter/50 border-l-[3px] border-l-brand-navy pl-2.5 pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
+         class="brand-card {% if item.is_new %}bg-brand-light/30 border-brand-navy/35 border-l-4 border-l-brand-navy pl-[9px] pr-3{% else %}px-3{% endif %} py-2 hover:shadow-md transition flex items-start gap-3">
         <div class="flex-1 min-w-0 flex flex-col gap-0.5">
           <p class="text-sm leading-snug truncate">
             {% if item.is_new %}<span class="sr-only">New: </span>{% endif %}
             <span class="{% if item.is_new %}font-bold{% else %}font-semibold{% endif %} text-brand-navy">{{ inv.added_by }}</span>
             <span class="{% if item.is_new %}font-semibold text-brand-text/80{% else %}text-brand-text/70{% endif %}">invited you to join a project.</span>
           </p>
-          <p class="text-xs text-brand-text/60 truncate">{{ inv.project.name }}</p>
+          <p class="text-xs text-brand-text/75 truncate">{{ inv.project.name }}</p>
 
-          <div class="flex items-center gap-2 text-xs text-brand-text/60 min-w-0">
+          <div class="flex items-center gap-2 text-xs text-brand-text/75 min-w-0">
             <span class="inline-flex items-center gap-1 shrink-0">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
                    stroke-width="1.8" stroke="currentColor" class="w-3 h-3 shrink-0" aria-hidden="true">
