@@ -3228,3 +3228,18 @@ def test_favorite_star_sits_bottom_right_and_hides_until_hovered(client, user):
               "[@media(hover:none)]:opacity-100")
     assert all(cls in star(plain) for cls in hidden)
     assert "opacity-0" not in star(starred)
+
+
+@pytest.mark.django_db
+def test_projects_page_pills_run_privilege_status_visibility(client, user):
+    """Each card's pills read: the user's privilege, the project's status,
+    its visibility -- e.g. Lead, Planning, Public."""
+    create_project_with_owner(
+        user=user,
+        form_data={"name": "Pill order", "status": ProjectStatus.PLANNING, "is_public": True},
+    )
+    client.force_login(user)
+    content = client.get(reverse("projects:my_list")).content.decode()
+    card = content[content.index("Pill order") :]
+    pills = card[: card.index("</form>")]
+    assert pills.index(">\n              Lead") < pills.index("Planning") < pills.index(">Public<")
