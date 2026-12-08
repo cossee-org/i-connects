@@ -3270,3 +3270,24 @@ def test_dashboard_contributions_card_counts_the_users_contributions(client, use
     card = content[content.index(f'href="{reverse("contributions:contributions")}"\n') :]
     card = card[: card.index("</a>")]
     assert ">Contributions<" in card and ">3</span>" in card
+
+
+@pytest.mark.django_db
+def test_sidebar_runs_in_the_agreed_order(client, user):
+    """Dashboard, Projects, Tasks, Requests, Contributions, Notifications,
+    Project discovery, People discovery."""
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    nav = content[content.index('aria-label="Primary"') :]
+    nav = nav[: nav.index("</nav>")]
+    hrefs = re.findall(r'<a href="([^"]+)" class="sidebar-link', nav)
+    assert hrefs == [
+        reverse("projects:dashboard"),
+        reverse("projects:my_list"),
+        reverse("tasks:my_list"),
+        reverse("projects:requests"),
+        reverse("contributions:contributions"),
+        reverse("notifications:list"),
+        reverse("projects:list"),
+        reverse("accounts:discover_people"),
+    ]
