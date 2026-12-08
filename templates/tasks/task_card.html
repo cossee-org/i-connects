@@ -1,8 +1,7 @@
-{# Single task card. Draggable between columns while open (a closed task #}
-{# stays put until a Lead re-opens it); click opens the side pane.        #}
+{# Single task card. Draggable between columns, a closed task's too; #}
+{# click opens the side pane.                                         #}
 <li data-task-id="{{ task.pk }}"
-    id="task-card-{{ task.pk }}"{% if task.status == "COMPLETED" %}
-    data-task-closed{% endif %}
+    id="task-card-{{ task.pk }}"
     class="task-card brand-card p-3 hover:shadow-md cursor-pointer mb-2 bg-white"
     @click="$dispatch('open-task-pane', { url: '{% url "tasks:detail_pane" project_pk=project.pk pk=task.pk %}' })">
 

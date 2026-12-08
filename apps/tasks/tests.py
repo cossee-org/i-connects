@@ -4141,17 +4141,11 @@ def test_a_closed_task_takes_no_changes_from_anyone(client, user, other_user, pm
         reverse("tasks:member_reviewers", kwargs={"pk": task.pk}),
         {"member": contrib.pk, "reviewers": [reviewer.pk]}, **hx,
     ))
-    other_column = KanbanBoard.objects.filter(project=project).exclude(pk=task.container_id).first()
-    if other_column is None:
-        other_column = KanbanBoard.objects.create(project=project, name="Elsewhere")
-    refused(client.post(
-        reverse("tasks:move", kwargs={"pk": task.pk}),
-        {"container_id": other_column.pk, "order": 0}, **hx,
-    ))
+    # Moving the card on the board is not a change to the task, and stays
+    # open (test_a_closed_task_can_still_be_moved_on_the_board).
 
     task.refresh_from_db()
     assert task.status == TaskStatus.COMPLETED
-    assert task.container_id != other_column.pk
     reviewed.refresh_from_db()
     waiting.refresh_from_db()
     assert reviewed.status == TaskStatus.COMPLETED and reviewed.is_reviewed
@@ -5190,9 +5184,10 @@ def test_reversing_the_completion_unlocks_the_task(client, user):
     assert task.name == "Renamed"
 
 
-def test_a_closed_task_stays_in_its_column(client, user):
-    """Where a closed task sits on the board is part of it too: it stays put,
-    and its card cannot be dragged, until a Lead re-opens it."""
+def test_a_closed_task_can_still_be_moved_on_the_board(client, user):
+    """Where a card sits is how the Leads arrange the board, not a change to
+    the task: a closed task can be dragged (into a Done column, say) or moved
+    from its page without re-opening it, and its card keeps a drag handle."""
     project, col1, col2, _member, task = _completed_task(user)
     client.force_login(user)
 
@@ -5201,13 +5196,29 @@ def test_a_closed_task_stays_in_its_column(client, user):
         {"container_id": col2.pk, "order": 0},
         HTTP_HX_REQUEST="true",
     )
-    assert response.status_code == 409
+    assert response.status_code == 204
     task.refresh_from_db()
-    assert task.container_id != col2.pk
+    assert task.container_id == col2.pk
+    assert task.status == TaskStatus.COMPLETED
+
+    response = client.post(
+        reverse("tasks:change_column", kwargs={"pk": task.pk}),
+        {"container_id": col1.pk},
+    )
+    assert response.status_code == 302
+    task.refresh_from_db()
+    assert task.container_id == col1.pk
+    assert task.status == TaskStatus.COMPLETED
 
     board = client.get(reverse("tasks:board_kanban", kwargs={"project_pk": project.pk})).content.decode()
     card = board[board.index(f'id="task-card-{task.pk}"'):]
-    assert "data-task-closed" in card[: card.index(">")]
+    assert "data-task-closed" not in card[: card.index(">")]
+
+    listing = client.get(
+        reverse("tasks:board_list", kwargs={"project_pk": project.pk})
+    ).content.decode()
+    row = listing[listing.index(f'<li data-task-id="{task.pk}"'):]
+    assert "task-drag-handle" in row[: row.index("</li>")]
 
 
 @pytest.mark.django_db

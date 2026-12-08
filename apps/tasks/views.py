@@ -1377,13 +1377,14 @@ class TaskDeleteView(
 
 
 class TaskMoveView(
-    LoginRequiredMixin,
-    ProjectManagerRequiredMixin,
-    TaskMemberAccessMixin,
-    CompletedTaskLockMixin,
-    View,
+    LoginRequiredMixin, ProjectManagerRequiredMixin, TaskMemberAccessMixin, View
 ):
-    """HTMX endpoint: drag-drop task into a new column / position."""
+    """HTMX endpoint: drag-drop task into a new column / position.
+
+    Open to a closed task too: where a card sits on the board is how the
+    Leads arrange their work, not a change to the task, so a closed task
+    can still be moved (into a Done column, say) without re-opening it.
+    """
 
     def post(self, request, *args, **kwargs):
         try:
@@ -1399,11 +1400,7 @@ class TaskMoveView(
 
 
 class TaskChangeColumnView(
-    LoginRequiredMixin,
-    ProjectManagerRequiredMixin,
-    TaskMemberAccessMixin,
-    CompletedTaskLockMixin,
-    View,
+    LoginRequiredMixin, ProjectManagerRequiredMixin, TaskMemberAccessMixin, View
 ):
     """Keyboard-accessible alternative to SortableJS drag-drop.
 
