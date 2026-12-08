@@ -572,6 +572,12 @@ def all_submissions_reviewed(task: Task) -> bool:
     return True
 
 
+class VerifiedPartReview(ValueError):
+    """Raised by :func:`mark_reviewed` on a verified part: verification
+    freezes the part, so a review is given before it, or after a Lead
+    withdraws it."""
+
+
 class OwnPartReview(ValueError):
     """Raised by :func:`mark_reviewed` when the reviewer is the part's own
     assignee: nobody reviews their own part, a Lead included."""
@@ -591,8 +597,10 @@ def mark_reviewed(
 
     Callers are responsible for checking that ``reviewer`` may review this
     task and that the submission exists (see ``views.TaskLogReviewView``).
-    The one rule kept here too, as a backstop: nobody reviews their own
-    part (``Task.may_review_part``), so that raises :class:`OwnPartReview`.
+    Two rules are kept here too, as a backstop: nobody reviews their own
+    part (``Task.may_review_part``), so that raises :class:`OwnPartReview`;
+    and a verified part takes no review, which raises
+    :class:`VerifiedPartReview`.
 
     It does not change the task's status: closing is a Lead's call. (The
     views refuse it on a closed task, like every change to one.) It credits the assignee nothing
@@ -602,6 +610,8 @@ def mark_reviewed(
     """
     if is_own_part(reviewer, task_log.assigned_to_id):
         raise OwnPartReview("Nobody reviews their own part.")
+    if task_log.is_verified:
+        raise VerifiedPartReview("A verified part takes no review.")
     now = timezone.now()
     comment = (comment or "").strip()
     previous_reviewer = task_log.reviewed_by

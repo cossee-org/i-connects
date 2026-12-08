@@ -64,6 +64,16 @@
          hx-swap="outerHTML"
          aria-label="Mark {{ s.member.display_name }}'s part done"
          title="Tick to mark done">
+{% elif s.verified and s.verified_blocked %}
+  {# A verified part: a Lead's Done for it is frozen; its assignee unticks #}
+  {# their own, or a Lead withdraws the verification first. A click says so. #}
+  <input type="checkbox" class="completion-tick completion-tick-done" checked
+         aria-disabled="true" data-review-not-allowed data-verified-locked
+         data-message="{{ s.verified_blocked }}"
+         aria-describedby="task-review-notice-{{ task.pk }}"
+         aria-label="{{ s.member.display_name }}: done (verified, locked)"
+         title="{{ s.verified_blocked }}"
+         @click.prevent="$dispatch('review-not-allowed', $el.dataset.message)">
 {% else %}
   <input type="checkbox" class="completion-tick completion-tick-done" disabled{% if s.done %} checked{% endif %}
          aria-label="{{ s.member.display_name }}: {% if s.done %}done{% else %}not done yet{% endif %}">

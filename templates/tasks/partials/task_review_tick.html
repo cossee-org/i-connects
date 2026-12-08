@@ -11,6 +11,10 @@
   instead, with the verification (``s.unreview_blocked`` says so on a
   click). Everyone else sees it read-only.
 
+  A verified part is frozen too (``s.verified``): no review is given or
+  withdrawn on it until a Lead withdraws the verification, or its assignee
+  unticks Done.
+
   Frozen while the task is closed (``marks_locked``): the box stays as it
   was and clickable, but never toggles; a click shows the card's locked
   notice instead — see task_done_tick.html. A Lead re-opens the task first.
@@ -29,6 +33,21 @@
          aria-label="{{ s.member.display_name }}: {% if s.reviewed %}reviewed{% else %}not reviewed{% endif %} (locked)"
          title="Locked: the task is closed"
          @click.prevent="showLocked()">
+{% elif s.verified %}
+  {# A verified part is frozen: its review neither given nor withdrawn.    #}
+  {# For those who would act on it, a click says why (s.verified_blocked). #}
+  {% if s.verified_blocked %}
+    <input type="checkbox" class="completion-tick completion-tick-review"{% if s.reviewed %} checked{% endif %}
+           aria-disabled="true" data-review-not-allowed data-verified-locked
+           data-message="{{ s.verified_blocked }}"
+           aria-describedby="task-review-notice-{{ task.pk }}"
+           aria-label="{{ s.member.display_name }}: {% if s.reviewed %}reviewed{% else %}not reviewed{% endif %} (verified, locked)"
+           title="{{ s.verified_blocked }}"
+           @click.prevent="$dispatch('review-not-allowed', $el.dataset.message)">
+  {% else %}
+    <input type="checkbox" class="completion-tick completion-tick-review" disabled{% if s.reviewed %} checked{% endif %}
+           aria-label="{{ s.member.display_name }}: {% if s.reviewed %}reviewed{% else %}not reviewed{% endif %}">
+  {% endif %}
 {% elif s.reviewed %}
   {% if s.can_unreview %}
     {# Unticking asks first (task_withdraw_confirm_modal.html), saying what it undoes. #}

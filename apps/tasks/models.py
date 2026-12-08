@@ -160,6 +160,8 @@ class TaskQuerySet(models.QuerySet):
         )
         to_review = done_parts.filter(
             reviewed_at__isnull=True,
+            # A verified part is frozen: it takes no review.
+            verified_at__isnull=True,
             task__reviewers__users=user,
         ).exclude(
             # Nobody reviews their own part (``Task.may_review_part``).
@@ -252,8 +254,8 @@ class TaskQuerySet(models.QuerySet):
         the task".
 
         That is: the task has at least one assignee, and each assignee's
-        current part (their newest TaskLog) is marked done, verified, and
-        reviewed too where the task requires review (``Task.needs_review``).
+        current part (their newest TaskLog) is marked done and verified. A
+        verified part is frozen, so it waits on no review (``Task.progress``).
         Counted in SQL rather than off ``Task.progress`` so a list can
         filter and count on it. The dashboard reads its To Close mark off
         this.
@@ -268,12 +270,10 @@ class TaskQuerySet(models.QuerySet):
             Q(created_at__gt=OuterRef("created_at"))
             | Q(created_at=OuterRef("created_at"), pk__gt=OuterRef("pk"))
         )
-        task_has_reviewers = ProjectMember.objects.filter(
-            reviewed_tasks=OuterRef("task")
-        )
-        # A finished part: the assignee's current log, done and verified,
-        # and reviewed where the task is under review. Two levels down from
-        # the task: task -> assignee -> their log.
+        # A finished part: the assignee's current log, done and verified.
+        # Verifying freezes a part, so a verified part waits on no review
+        # even on a task under review (``Task.progress``). Two levels down
+        # from the task: task -> assignee -> their log.
         finished_part = (
             TaskLog.objects.filter(
                 task=OuterRef(OuterRef("pk")),
@@ -282,7 +282,6 @@ class TaskQuerySet(models.QuerySet):
                 verified_at__isnull=False,
             )
             .filter(~Exists(newer_log))
-            .filter(Q(reviewed_at__isnull=False) | ~Exists(task_has_reviewers))
         )
         assignees = ProjectMember.objects.filter(assigned_tasks=OuterRef("pk"))
         unfinished_assignees = assignees.filter(~Exists(finished_part))
@@ -830,6 +829,9 @@ class Task(models.Model):
         under review (:attr:`needs_review`) reviewed, and verified by a Lead,
         so each part is two steps, or three. Only a part still marked done
         counts its review and verification, as undoing the mark clears them.
+        A verified part counts its review step as taken even with no review:
+        verifying freezes the part, so it takes no review after
+        (``views._task_status_context``) and nothing is left to wait on.
         A task the Lead has closed is
         Closed whatever the figure; an open one is In progress once any step
         is taken, and Open before that or while nobody is assigned.
@@ -841,7 +843,7 @@ class Task(models.Model):
         current = self._current_logs_by_member()
         assignees = list(self.assigned_members.all())
         counts_review = self.needs_review
-        done = reviewed = verified = 0
+        done = reviewed = verified = review_steps = 0
         for member in assignees:
             log = current.get(member.id)
             if log is None or log.status != TaskStatus.COMPLETED:
@@ -851,8 +853,10 @@ class Task(models.Model):
                 reviewed += 1
             if log.is_verified:
                 verified += 1
+            if log.is_reviewed or log.is_verified:
+                review_steps += 1
         total = len(assignees) * (3 if counts_review else 2)
-        taken = done + (reviewed if counts_review else 0) + verified
+        taken = done + (review_steps if counts_review else 0) + verified
         # Floored, so 100% means every step is taken, but never down to 0%
         # once one is.
         percent = max(1, taken * 100 // total) if taken else 0

@@ -98,7 +98,7 @@ def remindable_assignees(task, *, exclude_user=None) -> list[tuple]:
 
 def parts_awaiting_review(task) -> list:
     """Current assignees' parts marked done and not yet reviewed, on a task
-    under review."""
+    under review. A verified part is left out: it takes no review."""
     if not task.needs_review:
         return []
     current = _current_parts(task)
@@ -109,6 +109,7 @@ def parts_awaiting_review(task) -> list:
         if member_id in assigned
         and log.status == TaskStatus.COMPLETED
         and log.reviewed_at is None
+        and log.verified_at is None
     ]
 
 

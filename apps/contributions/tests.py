@@ -441,17 +441,19 @@ def test_a_reviewer_earns_validation_once_the_part_they_reviewed_is_verified(
 
 
 @pytest.mark.django_db
-def test_a_review_given_after_the_verification_earns_the_credit_too(
-    user, other_user, pm_user
-):
+def test_no_review_is_given_after_the_verification(user, other_user, pm_user):
+    """Verifying freezes a part: it takes no review, so earns no review
+    credit, until the verification is withdrawn."""
+    from apps.tasks.services import VerifiedPartReview
+
     _p, _c, lead, reviewer, alice, _carol, task = _review_setup(user, other_user, pm_user)
     log = mark_own_done(task=task, member=alice)
     verify_part(task_log=log, lead=lead)
+
+    with pytest.raises(VerifiedPartReview):
+        mark_reviewed(task_log=log, reviewer=reviewer)
+
     assert not _review_credit().exists()
-
-    mark_reviewed(task_log=log, reviewer=reviewer)
-
-    assert _review_credit(user=pm_user).count() == 1
 
 
 @pytest.mark.django_db
@@ -722,9 +724,9 @@ def test_a_review_taken_over_moves_the_credit(user, other_user, pm_user):
     task.reviewers.add(second_reviewer)
     log = mark_own_done(task=task, member=alice)
     mark_reviewed(task_log=log, reviewer=reviewer)
-    verify_part(task_log=log, lead=lead)
-
+    # Taken over before the verification: once verified the part is frozen.
     mark_reviewed(task_log=log, reviewer=second_reviewer)
+    verify_part(task_log=log, lead=lead)
 
     assert list(_review_credit().values_list("user__email", flat=True)) == [
         "dan@test.com"

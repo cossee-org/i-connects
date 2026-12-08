@@ -3578,13 +3578,12 @@ def test_a_lead_cannot_withdraw_the_review_of_their_own_part(client, user, other
     someone else's verdict on their work, comment included. Unticking their
     own Done mark is what undoes it -- the review and the verification with
     it."""
-    from apps.tasks.services import mark_own_done, mark_reviewed, verify_part
+    from apps.tasks.services import mark_own_done, mark_reviewed
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
     task.reviewers.add(lead, contrib)
     own_log = mark_own_done(task=task, member=lead)
     mark_reviewed(task_log=own_log, reviewer=contrib, comment="Looks good.")
-    verify_part(task_log=own_log, lead=lead)
     their_log = mark_own_done(task=task, member=contrib)
     mark_reviewed(task_log=their_log, reviewer=lead)
 
@@ -3621,6 +3620,62 @@ def test_a_lead_cannot_withdraw_the_review_of_their_own_part(client, user, other
     assert client.post(
         _review_url(task, their_log), {"reviewed": "0", "pane_mode": "1"}, HTTP_HX_REQUEST="true"
     ).status_code == 200
+
+@pytest.mark.django_db
+def test_a_verified_part_is_frozen_until_its_assignee_withdraws_it(client, user, other_user):
+    """Verifying a part freezes it: no review is given on it, no attachments
+    are added, and its reviewers, dates and type stay as they are. Its
+    assignee can still untick Done, which takes the review and verification
+    away and opens it all again."""
+    from apps.tasks.services import mark_own_done, verify_part
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    project.contribution_tracking = ContributionTracking.CREDIT
+    project.save(update_fields=["contribution_tracking"])
+    task.reviewers.add(contrib)
+    own_log = mark_own_done(task=task, member=lead)  # the Lead's own part
+    verify_part(task_log=own_log, lead=lead)
+    hx = {"HTTP_HX_REQUEST": "true"}
+
+    client.force_login(user)
+    pane = client.get(_pane_url(project, task)).content.decode()
+    row = _row_for(pane, lead)
+    assert "data-verified-locked" in row and "Your part is verified" in row
+    details = pane[pane.index(f'data-member-details="{lead.pk}"'):]
+    details = details[: details.index("</tr>")]
+    assert "data-verified-note" in details
+    for control in ("data-set-part-reviewers", "data-set-start-date", "data-set-dates", "data-set-type"):
+        assert control not in details, control
+    assert "Mark your part not done" in row  # the one change left
+
+    for url, data in (
+        (reverse("tasks:member_reviewers", kwargs={"pk": task.pk}), {"member": lead.pk, "reviewers": [contrib.pk]}),
+        (reverse("tasks:member_type", kwargs={"pk": task.pk}), {"member": lead.pk, "contribution_type": "VALIDATION"}),
+        (reverse("tasks:member_dates", kwargs={"pk": task.pk}), {"member": lead.pk, "field": "deadline", "deadline": "2030-01-01T10:00"}),
+    ):
+        response = client.post(url, data, **hx)
+        assert response.status_code == 403, url
+        assert "verified" in response.content.decode()
+
+    # The reviewer can neither review it nor see it on their To Review.
+    client.force_login(other_user)
+    assert client.post(_review_url(task, own_log), {"reviewed": "1"}, **hx).status_code == 403
+    review_tab = client.get(reverse("tasks:my_list"), {"type": "review"}).content.decode()
+    assert "Moded" not in review_tab
+    own_log.refresh_from_db()
+    assert not own_log.is_reviewed
+    # Nor does the task wait on that review.
+    # 3 of 6 steps: the verified part counts done, review and verification.
+    assert Task.objects.get(pk=task.pk).progress.percent == 50
+
+    # The assignee unticks Done: the verification goes, and the part opens.
+    client.force_login(user)
+    assert client.post(reverse("tasks:undo", kwargs={"pk": task.pk}), **hx).status_code == 200
+    own_log = _current_log(task, lead)
+    assert not own_log.is_verified
+    pane = client.get(_pane_url(project, task)).content.decode()
+    assert "data-verified-locked" not in _row_for(pane, lead)
+    assert "data-set-dates" in pane
 
 @pytest.mark.django_db
 def test_a_team_part_is_each_of_its_people_s_own(client, user, other_user, pm_user):
@@ -4545,6 +4600,15 @@ def test_a_closed_task_freezes_the_leads_marks_for_others(client, user, other_us
     assert _current_log(task, contrib).status == TaskStatus.COMPLETED
 
     client.post(reverse("tasks:reopen", kwargs={"pk": task.pk}), {"pane_mode": "1"}, HTTP_HX_REQUEST="true")
+    # Verified, the part is still frozen: the Lead withdraws the
+    # verification first, then clears the mark and the review with it.
+    assert client.post(
+        _done_url(task, contrib), {"done": "0", "pane_mode": "1"}, HTTP_HX_REQUEST="true"
+    ).status_code == 403
+    client.post(
+        _verify_url(task, _current_log(task, contrib)), {"verified": "0", "pane_mode": "1"},
+        HTTP_HX_REQUEST="true",
+    )
     client.post(
         _done_url(task, contrib), {"done": "0", "pane_mode": "1"}, HTTP_HX_REQUEST="true"
     )
@@ -6157,7 +6221,7 @@ def test_with_to_close_matches_the_progress_pie(user, other_user, third_user):
     """has_to_close is the In progress 100% of Task.progress, for a Lead,
     on an open task -- checked step by step through a task's life, with
     and without review."""
-    from apps.tasks.services import close_task, mark_own_done, mark_reviewed, verify_part
+    from apps.tasks.services import close_task, mark_own_done, verify_part
 
     project, task, lead, contrib = _lead_only_task(user, other_user)
     second = ProjectMember.objects.create(project=project)
@@ -6188,12 +6252,9 @@ def test_with_to_close_matches_the_progress_pie(user, other_user, third_user):
     # Only a Lead closes a task, so only a Lead is asked to.
     assert not to_close(other_user)
 
-    # Naming a reviewer puts the task under review: the verified parts now
-    # wait on their review too.
+    # Naming a reviewer puts the task under review, but a verified part is
+    # frozen and waits on no review: still 100%, still waiting on a Lead.
     task.reviewers.add(lead)
-    assert not to_close() and not full()
-    for log in TaskLog.objects.filter(task=task, status=TaskStatus.COMPLETED):
-        mark_reviewed(task_log=log, reviewer=lead)
     assert to_close() and full()
 
     # Closed: nothing left to close.

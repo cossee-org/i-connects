@@ -183,15 +183,21 @@ def test_only_the_assignee_reviewers_and_leads_see_comments(client, pm_user, use
 def test_who_may_edit_comments(client, pm_user, user, other_user, done):
     task, lead, _bob, carol, _eve, log = done
     mark_reviewed(task_log=log, reviewer=carol, comment="First look.")
-    verify_part(task_log=log, lead=lead, comment="Ok.")
 
+    # The reviewer changes their own review's comments while the part is
+    # not yet verified.
+    client.force_login(other_user)
+    assert _edit(client, task, log, kind="review", comment="Second look.").status_code == 200
+
+    verify_part(task_log=TaskLog.objects.get(pk=log.pk), lead=lead, comment="Ok.")
     # The assignee may read but not change either.
     client.force_login(user)
     assert _edit(client, task, log, kind="review", comment="x").status_code == 403
     assert _edit(client, task, log, kind="verify", comment="x").status_code == 403
-    # The reviewer changes their own review's comments, not the Lead's.
+    # Verified, the part is frozen: the review's comments stay as they are;
+    # the verification's are the Lead's alone.
     client.force_login(other_user)
-    assert _edit(client, task, log, kind="review", comment="Second look.").status_code == 200
+    assert _edit(client, task, log, kind="review", comment="Third look.").status_code == 403
     assert _edit(client, task, log, kind="verify", comment="x").status_code == 403
     # A Lead may change both.
     client.force_login(pm_user)
@@ -239,15 +245,19 @@ def test_comments_go_with_their_verdict(client, pm_user, user, done):
 def test_the_withdraw_confirmation_mentions_comments(client, pm_user, done):
     task, lead, bob, carol, _eve, log = done
     mark_reviewed(task_log=log, reviewer=carol, comment="Fine.")
-    verify_part(task_log=log, lead=lead, comment="Credited.")
     client.force_login(pm_user)
     rows = _rows(_block(client, task), bob)
+    assert "The review's comment goes with it." in _json_before(rows, 'data-confirm-withdraw="review"')["lines"]
 
+    verify_part(task_log=TaskLog.objects.get(pk=log.pk), lead=lead, comment="Credited.")
+    rows = _rows(_block(client, task), bob)
+    assert "The verification's comment goes with it." in _json_before(rows, 'data-confirm-withdraw="verify"')["lines"]
+    # Verified, the Done mark is the assignee's to take back.
+    client.force_login(bob.users.first())
+    rows = _rows(_block(client, task), bob)
     done_prompt = _json_before(rows, 'data-confirm-withdraw="done"')
     assert done_prompt["lines"][0].endswith("is cleared, along with its comment.")
     assert "along with its comment" in done_prompt["lines"][1]
-    assert "The review's comment goes with it." in _json_before(rows, 'data-confirm-withdraw="review"')["lines"]
-    assert "The verification's comment goes with it." in _json_before(rows, 'data-confirm-withdraw="verify"')["lines"]
 
 
 @pytest.mark.django_db

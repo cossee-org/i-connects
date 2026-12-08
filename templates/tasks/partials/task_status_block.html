@@ -77,7 +77,7 @@
           <ol class="mt-2 flex flex-col gap-2">
             <li><span class="font-semibold text-blue-600">1. Done.</span> Each assignee ticks Done when their part is finished. A lead can tick Done for anyone. Untick to undo.</li>
             <li><span class="font-semibold text-violet-600">2. Reviewed.</span> On a task with reviewers, a reviewer or a lead ticks Reviewed once a part is Done. Nobody reviews their own part, a lead included. A lead can assign one or more of the task's reviewers to a person's part; then only those reviewers (and leads) can review it. Whoever reviewed it, or a lead, can untick it, except on their own part: there, unticking their own Done mark undoes the review and verification with it.</li>
-            <li><span class="font-semibold text-success">3. Verified.</span> A lead ticks Verified to confirm a member's contribution. Leads can verify one part at a time, or several at once from Actions: Verify all marked Done, or all Reviewed. Undoing a Done mark clears its verification.</li>
+            <li><span class="font-semibold text-success">3. Verified.</span> A lead ticks Verified to confirm a member's contribution. Leads can verify one part at a time, or several at once from Actions: Verify all marked Done, or all Reviewed. A verified part is locked: no review, attachments or changes to its reviewers, dates or type. Its assignee can untick Done, which clears its review and verification, or a lead can withdraw the verification.</li>
             <li><span class="font-semibold text-success">4. Closed.</span> A Lead closes the whole task with Close Task at the top. This locks the task: nothing on it can change, for anyone, leads included. A lead re-opens it to change anything. Comments stay open to its assignees, reviewers and leads.</li>
           </ol>
           </div>
@@ -593,6 +593,15 @@
                 x-show="openDetails['{{ s.member.pk }}']" x-cloak
                 data-member-details="{{ s.member.pk }}">
               <td class="cc-details" colspan="{% if show_review %}5{% else %}4{% endif %}">
+                {% if s.verified and s.verified_blocked %}
+                  {# A verified part is frozen; say so above what can no longer change. #}
+                  <p class="mb-2 flex items-start gap-1.5 text-xs text-brand-text/75" data-verified-note>
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+                    </svg>
+                    <span>{{ s.verified_blocked }}</span>
+                  </p>
+                {% endif %}
                 <dl id="completion-details-{{ task.pk }}-{{ s.member.pk }}">
                   <dt class="text-brand-text/60 font-medium">Done</dt>
                   <dd>
@@ -669,6 +678,7 @@
                     {% if s.own_start %}
                       <span data-own-start>{{ s.own_start|in_zone:s.start_tz|date:"M j, Y g:i A T" }} &middot; <span data-member-timezone="start">{{ s.start_zone_label }}</span>{% if s.start_reason %} &middot; <span data-date-reason="start">{{ s.start_reason }}</span>{% endif %}</span>
                     {% endif %}
+                    {% if not s.own_start and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
                     {% if s.can_set_dates %}
                       <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
                               @click="$dispatch('open-start-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_start_input }}', reason: '{{ s.start_reason|escapejs }}', hasOwn: {% if s.own_start %}true{% else %}false{% endif %}, timezone: {% if s.own_start_timezone is None %}null{% else %}'{{ s.own_start_timezone|escapejs }}'{% endif %} })"
@@ -684,6 +694,7 @@
                         {% if s.overdue %}<span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none">Overdue</span>{% endif %}
                       </span>
                     {% endif %}
+                    {% if not s.own_deadline and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
                     {% if s.can_set_dates %}
                       <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
                               @click="$dispatch('open-due-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_deadline_input }}', reason: '{{ s.deadline_reason|escapejs }}', hasOwn: {% if s.own_deadline %}true{% else %}false{% endif %}, timezone: {% if s.own_deadline_timezone is None %}null{% else %}'{{ s.own_deadline_timezone|escapejs }}'{% endif %} })"
@@ -694,7 +705,7 @@
                   {% if s.tracks_credit %}
                     <dt class="text-brand-text/60 font-medium">Custom task type</dt>
                     <dd data-member-type="{% if s.own_type %}own{% else %}task{% endif %}" data-member-type-value="{{ s.contribution_type }}">
-                      {% if s.own_type %}<span>{{ s.contribution_type_label }}</span>{% endif %}
+                      {% if s.own_type %}<span>{{ s.contribution_type_label }}</span>{% elif not s.can_set_type %}<span class="text-brand-text/60">&mdash;</span>{% endif %}
                       {% if s.can_set_type %}
                         <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
                                 @click="$dispatch('open-member-type', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{% if s.own_type %}{{ s.own_type.contribution_type }}{% endif %}', hasOwn: {% if s.own_type %}true{% else %}false{% endif %} })"

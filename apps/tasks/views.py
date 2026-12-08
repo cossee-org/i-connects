@@ -1459,10 +1459,36 @@ _OWN_PART_MESSAGE = (
 )
 
 
+_VERIFIED_PART_MESSAGE = (
+    "This part is verified, so it can't change: no review, attachments or "
+    "settings. A Lead has to withdraw the verification first, or its "
+    "assignee can untick Done, which undoes the review and verification."
+)
+
+_OWN_VERIFIED_PART_MESSAGE = (
+    "Your part is verified, so it can't change. Untick your Done mark to "
+    "withdraw it: that undoes its review and verification with it."
+)
+
+
 _OWN_REVIEW_WITHDRAW_MESSAGE = (
     "You can't withdraw the review of your own part. Untick your Done mark "
     "instead: that undoes the part's review and verification with it."
 )
+
+
+def _verified_part_refusal(task, member):
+    """A 403 when ``member``'s current part of ``task`` is verified, which
+    freezes it: no review, attachments or Lead settings for it until the
+    verification is withdrawn or the assignee unticks Done. None otherwise."""
+    log = (
+        task.task_logs.filter(assigned_to=member)
+        .order_by("-created_at", "-pk")
+        .first()
+    )
+    if log is not None and log.is_verified:
+        return HttpResponseForbidden(_VERIFIED_PART_MESSAGE)
+    return None
 
 
 def _is_viewers_part(request, project_member, log) -> bool:
@@ -1511,7 +1537,7 @@ def _marks_locked(task) -> bool:
 def _comment_state(
     *, task, log, member, is_viewer, sees, project_member, is_project_manager,
     locked_review, needs_review, can_review, can_verify, closed=False,
-    own_part=False,
+    own_part=False, part_frozen=False,
 ) -> dict:
     """One row's verdict comments, and what the comments dialog
     (task_comments_modal.html) is handed for the link under each tick:
@@ -1541,8 +1567,10 @@ def _comment_state(
     can_comment_review = bool(
         log.is_reviewed
         and not closed
-        # Nobody changes the review of their own part, its comment included.
+        # Nobody changes the review of their own part, its comment included,
+        # nor the review of a verified part, which is frozen.
         and not own_part
+        and not part_frozen
         and needs_review
         and not locked_review
         and (
@@ -1826,8 +1854,15 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         # so does the done mark it rests on.
         locked_review = review_locked(task, log)
         # A part marked before the task was completed and left unreviewed
-        # takes no review now; one marked after it does.
-        closed_review = review_closed(task, log)
+        # takes no review now; one marked after it does. Nor does a verified
+        # part: a verified part is frozen (see part_frozen below).
+        closed_review = review_closed(task, log) or (verified and not reviewed)
+        # A verified part is frozen: its review, attachments and the Lead's
+        # settings for it (reviewers, dates, type, the Done mark a Lead
+        # sets) stay as they are. Its assignee can still untick Done, which
+        # takes the review and verification away; a Lead can withdraw the
+        # verification, which unfreezes it.
+        part_frozen = verified
         # Who reviews this part: the reviewers a Lead assigned to it, or
         # every reviewer when none were. The viewer reviews it as a Lead,
         # or as a reviewer the part is open to (``Task.may_review_part``).
@@ -1843,6 +1878,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         ]
         viewer_reviews_part = bool(
             viewer_reviews
+            and not part_frozen
             # Nobody reviews their own part, a Lead included.
             and member.id not in own_part_ids
             and (
@@ -1899,9 +1935,30 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                     if (
                         needs_review
                         and not locked
+                        and not part_frozen
                         and member.id in own_part_ids
                         and log is not None
                         and log.is_reviewed
+                    )
+                    else ""
+                ),
+                # Why a verified part's boxes and settings do nothing, for
+                # the viewers who would otherwise act on it: its assignee, the
+                # task's reviewers and Leads. Empty for everyone else.
+                "verified_blocked": (
+                    (
+                        _OWN_VERIFIED_PART_MESSAGE
+                        if member.id in own_part_ids
+                        else _VERIFIED_PART_MESSAGE
+                    )
+                    if (
+                        part_frozen
+                        and not locked
+                        and (
+                            is_project_manager
+                            or member.id in own_part_ids
+                            or (needs_review and task.is_reviewer(project_member))
+                        )
                     )
                     else ""
                 ),
@@ -1910,7 +1967,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # them (a Lead, on a task under review).
                 "part_reviewers": assigned_reviewers,
                 "part_reviewer_ids": [r.pk for r in assigned_reviewers],
-                "can_set_part_reviewers": can_set_part_reviewers,
+                "can_set_part_reviewers": can_set_part_reviewers and not part_frozen,
                 # Undoing is narrower than making: a reviewer may withdraw
                 # their own verdict and no one else's, while a Lead can clear
                 # any of them. A review whose reviewer's membership row was
@@ -1919,6 +1976,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 "can_unreview": (
                     not locked_review
                     and not locked
+                    and not part_frozen
                     # Not on one's own part, a Lead included: the review is
                     # someone else's verdict on it. Unticking one's own Done
                     # undoes it, with the verification (TaskUndoOwnView).
@@ -1939,7 +1997,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                     )
                 ),
                 # A Lead sets or clears someone's mark while the task is open.
-                "can_mark_done": is_project_manager and not locked,
+                "can_mark_done": is_project_manager and not locked and not part_frozen,
                 # Verifying is the Lead's alone, on a part marked done; and
                 # withdrawing it, while the task is open.
                 "can_verify": is_project_manager and done and not verified and not locked,
@@ -1996,7 +2054,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 "reviewed_by": log.reviewed_by if log is not None else None,
                 "reviewed_at": log.reviewed_at if log is not None else None,
                 # Marked done and still waiting on a reviewer.
-                "awaiting_review": done and not reviewed,
+                "awaiting_review": done and not reviewed and not part_frozen,
                 "verified": verified,
                 # Null on a verification whose Lead's membership row was
                 # deleted outright; the cell then reports it without a name.
@@ -2063,7 +2121,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                     and task.status != TaskStatus.COMPLETED
                 ),
                 # Can a Lead act on their dates?
-                "can_set_dates": can_set_dates,
+                "can_set_dates": can_set_dates and not part_frozen,
                 # Pre-fill the Lead's dialog with the member's own dates
                 # only: a date left empty there follows the task's.
                 "own_start_input": picker(own_start, start_zone),
@@ -2078,7 +2136,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 "contribution_type_label": type_labels.get(
                     effective_type, effective_type
                 ),
-                "can_set_type": can_set_type,
+                "can_set_type": can_set_type and not part_frozen,
                 # The comments left with the review and the verification,
                 # for the viewers who may see them (the assignee, the task's
                 # reviewers, Leads); empty for everyone else.
@@ -2096,6 +2154,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                     can_verify=is_project_manager and done and not verified and not locked,
                     closed=locked,
                     own_part=member.id in own_part_ids,
+                    part_frozen=part_frozen,
                 ),
                 # What the confirmation before each untick says.
                 "withdraw": _withdraw_prompts(
@@ -2284,7 +2343,7 @@ def _next_step(
     summary = ""
     if is_project_manager and total:
         awaiting_review = sum(
-            1 for s in assignee_states if needs_review and s["done"] and not s["reviewed"]
+            1 for s in assignee_states if needs_review and s["awaiting_review"]
         )
         awaiting_verification = sum(
             1 for s in assignee_states
@@ -2326,10 +2385,8 @@ def _next_step(
         ]
         if to_verify:
             steps.append(_parts_step("Verify", to_verify))
-        finished = total and all(
-            s["done"] and s["verified"] and (s["reviewed"] or not needs_review)
-            for s in assignee_states
-        )
+        # A verified part is frozen, so it waits on no review.
+        finished = total and all(s["done"] and s["verified"] for s in assignee_states)
         if finished:
             steps.append("Every part is done and verified. Close the task.")
     if steps:
@@ -2387,7 +2444,7 @@ def _next_step(
             if summary
             else f"Nothing is waiting on you. Waiting on the assignees: {progress}"
         )
-    elif needs_review and any(not s["reviewed"] for s in assignee_states):
+    elif needs_review and any(s["awaiting_review"] for s in assignee_states):
         text = "Nothing is waiting on you. Waiting for the reviewers."
     else:
         text = "Nothing is waiting on you. Waiting for a Lead to verify and close the task."
@@ -2798,6 +2855,9 @@ class TaskMemberDoneView(
         member = get_object_or_404(
             self.task.assigned_members.all(), pk=kwargs["member_pk"]
         )
+        # A verified part's Done is its assignee's to take back, not a Lead's.
+        if refusal := _verified_part_refusal(self.task, member):
+            return refusal
         actor = self.project_member or _fallback_member(request.user, self.project)
         if request.POST.get("done") in {"0", "false", "no"}:
             reopen_own(task=self.task, member=member, actor=actor)
@@ -2849,6 +2909,8 @@ class TaskLogCommentView(
                 return HttpResponseForbidden(
                     "You can't change the review of your own part."
                 )
+            if log.is_verified:
+                return HttpResponseForbidden(_VERIFIED_PART_MESSAGE)
             if not self.is_project_manager and not (
                 self.project_member is not None
                 and log.reviewed_by_id == self.project_member.pk
@@ -2926,6 +2988,9 @@ class TaskLogReviewView(
             # included: they untick their own Done instead, which undoes it.
             if _is_viewers_part(request, self.project_member, log):
                 return HttpResponseForbidden(_OWN_REVIEW_WITHDRAW_MESSAGE)
+            # A verified part's review stays as it is.
+            if log.is_verified:
+                return HttpResponseForbidden(_VERIFIED_PART_MESSAGE)
             if not self.is_project_manager and not (
                 self.project_member is not None
                 and log.reviewed_by_id == self.project_member.pk
@@ -2944,6 +3009,9 @@ class TaskLogReviewView(
                 )
             if review_closed(self.task, log):
                 return HttpResponseForbidden(_REVIEW_CLOSED_MESSAGE)
+            # A verified part takes no review.
+            if log.is_verified:
+                return HttpResponseForbidden(_VERIFIED_PART_MESSAGE)
             # Nobody reviews their own part, a Lead included.
             if _is_viewers_part(request, self.project_member, log):
                 return HttpResponseForbidden(_OWN_PART_MESSAGE)
@@ -3208,6 +3276,8 @@ class TaskMemberDatesView(
                 return HttpResponseBadRequest(
                     "That member is not assigned to this task."
                 )
+            if refusal := _verified_part_refusal(self.task, member):
+                return refusal
             field = request.POST.get("field") or ""
             if field and field not in AssigneeDateForm.LABELS:
                 return HttpResponseBadRequest("Choose the start date or the deadline.")
@@ -3338,6 +3408,8 @@ class TaskMemberContributionTypeView(
         ).first()
         if member is None:
             return HttpResponseBadRequest("That member is not assigned to this task.")
+        if refusal := _verified_part_refusal(self.task, member):
+            return refusal
         value = (request.POST.get("contribution_type") or "").strip()
         if request.POST.get("action") == "clear":
             value = ""
@@ -3393,6 +3465,8 @@ class TaskMemberReviewersView(
         ).first()
         if member is None:
             return HttpResponseBadRequest("That member is not assigned to this task.")
+        if refusal := _verified_part_refusal(self.task, member):
+            return refusal
         ids = []
         if request.POST.get("action") != "clear":
             try:
