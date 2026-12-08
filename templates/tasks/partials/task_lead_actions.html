@@ -13,14 +13,15 @@
   The wrapper is display:contents so it is not a flex item of its own; it
   always renders (the menu's Copy link is for everyone), and it is what the
   completion swap replaces. Pass oob=True to mark it as that swap.
-  Needs task, project, is_project_manager.
+  Pass size="sm" for the larger buttons the task page's Next step box
+  carries. Needs task, project, is_project_manager.
 {% endcomment %}
 {% url 'tasks:detail' project_pk=project.pk pk=task.pk as task_url %}
 <span id="task-lead-actions" class="contents"{% if oob %} hx-swap-oob="true"{% endif %}>
   <div class="flex items-center gap-1 shrink-0">
   {% if is_project_manager and task.status != "COMPLETED" %}
     <button type="button"
-            class="btn btn-ghost btn-xs gap-1"
+            class="btn btn-ghost {% if size == "sm" %}btn-sm{% else %}btn-xs{% endif %} gap-1"
             hx-get="{% url 'tasks:update' project_pk=project.pk pk=task.pk %}"
             hx-target="#task-modal-body"
             hx-swap="innerHTML"
@@ -38,7 +39,7 @@
            x-data="{ copied: false }"
            @click.outside="$el.removeAttribute('open')"
            @keydown.escape.stop="$el.removeAttribute('open')">
-    <summary class="btn btn-ghost btn-xs btn-square list-none" aria-label="More actions" title="More actions">
+    <summary class="btn btn-ghost {% if size == "sm" %}btn-sm{% else %}btn-xs{% endif %} btn-square list-none" aria-label="More actions" title="More actions">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4" aria-hidden="true">
         <path d="M3 10a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm5.5 0a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0ZM15.5 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z"/>
       </svg>

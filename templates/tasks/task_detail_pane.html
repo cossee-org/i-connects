@@ -5,11 +5,8 @@
 <div hx-vals='{"surface": "pane"}'>
 
   {# ── Header ── #}
-  <div class="sticky top-0 z-10 bg-white flex flex-wrap items-center justify-between px-4 py-3 border-b border-brand-light/60 gap-2">
-    {# The Lead's task-level toggle on the left; an assignee marks their own part from the Completion table. #}
-    <div class="flex items-center gap-1 min-w-0">
-      {% include "tasks/partials/task_completion_button.html" with task=task is_project_manager=is_project_manager %}
-    </div>
+  {# The Lead's Close Task / Re-open Task is in the Next step box below; an assignee marks their own part from the Completion table. #}
+  <div class="sticky top-0 z-10 bg-white flex flex-wrap items-center justify-end px-4 py-3 border-b border-brand-light/60 gap-2">
     <div class="flex items-center gap-1 shrink-0">
       <a href="{{ full_page_url }}"
          class="btn btn-ghost btn-xs gap-1 shrink-0"
@@ -46,6 +43,9 @@
     still carries them.
   {% endcomment %}
   <div class="px-4 pt-4 pb-12 space-y-3 bg-brand-lighter/40 min-h-full [&_.brand-card]:shadow-none">
+
+    {# ── Next step: what waits on the viewer, with a Lead's Close Task / Re-open Task ── #}
+    {% include "tasks/partials/task_next_step.html" with task=task is_project_manager=is_project_manager next_step=status_block.next_step layout="pane" %}
 
     {# ── The task: name, state, details, description ── #}
     {% include "tasks/partials/task_overview_card.html" with task=task %}

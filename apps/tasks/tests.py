@@ -2026,8 +2026,9 @@ def test_pane_pill_row_drops_the_flag_when_not_priority(client, user):
 
 
 @pytest.mark.django_db
-def test_pane_completion_button_sits_in_the_top_bar(client, user):
-    """The button leads the top bar, ahead of the task name and everything else."""
+def test_pane_completion_button_sits_in_the_next_step_box(client, user):
+    """The button sits in the Next step box, under the top bar and ahead of
+    the task's card, as on the full task page."""
     project, col1, _col2 = _make_project_with_board(user)
     lead = _primary_member(project, user)
     task = Task.objects.create(
@@ -2040,15 +2041,15 @@ def test_pane_completion_button_sits_in_the_top_bar(client, user):
     client.force_login(user)
 
     pane = client.get(_pane_url(project, task)).content.decode()
-    # In the bar, so ahead of the title and the Delete / Edit / Open group.
     assert (
-        pane.index("Close Task")
-        < pane.index('aria-label="Open full task page"')
+        pane.index('aria-label="Open full task page"')
+        < pane.index('id="task-next-step"')
+        < pane.index("Close Task")
         < pane.index("Titled")
         < pane.index(">Completion<")
     )
     # It lives outside #task-status-block, so the block's swap has to reach it
-    # out of band.
+    # out of band (with the box).
     assert 'id="task-completion-button"' in pane
     assert pane.index('id="task-completion-button"') < pane.index('id="task-status-block"')
 
@@ -2542,7 +2543,10 @@ def test_pane_section_labels_are_neutral(client, user):
     coral_label = "text-xs uppercase tracking-wider text-brand-coral font-semibold"
 
     pane = client.get(_pane_url(project, task)).content.decode()
-    assert coral_label not in pane
+    # The one coral label is the Next step box's, in the project page's
+    # Request pending style -- an accent, not a section label.
+    assert pane.count(coral_label) == 1
+    assert f'id="task-next-step-heading" class="{coral_label}"' in pane
     # Assignees / Reviewers are no longer sections here — the Completion
     # matrix covers those people — and Created by is a meta line beside the
     # dates rather than a section of its own.
@@ -6593,8 +6597,9 @@ def test_next_step_box_follows_the_part_through_its_steps(client, user, other_us
 
 @pytest.mark.django_db
 def test_next_step_box_comes_back_with_each_completion_swap(client, user, other_user):
-    """From the full page (page=task) the block's swap sends the box out of
-    band, button and all; from the side pane it sends just the button."""
+    """The block's swap sends the box out of band, button and all: in the
+    full page's layout from the task page (page=task), in the pane's from
+    the side pane."""
     project, task, lead, contrib = _two_assignee_task(user, other_user)
     client.force_login(user)
     close = reverse("tasks:close", kwargs={"pk": task.pk})
@@ -6603,12 +6608,15 @@ def test_next_step_box_comes_back_with_each_completion_swap(client, user, other_
         close, {"pane_mode": "1", "surface": "pane", "page": "task"}, HTTP_HX_REQUEST="true"
     ).content.decode()
     assert '<section id="task-next-step" hx-swap-oob="true"' in page
+    assert 'data-layout="page"' in page
     assert ">Task closed<" in page and "Re-open Task" in page
 
     reopen = reverse("tasks:reopen", kwargs={"pk": task.pk})
     pane = client.post(reopen, {"pane_mode": "1", "surface": "pane"}, HTTP_HX_REQUEST="true").content.decode()
-    assert 'id="task-next-step"' not in pane
-    assert '<span id="task-completion-button" hx-swap-oob="true"' in pane
+    assert '<section id="task-next-step" hx-swap-oob="true"' in pane
+    assert 'data-layout="pane"' in pane
+    assert "Close Task" in pane
+    assert pane.count('id="task-completion-button"') == 1
 
 
 @pytest.mark.django_db
@@ -6697,3 +6705,58 @@ def test_next_step_box_gives_a_lead_where_every_part_stands(client, user, other_
     client.force_login(other_user)  # not a Lead: no summary
     _page, box = _next_step_box(client, project, task)
     assert "data-next-step-summary" not in box
+
+
+@pytest.mark.django_db
+def test_pane_shows_the_next_step_box(client, user, other_user):
+    """The side pane carries the same box as the full page, stacked: the
+    button under the text, the pane being too narrow for both side by side."""
+    from apps.tasks.services import mark_own_done
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    mark_own_done(task=task, member=contrib)
+
+    client.force_login(user)
+    pane = client.get(_pane_url(project, task)).content.decode()
+    start = pane.index('<section id="task-next-step"')
+    box = pane[start : pane.index("</section>", start)]
+    assert 'data-layout="pane"' in box and "sm:flex-row" not in box
+    assert f"Verify the part marked done by {contrib.display_name}." in box
+    assert "data-next-step-summary>1 of 2 parts done · 1 waiting for verification</p>" in box
+    assert box.index("data-next-step-summary") < box.index("Close Task")
+
+    client.force_login(other_user)
+    pane = client.get(_pane_url(project, task)).content.decode()
+    assert "Your part is marked done. Waiting for a Lead to verify it." in pane
+    # The button, not the words: the Completion help names Close Task too.
+    assert 'id="task-completion-button"' not in pane
+
+
+@pytest.mark.django_db
+def test_task_page_actions_share_the_next_step_line(client, user, other_user):
+    """On the full page, Edit and the ⋯ menu sit in the Next step box after
+    Close Task -- one line of task actions, no row of their own -- and come
+    back with the box when a swap closes the task (Edit then gone)."""
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    client.force_login(user)
+    page, box = _next_step_box(client, project, task)
+    assert page.count('id="task-lead-actions"') == 1
+    edit_url = reverse("tasks:update", kwargs={"project_pk": project.pk, "pk": task.pk})
+    assert box.index("Close Task") < box.index(edit_url) < box.index('aria-label="More actions"')
+    assert 'class="btn btn-ghost btn-sm gap-1"' in box
+
+    swap = client.post(
+        reverse("tasks:close", kwargs={"pk": task.pk}),
+        {"pane_mode": "1", "surface": "pane", "page": "task"},
+        HTTP_HX_REQUEST="true",
+    ).content.decode()
+    assert swap.count('id="task-lead-actions"') == 1  # in the box only
+    start = swap.index('<section id="task-next-step"')
+    box = swap[start : swap.index("</section>", start)]
+    assert "Re-open Task" in box and 'aria-label="More actions"' in box
+    assert reverse("tasks:update", kwargs={"project_pk": project.pk, "pk": task.pk}) not in box
+
+    # A member: no Lead buttons, but the ⋯ menu (Copy link) still on the line.
+    client.force_login(other_user)
+    _page, box = _next_step_box(client, project, task)
+    assert 'aria-label="More actions"' in box and 'id="task-completion-button"' not in box
