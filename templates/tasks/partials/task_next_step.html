@@ -9,8 +9,6 @@
 
   A Lead also gets a line under the steps counting where every part
   stands (next_step.summary), and Close Task / Re-open Task on the right
-  -- on the full page followed by Edit and the ⋯ menu
-  (task_lead_actions.html), the page's one row of task actions
   (task_completion_button.html). Every completion action swaps the
   Completion block, which sends this box back out of band (oob=True), so
   it follows each mark, review, verification and close.
@@ -38,17 +36,9 @@
       <p class="text-xs text-brand-text/75" data-next-step-summary>{{ next_step.summary }}</p>
     {% endif %}
   </div>
-  {% if layout == 'pane' %}
-    {% if is_project_manager %}
-      <div class="flex flex-wrap gap-2 shrink-0">
-        {% include "tasks/partials/task_completion_button.html" with task=task is_project_manager=is_project_manager size="sm" oob=False %}
-      </div>
-    {% endif %}
-  {% else %}
-    {# The full page's task actions on this line: Close Task, then Edit and the ⋯ menu (Copy link, for everyone). #}
-    <div class="flex flex-wrap items-center gap-2 shrink-0">
+  {% if is_project_manager %}
+    <div class="flex flex-wrap gap-2 shrink-0">
       {% include "tasks/partials/task_completion_button.html" with task=task is_project_manager=is_project_manager size="sm" oob=False %}
-      {% include "tasks/partials/task_lead_actions.html" with task=task project=task.project is_project_manager=is_project_manager size="sm" oob=False %}
     </div>
   {% endif %}
 </section>

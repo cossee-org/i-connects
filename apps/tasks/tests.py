@@ -6733,30 +6733,33 @@ def test_pane_shows_the_next_step_box(client, user, other_user):
 
 
 @pytest.mark.django_db
-def test_task_page_actions_share_the_next_step_line(client, user, other_user):
-    """On the full page, Edit and the ⋯ menu sit in the Next step box after
-    Close Task -- one line of task actions, no row of their own -- and come
-    back with the box when a swap closes the task (Edit then gone)."""
+def test_task_page_edit_and_menu_share_the_way_backs_line(client, user, other_user):
+    """On the full page, Edit and the ⋯ menu sit on the line of "← All
+    tasks", not in the Next step box, and come back on that line when a
+    swap closes the task (Edit then gone)."""
     project, task, lead, contrib = _two_assignee_task(user, other_user)
+    edit_url = reverse("tasks:update", kwargs={"project_pk": project.pk, "pk": task.pk})
     client.force_login(user)
     page, box = _next_step_box(client, project, task)
     assert page.count('id="task-lead-actions"') == 1
-    edit_url = reverse("tasks:update", kwargs={"project_pk": project.pk, "pk": task.pk})
-    assert box.index("Close Task") < box.index(edit_url) < box.index('aria-label="More actions"')
-    assert 'class="btn btn-ghost btn-sm gap-1"' in box
+    assert edit_url not in box and 'aria-label="More actions"' not in box
+    assert "Close Task" in box
+    back = page.index("&larr; ")
+    assert back < page.index(edit_url) < page.index('aria-label="More actions"') < page.index('id="task-next-step"')
+    assert 'class="btn btn-ghost btn-sm gap-1"' in page[back : page.index('id="task-next-step"')]
 
     swap = client.post(
         reverse("tasks:close", kwargs={"pk": task.pk}),
         {"pane_mode": "1", "surface": "pane", "page": "task"},
         HTTP_HX_REQUEST="true",
     ).content.decode()
-    assert swap.count('id="task-lead-actions"') == 1  # in the box only
-    start = swap.index('<section id="task-next-step"')
-    box = swap[start : swap.index("</section>", start)]
-    assert "Re-open Task" in box and 'aria-label="More actions"' in box
-    assert reverse("tasks:update", kwargs={"project_pk": project.pk, "pk": task.pk}) not in box
+    assert swap.count('id="task-lead-actions"') == 1
+    actions = swap[swap.index('<span id="task-lead-actions"') :]
+    assert 'hx-swap-oob="true"' in actions[:120]
+    assert edit_url not in actions and "btn-sm btn-square" in actions
 
-    # A member: no Lead buttons, but the ⋯ menu (Copy link) still on the line.
+    # A member: the ⋯ menu (Copy link) on the same line, no Lead buttons.
     client.force_login(other_user)
-    _page, box = _next_step_box(client, project, task)
-    assert 'aria-label="More actions"' in box and 'id="task-completion-button"' not in box
+    page, box = _next_step_box(client, project, task)
+    assert page.index("&larr; ") < page.index('aria-label="More actions"') < page.index('id="task-next-step"')
+    assert 'id="task-completion-button"' not in box

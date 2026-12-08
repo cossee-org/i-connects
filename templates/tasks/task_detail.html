@@ -20,10 +20,11 @@
 {% endblock %}
 
 {% block content %}
-  {# The way back, above the task. #}
+  {# The way back on the left; the task's Edit and ⋯ menu on the right, on the same line. #}
   <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
     <a href="{{ back_url }}"
        class="btn btn-sm btn-ghost text-brand-navy">&larr; {{ back_label }}</a>
+    {% include "tasks/partials/task_lead_actions.html" with task=task project=project is_project_manager=is_project_manager size="sm" %}
   </div>
 
   {% comment %}
@@ -41,13 +42,11 @@
 
     {% comment %}
       Next step: what is waiting on the viewer, or what the task waits on,
-      with the task's actions on the same line -- a Lead's Close Task /
-      Re-open Task and Edit, and the ⋯ menu. page=task (hx-vals above)
+      with a Lead's Close Task / Re-open Task on the right. (Edit and the
+      ⋯ menu are on the way back's line, above.) page=task (hx-vals above)
       tells the Completion block's swaps to send it back out of band.
     {% endcomment %}
     {% include "tasks/partials/task_next_step.html" with task=task is_project_manager=is_project_manager next_step=status_block.next_step %}
-
-    {# The pane's top bar (Edit and the ⋯ menu) is not a row of its own here: those sit in the Next step box, beside Close Task. #}
 
     {% include "tasks/partials/task_overview_card.html" with task=task title_class="text-2xl" %}
 
