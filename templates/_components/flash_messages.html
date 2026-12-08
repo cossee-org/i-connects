@@ -1,0 +1,51 @@
+{% comment %}
+  The flash messages: white cards with a coloured left edge, in line with
+  the page's content -- the style of the project page's invitation and
+  join-request panels. An icon goes with the colour so the kind never
+  rests on colour alone: navy with a check for success and info, navy with
+  "!" for a warning, coral with "!" for an error. Success and info fade
+  after 5 seconds (the clock stops while the pointer is over the card or
+  focus is in it; see flash() in base.html); a warning or an error stays
+  until dismissed. Every card has a close button; an error is
+  role="alert", announced at once. Without JavaScript they simply stay.
+
+  Rendered inside base.html's #flash-messages, a polite live region that
+  is always on the page -- and into it, after an HTMX request, by
+  apps.core.middleware.HtmxMessagesMiddleware, so a message an action
+  leaves shows straight away rather than on the next page.
+{% endcomment %}
+{% if messages %}
+  <div class="container mx-auto px-4 sm:px-6 lg:px-8 pt-4 max-w-7xl flex flex-col gap-2">
+    {% for message in messages %}
+      {% with level=message.level_tag %}
+      <div x-data="flash({% if level == 'error' or level == 'warning' %}0{% else %}5000{% endif %})"
+           x-show="shown"
+           x-transition:leave="transition ease-in duration-300 motion-reduce:transition-none"
+           x-transition:leave-start="opacity-100"
+           x-transition:leave-end="opacity-0"
+           @mouseenter="pause()" @mouseleave="resume()" @focusin="pause()" @focusout="resume()"
+           {% if level == 'error' %}role="alert"{% endif %}
+           data-flash-level="{{ level }}"
+           class="flex items-center gap-3 bg-white border border-gray-200 border-l-4 {% if level == 'error' %}border-l-brand-coral{% else %}border-l-brand-navy{% endif %} rounded-lg px-3.5 py-2.5 shadow-sm text-sm text-brand-text">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+             stroke-width="1.8" stroke="currentColor"
+             class="w-5 h-5 shrink-0 {% if level == 'error' %}text-brand-coral{% else %}text-brand-navy{% endif %}" aria-hidden="true">
+          {% if level == 'error' or level == 'warning' %}
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" />
+          {% else %}
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+          {% endif %}
+        </svg>
+        <span class="flex-1">{{ message }}</span>
+        <button type="button" @click="dismiss()" aria-label="Dismiss message"
+                class="shrink-0 -m-1 p-1 rounded text-gray-400 hover:text-gray-600 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-navy/40">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="2" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      {% endwith %}
+    {% endfor %}
+  </div>
+{% endif %}

@@ -349,3 +349,78 @@ def test_flash_messages_render_as_brand_cards(client, user):
     assert 'role="alert"' in error
     for card in cards:
         assert "bg-white" in card and 'aria-label="Dismiss message"' in card
+
+
+def _htmx_messages_response(rf, view, **headers):
+    """Run ``view`` through MessageMiddleware and HtmxMessagesMiddleware."""
+    from django.contrib.messages.middleware import MessageMiddleware
+    from django.contrib.sessions.middleware import SessionMiddleware
+
+    from apps.core.middleware import HtmxMessagesMiddleware
+
+    request = rf.post("/", **headers)
+    chain = SessionMiddleware(MessageMiddleware(HtmxMessagesMiddleware(view)))
+    return request, chain(request)
+
+
+def _add_message_view(body="<p>Saved</p>", **response_headers):
+    from django.contrib import messages
+
+    def view(request):
+        messages.success(request, "Your changes were saved.")
+        response = HttpResponse(body)
+        for name, value in response_headers.items():
+            response[name] = value
+        return response
+
+    return view
+
+
+def test_htmx_messages_are_swapped_in_out_of_band(rf):
+    _, response = _htmx_messages_response(
+        rf, _add_message_view(), HTTP_HX_REQUEST="true"
+    )
+    content = response.content.decode()
+    assert content.startswith("<p>Saved</p>")
+    assert '<div id="flash-messages" hx-swap-oob="innerHTML">' in content
+    assert "Your changes were saved." in content
+    # Used up: nothing is left for the next page.
+    assert "messages" not in response.cookies or not response.cookies["messages"].value
+
+
+@pytest.mark.parametrize("header", ["HX-Redirect", "HX-Location", "HX-Refresh"])
+def test_htmx_messages_wait_for_the_next_page_when_navigating(rf, header):
+    _, response = _htmx_messages_response(
+        rf, _add_message_view(**{header: "/elsewhere/"}), HTTP_HX_REQUEST="true"
+    )
+    assert "flash-messages" not in response.content.decode()
+    assert response.cookies["messages"].value  # kept for the next page
+
+
+def test_messages_untouched_outside_htmx(rf):
+    _, response = _htmx_messages_response(rf, _add_message_view())
+    assert "flash-messages" not in response.content.decode()
+    assert response.cookies["messages"].value
+
+
+@pytest.mark.django_db
+def test_flash_region_is_on_every_page(client, user):
+    """The live region is there even with no messages, so HTMX can fill it."""
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    assert '<div id="flash-messages" role="status" aria-live="polite">' in content
+    assert 'x-data="flash(' not in content
+
+
+def test_htmx_messages_can_be_kept_for_a_reload(rf):
+    """A view whose page reloads on the event it triggers keeps them."""
+    inner = _add_message_view()
+
+    def view(request):
+        response = inner(request)
+        response.keep_messages_for_next_page = True
+        return response
+
+    _, response = _htmx_messages_response(rf, view, HTTP_HX_REQUEST="true")
+    assert "flash-messages" not in response.content.decode()
+    assert response.cookies["messages"].value

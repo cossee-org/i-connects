@@ -935,6 +935,9 @@ class TaskCreateView(
                     self.request,
                     f"Task '{task.name}' was saved when its editor closed.",
                 )
+                # Not swapped in now (HtmxMessagesMiddleware): the reload
+                # would take it away before it could be read.
+                response.keep_messages_for_next_page = True
             return response
         messages.success(self.request, f"Task '{task.name}' created.")
         next_url = self.request.POST.get("next")

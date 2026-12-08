@@ -657,6 +657,30 @@ def test_request_to_join_post_creates_request(client, user, other_user):
 
 
 @pytest.mark.django_db
+def test_request_to_join_htmx_shows_its_message_at_once(client, user, other_user):
+    """Sent from the modal (HTMX), the confirmation shows with the pending
+    panel -- swapped out of band into #flash-messages -- rather than on
+    whatever page comes next."""
+    project = _make_project(user)
+    client.force_login(other_user)
+    response = client.post(
+        reverse("projects:request_to_join", kwargs={"pk": project.pk}),
+        {"requested_privilege": MemberPrivileges.CONTRIBUTOR, "message": "Hi"},
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert 'id="project-join-request"' in content
+    oob = content[content.index('<div id="flash-messages" hx-swap-oob="innerHTML">'):]
+    assert "was sent to the project leads" in oob
+    assert 'x-data="flash(5000)"' in oob
+
+    # Shown once: the next page does not repeat it.
+    page = client.get(reverse("projects:dashboard")).content.decode()
+    assert "was sent to the project leads" not in page
+
+
+@pytest.mark.django_db
 def test_request_to_join_redirects_when_already_member(client, user):
     project = _make_project(user)
     client.force_login(user)
@@ -715,6 +739,30 @@ def test_pm_can_approve_via_view(client, user, other_user):
     assert ProjectPrivilege.objects.filter(
         project=project, user=other_user
     ).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("view", "text"),
+    [("approve_join_request", "Join request approved."),
+     ("decline_join_request", "Join request declined.")],
+)
+def test_review_modal_messages_wait_for_its_reload(client, user, other_user, view, text):
+    """The review modal reloads the page when Approve/Decline succeeds, so
+    their message is left for that page rather than swapped in and lost."""
+    project = _make_project(user)
+    jr = create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    client.force_login(user)
+    response = client.post(
+        reverse(f"projects:{view}", kwargs={"pk": project.pk, "join_request_pk": jr.pk}),
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 200
+    assert "flash-messages" not in response.content.decode()
+    page = client.get(reverse("projects:detail", kwargs={"pk": project.pk}))
+    assert text in page.content.decode()
 
 
 @pytest.mark.django_db

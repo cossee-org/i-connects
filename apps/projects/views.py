@@ -2019,7 +2019,11 @@ class ApproveJoinRequestView(
 
         messages.success(request, "Join request approved.")
         if request.headers.get("HX-Request"):
-            return HttpResponse("")
+            # The review modal reloads the page on success; the message
+            # waits for that page (see HtmxMessagesMiddleware).
+            response = HttpResponse("")
+            response.keep_messages_for_next_page = True
+            return response
         if request.POST.get("next") == "incoming":
             return redirect("projects:incoming_join_requests")
         return redirect("projects:join_requests", pk=self.project.pk)
@@ -2048,7 +2052,11 @@ class DeclineJoinRequestView(
 
         messages.info(request, "Join request declined.")
         if request.headers.get("HX-Request"):
-            return HttpResponse("")
+            # The review modal reloads the page on success; the message
+            # waits for that page (see HtmxMessagesMiddleware).
+            response = HttpResponse("")
+            response.keep_messages_for_next_page = True
+            return response
         if request.POST.get("next") == "incoming":
             return redirect("projects:incoming_join_requests")
         return redirect("projects:join_requests", pk=self.project.pk)
