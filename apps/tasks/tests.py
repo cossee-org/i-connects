@@ -3573,6 +3573,56 @@ def test_nobody_reviews_their_own_part_not_even_a_lead(client, user, other_user)
 
 
 @pytest.mark.django_db
+def test_a_lead_cannot_withdraw_the_review_of_their_own_part(client, user, other_user):
+    """A Lead may withdraw anyone's review but one on their own part: that is
+    someone else's verdict on their work, comment included. Unticking their
+    own Done mark is what undoes it -- the review and the verification with
+    it."""
+    from apps.tasks.services import mark_own_done, mark_reviewed, verify_part
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    task.reviewers.add(lead, contrib)
+    own_log = mark_own_done(task=task, member=lead)
+    mark_reviewed(task_log=own_log, reviewer=contrib, comment="Looks good.")
+    verify_part(task_log=own_log, lead=lead)
+    their_log = mark_own_done(task=task, member=contrib)
+    mark_reviewed(task_log=their_log, reviewer=lead)
+
+    client.force_login(user)
+    pane = client.get(_pane_url(project, task)).content.decode()
+    own_row = _row_for(pane, lead)
+    assert MARK_NOT_REVIEWED not in own_row
+    assert "You can&#x27;t withdraw the review of your own part" in own_row
+    assert MARK_NOT_REVIEWED in _row_for(pane, contrib)  # anyone else's, still
+
+    refused = client.post(
+        _review_url(task, own_log), {"reviewed": "0", "pane_mode": "1"}, HTTP_HX_REQUEST="true"
+    )
+    assert refused.status_code == 403
+    assert "Untick your Done mark" in refused.content.decode()
+    assert client.post(
+        reverse("tasks:log_comment", kwargs={"pk": task.pk, "log_pk": own_log.pk}),
+        {"kind": "review", "comment": "Changed."},
+        HTTP_HX_REQUEST="true",
+    ).status_code == 403
+    own_log.refresh_from_db()
+    assert own_log.is_reviewed and own_log.review_comment == "Looks good."
+
+    # Unticking their own Done undoes it all.
+    undone = client.post(
+        reverse("tasks:undo", kwargs={"pk": task.pk}), {"pane_mode": "1"}, HTTP_HX_REQUEST="true"
+    )
+    assert undone.status_code == 200
+    own_log = _current_log(task, lead)
+    assert own_log.status == TaskStatus.NOT_COMPLETED
+    assert not own_log.is_reviewed and not own_log.is_verified
+
+    # The review the Lead gave on someone else's part is still theirs to withdraw.
+    assert client.post(
+        _review_url(task, their_log), {"reviewed": "0", "pane_mode": "1"}, HTTP_HX_REQUEST="true"
+    ).status_code == 200
+
+@pytest.mark.django_db
 def test_a_team_part_is_each_of_its_people_s_own(client, user, other_user, pm_user):
     """A part shared by a team membership is each of its people's own: a
     reviewer in the team cannot review it, though their own membership is a
@@ -4628,7 +4678,9 @@ def _two_reviewer_task(user, other_user):
 
     Returns ``(project, task, log, first, second)`` where ``first`` and
     ``second`` are the reviewers and ``log`` is the submission they review.
-    ``user`` stays the project's Lead and its lone assignee.
+    ``user`` stays the project's Lead; the lone assignee is a third
+    contributor, so the part is nobody's here but theirs (a Lead cannot
+    withdraw the review of their own part).
     """
     from apps.tasks.services import mark_own_done
 
@@ -4636,15 +4688,16 @@ def _two_reviewer_task(user, other_user):
     lead = _primary_member(project, user)
     first = _add_contributor(project, other_user)
     second = _add_contributor(project, _new_user("dave@test.com"))
+    author = _add_contributor(project, _new_user("erin@test.com"))
     task = Task.objects.create(
         project=project, created_by=lead, container=col1,
         container_task_order=0, name="Reviewed twice over",
     )
-    task.assigned_members.add(lead)
+    task.assigned_members.add(author)
     task.reviewers.add(first, second)
-    TaskLog.objects.create(task=task, assigned_to=lead)
-    mark_own_done(task=task, member=lead)
-    return project, task, _current_log(task, lead), first, second
+    TaskLog.objects.create(task=task, assigned_to=author)
+    mark_own_done(task=task, member=author)
+    return project, task, _current_log(task, author), first, second
 
 
 @pytest.mark.django_db

@@ -1459,6 +1459,21 @@ _OWN_PART_MESSAGE = (
 )
 
 
+_OWN_REVIEW_WITHDRAW_MESSAGE = (
+    "You can't withdraw the review of your own part. Untick your Done mark "
+    "instead: that undoes the part's review and verification with it."
+)
+
+
+def _is_viewers_part(request, project_member, log) -> bool:
+    """True when ``log`` is the requesting user's own part: their
+    membership's, or a team's they are in (``is_own_part``)."""
+    return is_own_part(project_member, log.assigned_to_id) or (
+        log.assigned_to_id is not None
+        and log.assigned_to.users.filter(pk=request.user.pk).exists()
+    )
+
+
 def review_refusal(*, assignee, part_reviewers) -> str:
     """Why the viewer cannot review ``assignee``'s part, as the completion
     table shows it when they click its Reviewed box and the review endpoint
@@ -1496,6 +1511,7 @@ def _marks_locked(task) -> bool:
 def _comment_state(
     *, task, log, member, is_viewer, sees, project_member, is_project_manager,
     locked_review, needs_review, can_review, can_verify, closed=False,
+    own_part=False,
 ) -> dict:
     """One row's verdict comments, and what the comments dialog
     (task_comments_modal.html) is handed for the link under each tick:
@@ -1525,6 +1541,8 @@ def _comment_state(
     can_comment_review = bool(
         log.is_reviewed
         and not closed
+        # Nobody changes the review of their own part, its comment included.
+        and not own_part
         and needs_review
         and not locked_review
         and (
@@ -1874,6 +1892,19 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 "can_review": viewer_reviews_part and not closed_review and not locked,
                 # Why not, when the viewer cannot (see review_blocked above).
                 "review_blocked": review_blocked,
+                # Why the review of the viewer's own part can't be withdrawn
+                # from its box: shown when they click it.
+                "unreview_blocked": (
+                    _OWN_REVIEW_WITHDRAW_MESSAGE
+                    if (
+                        needs_review
+                        and not locked
+                        and member.id in own_part_ids
+                        and log is not None
+                        and log.is_reviewed
+                    )
+                    else ""
+                ),
                 # The reviewers a Lead assigned to this part (empty: any
                 # reviewer may review it), and whether the viewer may change
                 # them (a Lead, on a task under review).
@@ -1888,6 +1919,10 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 "can_unreview": (
                     not locked_review
                     and not locked
+                    # Not on one's own part, a Lead included: the review is
+                    # someone else's verdict on it. Unticking one's own Done
+                    # undoes it, with the verification (TaskUndoOwnView).
+                    and member.id not in own_part_ids
                     # A task that asks for no review offers no review action,
                     # withdrawal included. A verdict already given stays on
                     # show — see show_review below — it just has no buttons
@@ -2060,6 +2095,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                     can_review=viewer_reviews_part and not closed_review and not locked,
                     can_verify=is_project_manager and done and not verified and not locked,
                     closed=locked,
+                    own_part=member.id in own_part_ids,
                 ),
                 # What the confirmation before each untick says.
                 "withdraw": _withdraw_prompts(
@@ -2808,6 +2844,11 @@ class TaskLogCommentView(
         if kind == "review":
             if not log.is_reviewed:
                 return HttpResponseBadRequest("That part has not been reviewed.")
+            # The review of one's own part is someone else's verdict on it.
+            if _is_viewers_part(request, self.project_member, log):
+                return HttpResponseForbidden(
+                    "You can't change the review of your own part."
+                )
             if not self.is_project_manager and not (
                 self.project_member is not None
                 and log.reviewed_by_id == self.project_member.pk
@@ -2881,6 +2922,10 @@ class TaskLogReviewView(
             # Lead has since assigned the part to other reviewers: those
             # decide who reviews next, not whether a verdict can be taken
             # back.
+            # Nobody withdraws the review of their own part, a Lead
+            # included: they untick their own Done instead, which undoes it.
+            if _is_viewers_part(request, self.project_member, log):
+                return HttpResponseForbidden(_OWN_REVIEW_WITHDRAW_MESSAGE)
             if not self.is_project_manager and not (
                 self.project_member is not None
                 and log.reviewed_by_id == self.project_member.pk
@@ -2900,10 +2945,7 @@ class TaskLogReviewView(
             if review_closed(self.task, log):
                 return HttpResponseForbidden(_REVIEW_CLOSED_MESSAGE)
             # Nobody reviews their own part, a Lead included.
-            if is_own_part(self.project_member, log.assigned_to_id) or (
-                log.assigned_to_id is not None
-                and log.assigned_to.users.filter(pk=request.user.pk).exists()
-            ):
+            if _is_viewers_part(request, self.project_member, log):
                 return HttpResponseForbidden(_OWN_PART_MESSAGE)
             # A part a Lead assigned reviewers to is theirs to review.
             if not self.task.may_review_part(

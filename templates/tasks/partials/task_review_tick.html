@@ -6,8 +6,10 @@
 
   The same rules as before: only a part marked done can be reviewed, by one
   of the task's reviewers or a Lead (``s.can_review``); a review can be
-  withdrawn by whoever gave it or a Lead (``s.can_unreview``). Everyone else
-  sees it read-only.
+  withdrawn by whoever gave it or a Lead (``s.can_unreview``) -- but never on
+  one's own part, a Lead's included: unticking one's own Done undoes it
+  instead, with the verification (``s.unreview_blocked`` says so on a
+  click). Everyone else sees it read-only.
 
   Frozen while the task is closed (``marks_locked``): the box stays as it
   was and clickable, but never toggles; a click shows the card's locked
@@ -37,6 +39,16 @@
            data-confirm-withdraw="review"
            aria-label="Mark {% if s.is_viewer %}your{% else %}{{ s.member.display_name }}'s{% endif %} part not reviewed"
            title="Untick to undo">
+  {% elif s.unreview_blocked %}
+    {# The review of the viewer's own part: a click only says why it stays #}
+    {# (s.unreview_blocked) -- unticking their Done is what undoes it.      #}
+    <input type="checkbox" class="completion-tick completion-tick-review" checked
+           aria-disabled="true" data-review-not-allowed
+           data-message="{{ s.unreview_blocked }}"
+           aria-describedby="task-review-notice-{{ task.pk }}"
+           aria-label="Your part: reviewed (you can't withdraw it)"
+           title="{{ s.unreview_blocked }}"
+           @click.prevent="$dispatch('review-not-allowed', $el.dataset.message)">
   {% else %}
     <input type="checkbox" class="completion-tick completion-tick-review" disabled checked
            aria-label="{{ s.member.display_name }}: reviewed">
