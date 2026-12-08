@@ -14,6 +14,12 @@
 
     [x-cloak] { display: none !important; }
 
+    /* Flash-message toasts: the line along a toast's foot that runs down
+       while it waits to close itself (see toast() below). */
+    @keyframes toast-timer { from { width: 100%; } to { width: 0; } }
+    .toast-timer { animation: toast-timer var(--toast-duration, 5s) linear forwards; }
+    @media (prefers-reduced-motion: reduce) { .toast-timer { display: none; } }
+
     .sidebar-link {
       display: flex;
       align-items: center;
@@ -939,6 +945,40 @@
   </script>
 
   {% comment %}Vendored locally so the UI works in environments whose network policy blocks external hosts.{% endcomment %}
+  <script>
+    // A flash-message toast (the stack in <main>). One that closes itself
+    // waits `duration` ms, the clock stopping while the pointer is over it
+    // or focus is in it, so it never leaves while being read; its timer
+    // line stops with it. One with no duration stays until dismissed.
+    document.addEventListener("alpine:init", () => {
+      Alpine.data("toast", (duration) => ({
+        shown: true,
+        paused: false,
+        duration,
+        remaining: duration,
+        startedAt: 0,
+        handle: null,
+        init() { this.resume(); },
+        resume() {
+          if (!this.duration || !this.shown) return;
+          this.paused = false;
+          this.startedAt = Date.now();
+          this.handle = setTimeout(() => this.dismiss(), this.remaining);
+        },
+        pause() {
+          if (!this.duration || this.paused || !this.handle) return;
+          this.paused = true;
+          clearTimeout(this.handle);
+          this.handle = null;
+          this.remaining = Math.max(0, this.remaining - (Date.now() - this.startedAt));
+        },
+        dismiss() {
+          clearTimeout(this.handle);
+          this.shown = false;
+        },
+      }));
+    });
+  </script>
   <script src="{% static 'js/vendor/htmx.min.js' %}"></script>
   <script defer src="{% static 'js/vendor/alpine.min.js' %}"></script>
   <script src="{% static 'js/vendor/sortable.min.js' %}"></script>
@@ -1279,14 +1319,58 @@
 
     <main id="main-content" tabindex="-1" class="flex-1 min-w-0" role="main">
       {% block sidebar %}{% endblock %}
-      {# Flash messages #}
+      {% comment %}
+        Flash messages, as toasts stacked at the top right under the header
+        (full width on a phone), over the page rather than pushing it down.
+        Brand colours, with an icon so the kind never rests on colour alone:
+        navy with a check for success and info, navy with "!" for a warning,
+        coral with "!" for an error. Success and info close themselves after
+        5 seconds (the line along the foot runs down; it stops while the
+        pointer is over the toast or focus is in it); a warning or an error
+        stays until dismissed. Every toast has its own close button. The
+        stack is a polite live region, and an error is role="alert", so
+        screen readers announce each, an error at once. Without JavaScript
+        they simply stay.
+      {% endcomment %}
       {% if messages %}
-        <div class="px-4 sm:px-6 lg:px-8 pt-4 space-y-2" role="status" aria-live="polite">
+        <div id="toast-stack" role="status" aria-live="polite"
+             class="fixed z-[60] top-20 inset-x-4 sm:inset-x-auto sm:right-6 sm:w-[22.5rem] flex flex-col gap-2 pointer-events-none">
           {% for message in messages %}
-            <div class="alert {% if message.tags == 'success' %}alert-success{% elif message.tags == 'error' %}alert-error{% elif message.tags == 'warning' %}alert-warning{% else %}alert-info{% endif %} shadow-sm"
-                 {% if message.tags == 'error' %}role="alert"{% endif %}>
-              <span>{{ message }}</span>
+            {% with level=message.level_tag %}
+            <div x-data="toast({% if level == 'error' or level == 'warning' %}0{% else %}5000{% endif %})"
+                 x-show="shown"
+                 x-transition:enter="transition ease-out duration-200 motion-reduce:transition-none"
+                 x-transition:enter-start="opacity-0 translate-x-4"
+                 x-transition:enter-end="opacity-100 translate-x-0"
+                 x-transition:leave="transition ease-in duration-150 motion-reduce:transition-none"
+                 x-transition:leave-start="opacity-100"
+                 x-transition:leave-end="opacity-0"
+                 @mouseenter="pause()" @mouseleave="resume()" @focusin="pause()" @focusout="resume()"
+                 {% if level == 'error' %}role="alert"{% endif %}
+                 data-toast-level="{{ level }}"
+                 class="pointer-events-auto relative overflow-hidden flex items-start gap-2.5 rounded-lg px-3.5 py-3 text-sm text-white shadow-lg {% if level == 'error' %}bg-brand-coral{% else %}bg-brand-navy{% endif %}">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                   stroke-width="1.8" stroke="currentColor" class="w-5 h-5 shrink-0" aria-hidden="true">
+                {% if level == 'error' or level == 'warning' %}
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" />
+                {% else %}
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+                {% endif %}
+              </svg>
+              <span class="flex-1 pt-px">{{ message }}</span>
+              <button type="button" @click="dismiss()" aria-label="Dismiss message"
+                      class="shrink-0 -m-1 p-1 rounded text-white/85 hover:text-white hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                     stroke-width="2" stroke="currentColor" class="w-4 h-4" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+                </svg>
+              </button>
+              {% if level != 'error' and level != 'warning' %}
+                <div class="toast-timer absolute left-0 bottom-0 h-[3px] bg-white/50" aria-hidden="true"
+                     :style="{ animationPlayState: paused ? 'paused' : 'running' }"></div>
+              {% endif %}
             </div>
+            {% endwith %}
           {% endfor %}
         </div>
       {% endif %}
