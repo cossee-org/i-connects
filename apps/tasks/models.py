@@ -130,6 +130,15 @@ class TaskQuerySet(models.QuerySet):
         The All tasks page and the dashboard read their To review / To
         verify marks off these, so the two agree.
         """
+        to_review, to_verify = self._parts_waiting_on(user)
+        return self.annotate(
+            has_to_review=Exists(to_review), has_to_verify=Exists(to_verify)
+        )
+
+    def _parts_waiting_on(self, user):
+        """The TaskLogs behind :meth:`with_waiting_on`, as ``(to_review,
+        to_verify)``: the task's parts (``OuterRef("pk")``) waiting on
+        ``user``'s review, and on their verification."""
         from apps.projects.models import ProjectMember
 
         newer_log = TaskLog.objects.filter(
@@ -170,8 +179,67 @@ class TaskQuerySet(models.QuerySet):
             task__project__privileges__user=user,
             task__project__privileges__privilege=MemberPrivileges.PROJECT_MANAGER,
         ).filter(Q(reviewed_at__isnull=False) | ~Exists(task_has_reviewers))
+        return to_review, to_verify
+
+    def with_action_at(self, user):
+        """Annotate ``action_at``: when the task last came to need ``user`` --
+        the latest moment one of the things waiting on them arrived:
+
+        - to do: they were put on it (their newest part, ``created_at``);
+        - to review: a part waiting on their review was marked done;
+        - to verify: a part waiting on their verification was marked done,
+          or reviewed where the task takes review;
+        - to close: the last part was verified.
+
+        Never earlier than the task's own creation. Reads the ``has_to_do``,
+        ``has_to_review``, ``has_to_verify`` and ``has_to_close`` annotations
+        (:meth:`with_waiting_on`, :meth:`with_to_close`, :attr:`TO_DO`), so
+        only what is waiting on the user now counts. The dashboard's
+        "Newest first" and its "new" marks read this.
+        """
+        from django.db.models import Case, DateTimeField, When
+        from django.db.models.functions import Coalesce, Greatest
+
+        from apps.projects.models import ProjectMember
+
+        def latest(logs, at):
+            return Subquery(
+                logs.annotate(_at=at).order_by("-_at").values("_at")[:1],
+                output_field=DateTimeField(),
+            )
+
+        to_review, to_verify = self._parts_waiting_on(user)
+        done_at = Coalesce(F("completed_at"), F("created_at"))
+        own_part = TaskLog.objects.filter(
+            task=OuterRef("pk"),
+            assigned_to__in=ProjectMember.objects.filter(users=user),
+        )
+        moments = {
+            "has_to_do": latest(own_part, F("created_at")),
+            "has_to_review": latest(to_review, done_at),
+            "has_to_verify": latest(
+                to_verify,
+                Greatest(done_at, Coalesce(F("reviewed_at"), F("created_at"))),
+            ),
+            "has_to_close": latest(
+                TaskLog.objects.filter(task=OuterRef("pk"), verified_at__isnull=False),
+                F("verified_at"),
+            ),
+        }
+        # Greatest is NULL on SQLite if any argument is: every term falls
+        # back to the task's creation.
         return self.annotate(
-            has_to_review=Exists(to_review), has_to_verify=Exists(to_verify)
+            action_at=Greatest(
+                F("created_at"),
+                *(
+                    Case(
+                        When(**{flag: True}, then=Coalesce(moment, F("created_at"))),
+                        default=F("created_at"),
+                        output_field=DateTimeField(),
+                    )
+                    for flag, moment in moments.items()
+                ),
+            )
         )
 
     def with_to_close(self, user):

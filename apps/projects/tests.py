@@ -3387,6 +3387,70 @@ def _dashboard_row(content, text):
 
 
 @pytest.mark.django_db
+def test_dashboard_newest_first_runs_on_when_the_task_came_to_need_the_user(
+    client, user, other_user
+):
+    """Newest first puts first the task that most recently came to need the
+    user -- put on it, or a part done that now waits on their review or
+    verification -- not the most recently created. Oldest first reverses
+    it."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.core.enums import TaskStatus
+    from apps.tasks.models import Task, TaskLog
+
+    now = timezone.now()
+    project = _owned_project(user, "Ordering")
+    lead = ProjectMember.objects.filter(project=project, users=user).first()
+    ProjectPrivilege.objects.create(
+        project=project, user=other_user, privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    helper = ProjectMember.objects.create(project=project)
+    helper.users.add(other_user)
+
+    def make(name, created_ago, assigned_ago=None, done_ago=None, review=False):
+        task = _task(project, lead, name)
+        Task.objects.filter(pk=task.pk).update(created_at=now - created_ago)
+        if assigned_ago is not None:  # the user's own part, to do
+            task.assigned_members.add(lead)
+            log = TaskLog.objects.create(task=task, assigned_to=lead)
+            TaskLog.objects.filter(pk=log.pk).update(created_at=now - assigned_ago)
+        if done_ago is not None:  # the helper's part, done
+            task.assigned_members.add(helper)
+            if review:
+                task.reviewers.add(lead)
+            log = TaskLog.objects.create(
+                task=task, assigned_to=helper, status=TaskStatus.COMPLETED,
+                completed_at=now - done_ago,
+            )
+            TaskLog.objects.filter(pk=log.pk).update(created_at=now - created_ago)
+
+    days, hours = timedelta(days=1), timedelta(hours=1)
+    make("Ten days old", 10 * days, assigned_ago=10 * days)
+    make("Five days old", 5 * days, assigned_ago=5 * days)
+    make("Old task newly assigned", 30 * days, assigned_ago=2 * hours)
+    make("Old task just done, to verify", 20 * days, done_ago=1 * hours)
+    make("Old task just done, to review", 25 * days, done_ago=0.5 * hours, review=True)
+    expected = [
+        "Old task just done, to review",
+        "Old task just done, to verify",
+        "Old task newly assigned",
+        "Five days old",
+        "Ten days old",
+    ]
+
+    def order(sort):
+        content = client.get(reverse("projects:dashboard"), {"sort": sort}).content.decode()
+        return sorted(expected, key=content.index)
+
+    client.force_login(user)
+    assert order("newest") == expected
+    assert order("oldest") == expected[::-1]
+
+
+@pytest.mark.django_db
 def test_dashboard_marks_a_task_new_until_it_is_opened_and_again_when_work_arrives(
     client, user, other_user
 ):

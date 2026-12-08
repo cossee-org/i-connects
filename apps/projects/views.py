@@ -141,12 +141,12 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     # or Requests page: the stat cards above the list already do that.
     ITEM_LIMIT = 10
 
-    # A row is "new" -- a pale card with a navy edge, and counted in the
+    # A row is "new" -- a navy edge and a "New" pill, and counted in the
     # "N new" beside the list's heading -- from the moment it arrives for
     # the user until they open it, for at most NEW_FOR. A task arrives
-    # when it is made, when the user is put on it, and again whenever a
-    # part of it is marked done, reviewed or verified (what puts it on
-    # their list to review, verify or close); a request when it is sent.
+    # when the user is put on it, and again whenever a part of it is marked
+    # done, reviewed or verified so that it waits on them to review, verify
+    # or close (TaskQuerySet.with_action_at); a request when it is sent.
     # Opening it (SeenItem) clears the mark until something new arrives.
     NEW_FOR = timedelta(days=7)
 
@@ -200,9 +200,11 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     TYPE_INDENTED = (
         "todo", "review", "verify", "close", "overdue", "join_requests", "invitations",
     )
-    # Newest first / Oldest first run every row by when it came in -- a
-    # task's creation, a request's arrival -- so tasks and requests fall
-    # into one order. Due soon runs the tasks with a deadline (the user's
+    # Newest first / Oldest first run every row by when it came to need the
+    # user -- for a task, when they were put on it or a part was marked
+    # done, reviewed or verified so that it now waits on them
+    # (TaskQuerySet.with_action_at); for a request, when it was sent -- so
+    # tasks and requests fall into one order. Due soon runs the tasks with a deadline (the user's
     # own) soonest first, overdue ones leading; the rows with no deadline --
     # requests and undated tasks -- follow, the longest-waiting first.
     #
@@ -375,49 +377,38 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             )
         )
 
+        # When each task came to need the user (TaskQuerySet.with_action_at):
+        # put on it, or a part marked done, reviewed or verified that now
+        # waits on their review, verification or close. "Newest first" and
+        # the "new" marks (NEW_FOR) both run on it.
+        new_since = timezone.now() - self.NEW_FOR
+        # When the user last opened the task. Compared to action_at here,
+        # not inside the subquery: an OuterRef to action_at would inline its
+        # own nested subqueries a level too deep.
+        last_seen = Subquery(
+            SeenItem.objects.filter(
+                user=user, kind=SeenItem.Kind.TASK, object_id=OuterRef("pk")
+            ).values("seen_at")[:1]
+        )
+        active_tasks_qs = (
+            active_tasks_qs.with_action_at(user)
+            .annotate(last_seen_at=last_seen)
+            .annotate(
+                is_new=Case(
+                    When(
+                        Q(action_at__gte=new_since)
+                        & (Q(last_seen_at__isnull=True) | Q(last_seen_at__lt=F("action_at"))),
+                        then=Value(True),
+                    ),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                )
+            )
+        )
+
         # The Tasks card's number is the Tasks page's (its All tab, and the
         # sidebar's): every open task on the user's list, Waiting ones
         # included, though the list below holds only those waiting on them.
-        # When each task last arrived for the user (see NEW_FOR): its
-        # creation, or the latest thing to happen to one of its parts --
-        # put on it, marked done, reviewed, verified.
-        from django.db.models.functions import Coalesce, Greatest
-
-        new_since = timezone.now() - self.NEW_FOR
-        last_part_event = (
-            TaskLog.objects.filter(task=OuterRef("pk"))
-            .annotate(
-                event_at=Greatest(
-                    F("created_at"),
-                    Coalesce(F("completed_at"), F("created_at")),
-                    Coalesce(F("reviewed_at"), F("created_at")),
-                    Coalesce(F("verified_at"), F("created_at")),
-                )
-            )
-            .order_by("-event_at")
-            .values("event_at")[:1]
-        )
-        seen_since_arrival = SeenItem.objects.filter(
-            user=user,
-            kind=SeenItem.Kind.TASK,
-            object_id=OuterRef("pk"),
-            seen_at__gte=OuterRef("arrived_at"),
-        )
-        active_tasks_qs = active_tasks_qs.annotate(
-            arrived_at=Greatest(
-                F("created_at"), Coalesce(Subquery(last_part_event), F("created_at"))
-            )
-        ).annotate(
-            is_new=Case(
-                When(
-                    Q(arrived_at__gte=new_since) & ~Exists(seen_since_arrival),
-                    then=Value(True),
-                ),
-                default=Value(False),
-                output_field=BooleanField(),
-            )
-        )
-
         context["active_tasks_total"] = Task.objects.my_list_counts(user)["total"]
         # The Contributions card's number: every contribution credited to
         # the user, across all their projects -- the Contributions page's
@@ -443,11 +434,11 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         # it can need. nulls_last keeps undated tasks after the dated ones
         # (SQLite orders NULLs before everything by default, Postgres after).
         if current_sort == "due":
-            task_order = (F("my_deadline").asc(nulls_last=True), "created_at", "id")
+            task_order = (F("my_deadline").asc(nulls_last=True), "action_at", "id")
         elif current_sort == "oldest":
-            task_order = ("created_at", "id")
+            task_order = ("action_at", "id")
         else:
-            task_order = ("-created_at", "-id")
+            task_order = ("-action_at", "-id")
 
         if not shows_tasks:
             context["active_tasks"] = []
@@ -554,6 +545,13 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         items = [
             {"kind": "task", "obj": task} for task in context["active_tasks"]
         ] + list(matching_requests)
+
+        def arrived(item):
+            """When a row came to need the user: a task's action_at, a
+            request's sending."""
+            obj = item["obj"]
+            return obj.action_at if item["kind"] == "task" else obj.created_at
+
         if current_sort == "due":
             due = sorted(
                 (i for i in items if i["kind"] == "task" and i["obj"].my_deadline),
@@ -561,13 +559,13 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             )
             no_due = sorted(
                 (i for i in items if not (i["kind"] == "task" and i["obj"].my_deadline)),
-                key=lambda i: i["obj"].created_at,
+                key=arrived,
             )
             open_work = due + no_due
         else:
             open_work = sorted(
                 items,
-                key=lambda i: i["obj"].created_at,
+                key=arrived,
                 reverse=current_sort == "newest",
             )
 
