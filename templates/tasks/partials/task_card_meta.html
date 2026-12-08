@@ -1,9 +1,10 @@
 {% load task_tags %}
 {% comment %}
-The line under a task card's project name: the priority flag ("High
-priority"), the viewer's due date (red once past; "(your deadline)" where a
-Lead set them their own) and the assignees. Shared by the Tasks page's
-cards (tasks/partials/my_list_results.html) and the dashboard's task rows
+The lines under a task card's project name: the assignees on a row of
+their own, then the viewer's due date (red once past; "(your deadline)"
+where a Lead set them their own) followed by the priority flag ("High
+priority"). Shared by the Tasks page's cards
+(tasks/partials/my_list_results.html) and the dashboard's task rows
 (projects/partials/dashboard_task_row.html), so the two read the same.
 
   hide_assignees  leave the assignees out (the dashboard: on its list they
@@ -13,14 +14,28 @@ cards (tasks/partials/my_list_results.html) and the dashboard's task rows
                   card and a request card come out the same height
 
 Expects ``task`` annotated with my_deadline / my_deadline_tz
-(TaskQuerySet.with_my_deadline) and ``now`` in the context. With
-hide_assignees, a task with neither flag nor date has no line at all.
+(TaskQuerySet.with_my_deadline) and ``now`` in the context. A row with
+nothing to show is left out: with hide_assignees, a task with neither date
+nor flag has no line at all.
 {% endcomment %}
-{% if task.is_priority or task.my_deadline or not hide_assignees %}
-<div class="flex items-center gap-3 flex-wrap{% if not compact %} mt-1{% endif %}">
-  {% if task.is_priority %}
-    {% include "_components/priority_flag.html" with compact=compact %}
-  {% endif %}
+{% if not hide_assignees %}
+  {% with assignees=task.assigned_members.all|member_name_summary %}
+    {% if assignees.short %}
+      <div class="flex items-center{% if not compact %} mt-1{% endif %}">
+        <span class="inline-flex items-center gap-1 text-xs text-brand-text/60 min-w-0" title="{{ assignees.full }}">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z" />
+          </svg>
+          <span class="truncate">{{ assignees.short }}</span>
+        </span>
+      </div>
+    {% endif %}
+  {% endwith %}
+{% endif %}
+{# Close under the assignees: the card's own gap is space enough between the two rows. #}
+{% if task.my_deadline or task.is_priority %}
+<div class="flex items-center gap-3 flex-wrap">
   {# my_deadline: the viewer's individual deadline where a Lead set one, else the task's. #}
   {% if task.my_deadline %}
     <span class="inline-flex items-center gap-1 text-xs
@@ -32,18 +47,8 @@ hide_assignees, a task with neither flag nor date has no line at all.
       {{ task.my_deadline|in_zone:task.my_deadline_tz|date:"M j, Y" }}{% if task.my_deadline != task.deadline %} <span class="text-brand-text/60 font-normal" title="An individual deadline a Lead set for you{% if task.deadline %}; the task is due {{ task.deadline|in_zone:task.timezone|date:"M j, Y" }}{% endif %}">(your deadline)</span>{% endif %}
     </span>
   {% endif %}
-  {% if not hide_assignees %}
-    {% with assignees=task.assigned_members.all|member_name_summary %}
-      {% if assignees.short %}
-        <span class="inline-flex items-center gap-1 text-xs text-brand-text/60" title="{{ assignees.full }}">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-               stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z" />
-          </svg>
-          {{ assignees.short }}
-        </span>
-      {% endif %}
-    {% endwith %}
+  {% if task.is_priority %}
+    {% include "_components/priority_flag.html" with compact=compact %}
   {% endif %}
 </div>
 {% endif %}

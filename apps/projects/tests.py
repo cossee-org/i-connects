@@ -3291,3 +3291,36 @@ def test_sidebar_runs_in_the_agreed_order(client, user):
         reverse("projects:list"),
         reverse("accounts:discover_people"),
     ]
+
+
+@pytest.mark.django_db
+def test_task_cards_show_the_date_before_the_flag_and_assignees_above_both(client, user):
+    """On the Dashboard and the Tasks page a task card reads its due date,
+    then the High priority flag. The Tasks page puts the assignees on a row
+    of their own above them; the Dashboard leaves the assignees out."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    project = _owned_project(user, "Ordered")
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    # Noon UTC, so the date reads the same in any zone the task may show in.
+    deadline = (timezone.now() + timedelta(days=3)).replace(hour=12, minute=0, second=0, microsecond=0)
+    task = _task(project, member, "Dated urgent task", is_priority=True, deadline=deadline)
+    task.assigned_members.add(member)
+    client.force_login(user)
+    due = f"{deadline:%b} {deadline.day}, {deadline.year}"
+
+    def card(content):
+        start = content.index("Dated urgent task")
+        return content[start : content.index("</a>", start)]
+
+    dashboard = card(client.get(reverse("projects:dashboard")).content.decode())
+    assert dashboard.index(due) < dashboard.index("High priority")
+    assert user.name not in dashboard
+
+    tasks = card(client.get(reverse("tasks:my_list")).content.decode())
+    assert tasks.index(user.name) < tasks.index(due) < tasks.index("High priority")
+    # The assignees row closes before the date's row opens.
+    assignees_row_end = tasks.index("</div>", tasks.index(user.name))
+    assert assignees_row_end < tasks.index(due)
