@@ -361,7 +361,10 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             )
         )
 
-        context["active_tasks_total"] = active_tasks_qs.count()
+        # The Tasks card's number is the Tasks page's (its All tab, and the
+        # sidebar's): every open task on the user's list, Waiting ones
+        # included, though the list below holds only those waiting on them.
+        context["active_tasks_total"] = Task.objects.my_list_counts(user)["total"]
         now = timezone.now()
         context["now"] = now
 

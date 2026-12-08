@@ -6336,7 +6336,9 @@ def test_dashboard_to_do_pill_follows_the_users_own_part(client, user, other_use
     mark_own_done(task=task, member=contrib)
     response = client.get(reverse("projects:dashboard"))
     assert task not in response.context["active_tasks"]
-    assert response.context["active_tasks_total"] == 0
+    # Still on the Tasks page, under Waiting -- and the Tasks card counts
+    # what that page holds.
+    assert response.context["active_tasks_total"] == 1
 
 
 @pytest.mark.django_db
@@ -6505,6 +6507,12 @@ def test_sidebar_header_and_tabs_give_the_same_totals(
         assert {t["value"]: t["count"] for t in response.context["task_tabs"]} == {
             "" if key == "total" else key: n for key, n in counts.items()
         }
+
+    # The Dashboard's Tasks card gives the Tasks page's total, Waiting
+    # included, though its list holds only the tasks waiting on the user.
+    dashboard = client.get(reverse("projects:dashboard"), {"all": "1"})
+    assert dashboard.context["active_tasks_total"] == 6
+    assert len(dashboard.context["active_tasks"]) == 5
 
     # Each tab lists exactly as many tasks as it counts.
     assert response.context["paginator"].count == 2  # the verify tab
