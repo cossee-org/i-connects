@@ -100,7 +100,10 @@
             {% for comment in task.comments.all|slice:":3" %}
               {% include "comments/comment_item.html" with comment=comment task=task project_member=project_member is_project_manager=is_project_manager %}
             {% empty %}
-              <p class="text-sm text-brand-text/50">No comments yet.</p>
+              {# Shown only while it is alone in the thread: a comment posted #}
+              {# here lands beside it (afterbegin) and hides it, and deleting #}
+              {# the last one brings it back.                                  #}
+              <p class="hidden only:block text-sm text-brand-text/50" data-no-comments>No comments yet.</p>
             {% endfor %}
           </div>
 

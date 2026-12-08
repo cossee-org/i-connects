@@ -238,4 +238,7 @@ class CommentDeleteView(LoginRequiredMixin, View):
         if not (is_author or is_pm):
             return HttpResponse(status=403)
         comment.delete()
-        return HttpResponse(status=204)
+        # An empty 200, not a 204: htmx swaps nothing on a 204, which left the
+        # deleted comment on the page. Swapped outerHTML with nothing, it goes,
+        # and the thread's "No comments yet." shows again once it is alone.
+        return HttpResponse("")

@@ -3573,6 +3573,34 @@ def test_nobody_reviews_their_own_part_not_even_a_lead(client, user, other_user)
 
 
 @pytest.mark.django_db
+def test_no_comments_yet_hides_once_a_comment_is_posted(client, user, other_user):
+    """The empty thread's notice sits inside the thread a posted comment is
+    swapped into (afterbegin), drawn only while it is the thread's only
+    child: so a first comment hides it without a reload, and deleting the
+    last one (an empty 200 htmx swaps in) brings it back."""
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    client.force_login(user)
+
+    for url, thread in (
+        (reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk}), 'id="task-comments"'),
+        (_pane_url(project, task), f'id="task-pane-comments-{task.pk}"'),
+    ):
+        html = client.get(url).content.decode()
+        start = html.index(thread)
+        notice = html[start : html.index("</div>", start)]
+        assert 'class="hidden only:block' in notice and "No comments yet." in notice
+
+    posted = client.post(
+        reverse("comments:create", kwargs={"task_pk": task.pk}),
+        {"content": "First."},
+        HTTP_HX_REQUEST="true",
+    )
+    assert posted.status_code == 200 and "First." in posted.content.decode()
+    comment = task.comments.get()
+    deleted = client.post(reverse("comments:delete", kwargs={"pk": comment.pk}), HTTP_HX_REQUEST="true")
+    assert deleted.status_code == 200 and deleted.content == b""
+
+@pytest.mark.django_db
 def test_a_lead_cannot_withdraw_the_review_of_their_own_part(client, user, other_user):
     """A Lead may withdraw anyone's review but one on their own part: that is
     someone else's verdict on their work, comment included. Unticking their

@@ -183,7 +183,8 @@ def test_an_author_taken_off_the_task_cannot_edit_but_can_delete(client, cast):
     assert comment.content == "x"
 
     response = client.post(reverse("comments:delete", kwargs={"pk": comment.pk}))
-    assert response.status_code == 204
+    # An empty 200, which htmx swaps in place of the comment (a 204 it ignores).
+    assert response.status_code == 200 and response.content == b""
     assert not Comment.objects.filter(pk=comment.pk).exists()
 
 
