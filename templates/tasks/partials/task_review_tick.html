@@ -9,15 +9,9 @@
   withdrawn by whoever gave it or a Lead (``s.can_unreview``). Everyone else
   sees it read-only.
 
-  Open whether or not the task is marked completed, with one exception: a
-  review given before the task was completed is locked (``s.review_locked``).
-  Its box stays ticked and clickable but never toggles; a click shows the
-  card's locked notice instead — see task_done_tick.html. A review given
-  after completion can still be withdrawn.
-
-  Likewise, a part marked done before the task was completed and left
-  unreviewed takes no review any more (``s.review_closed``): its box is
-  locked, unticked. Only parts marked after completion can be reviewed.
+  Frozen while the task is closed (``marks_locked``): the box stays as it
+  was and clickable, but never toggles; a click shows the card's locked
+  notice instead — see task_done_tick.html. A Lead re-opens the task first.
 
   A part waiting on a review the viewer may not give — a Lead assigned it to
   other reviewers, or the viewer is not a reviewer on the task — keeps a
@@ -26,19 +20,12 @@
   (task_status_block.html). A tick the endpoint refuses all the same says
   its refusal there too.
 {% endcomment %}
-{% if s.review_locked %}
-  <input type="checkbox" class="completion-tick completion-tick-review" checked
+{% if marks_locked %}
+  <input type="checkbox" class="completion-tick completion-tick-review"{% if s.reviewed %} checked{% endif %}
          aria-disabled="true" data-locked
          aria-describedby="task-locked-notice"
-         aria-label="{{ s.member.display_name }}: reviewed (locked)"
-         title="Locked: reviewed before the task was closed"
-         @click.prevent="showLocked()">
-{% elif s.review_closed %}
-  <input type="checkbox" class="completion-tick completion-tick-review"
-         aria-disabled="true" data-locked
-         aria-describedby="task-locked-notice"
-         aria-label="{{ s.member.display_name }}: not reviewed (locked)"
-         title="Locked: marked done before the task was closed"
+         aria-label="{{ s.member.display_name }}: {% if s.reviewed %}reviewed{% else %}not reviewed{% endif %} (locked)"
+         title="Locked: the task is closed"
          @click.prevent="showLocked()">
 {% elif s.reviewed %}
   {% if s.can_unreview %}

@@ -34,7 +34,7 @@
      {% endif %}
      hx-trigger="assignees-changed from:body"
      hx-swap="outerHTML"
-     {% if pane_mode and marks_locked %}
+     {% if marks_locked %}
        x-data="{ lockedNotice: false, lockedTimer: null,
                  showLocked() { this.lockedNotice = true; clearTimeout(this.lockedTimer);
                                 this.lockedTimer = setTimeout(() => this.lockedNotice = false, 6000) } }"
@@ -78,7 +78,7 @@
             <li><span class="font-semibold text-blue-600">1. Done.</span> Each assignee ticks Done when their part is finished. A lead can tick Done for anyone. Untick to undo.</li>
             <li><span class="font-semibold text-violet-600">2. Reviewed.</span> On a task with reviewers, a reviewer or a lead ticks Reviewed once a part is Done. Nobody reviews their own part, a lead included. A lead can assign one or more of the task's reviewers to a person's part; then only those reviewers (and leads) can review it. Whoever reviewed it, or a lead, can untick it. Undoing a Done mark clears its review.</li>
             <li><span class="font-semibold text-success">3. Verified.</span> A lead ticks Verified to confirm a member's contribution. Leads can verify one part at a time, or several at once from Actions: Verify all marked Done, or all Reviewed. Undoing a Done mark clears its verification.</li>
-            <li><span class="font-semibold text-success">4. Closed.</span> A Lead closes the whole task with Close Task at the top. This action locks the task. Once locked, parts can no longer change the status of the Done and Reviewed marks; only the leads can do these actions.</li>
+            <li><span class="font-semibold text-success">4. Closed.</span> A Lead closes the whole task with Close Task at the top. This locks the task: nothing on it can change, for anyone, leads included. A lead re-opens it to change anything. Comments stay open to its assignees, reviewers and leads.</li>
           </ol>
           </div>
         </div>
@@ -111,7 +111,7 @@
       refreshed out of band at the bottom of this template. Only the plain
       layout keeps a self-mark button of its own here.
     {% endcomment %}
-    {% if not pane_mode and is_assignee %}
+    {% if not pane_mode and is_assignee and not marks_locked %}
       <div class="flex items-center gap-2">
         {% if my_done %}
           {{ my_state.withdraw.done|json_script }}
@@ -740,9 +740,9 @@
               <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
             </svg>
             <span>
-              This task is already closed, so parts marked done before then can no longer be reviewed or have their reviews withdrawn, and the Done marks a Lead sets for others are locked.
-              {% if is_project_manager %}Re-open it first to change them.{% else %}A Lead has to re-open it before they can change.{% endif %}
-              Assignees can still tick or untick their own Done (unticking clears its review and verification), parts marked done after it was closed can still be reviewed and their reviews withdrawn, and any part can still be verified.
+              This task is closed, so nothing on it can change: no Done marks, reviews or verifications, for anyone.
+              {% if is_project_manager %}Re-open it first to change anything.{% else %}A Lead has to re-open it first.{% endif %}
+              Comments stay open.
             </span>
           </p>
         </div>

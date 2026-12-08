@@ -109,17 +109,19 @@ def _post(client, cast, as_user, content, mentioned=()):
 # Who may comment
 # ---------------------------------------------------------------------------
 @pytest.mark.django_db
-@pytest.mark.parametrize("who", ["creator", "assignee", "reviewer"])
+@pytest.mark.parametrize("who", ["creator", "assignee", "reviewer", "lead"])
 def test_participants_can_comment(client, cast, who):
+    """The task's creator, assignees and reviewers, and every Lead of the
+    project, on the task or not."""
     response = _post(client, cast, getattr(cast, who), "On it")
     assert response.status_code == 200
     assert cast.task.comments.filter(content="On it").exists()
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("who", ["bystander", "lead"])
+@pytest.mark.parametrize("who", ["bystander"])
 def test_others_in_the_project_cannot(client, cast, who):
-    """A plain member, and a Lead who is not on the task, can only read."""
+    """A plain member who is not on the task can only read."""
     response = _post(client, cast, getattr(cast, who), "Me too")
     assert response.status_code == 403
     assert not cast.task.comments.exists()

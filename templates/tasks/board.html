@@ -463,6 +463,9 @@
           group: 'task-list',
           animation: 150,
           handle: '.task-drag-handle',
+          // A closed task stays put until a Lead re-opens it.
+          filter: '[data-task-closed]',
+          'preventOnFilter': false,
           ghostClass: 'opacity-40',
           onStart: function () {
             document.dispatchEvent(new CustomEvent('kanban-drag-start'));
@@ -497,6 +500,9 @@
         new Sortable(el, {
           group: 'kanban',
           animation: 150,
+          // A closed task stays put until a Lead re-opens it.
+          filter: '[data-task-closed]',
+          'preventOnFilter': false,
           ghostClass: 'opacity-40',
           onStart: function () {
             document.dispatchEvent(new CustomEvent('kanban-drag-start'));

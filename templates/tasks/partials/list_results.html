@@ -34,11 +34,14 @@
           <ul class="task-list-tbody flex flex-col gap-1 min-h-[3rem]"
               data-list-column-id="{{ column.pk }}">
             {% for task in tasks %}
-              <li data-task-id="{{ task.pk }}"
+              <li data-task-id="{{ task.pk }}"{% if task.status == "COMPLETED" %} data-task-closed{% endif %}
                   class="flex items-center gap-2 group">
 
-                {# Drag handle: outside the card, on the left #}
-                {% if is_project_manager and list_reorderable %}
+                {# Drag handle: outside the card, on the left. A closed task has none: #}
+                {# it stays put until a Lead re-opens it.                            #}
+                {% if is_project_manager and list_reorderable and task.status == "COMPLETED" %}
+                <span class="shrink-0 w-4" aria-hidden="true"></span>
+                {% elif is_project_manager and list_reorderable %}
                 <span class="task-drag-handle shrink-0 cursor-grab text-brand-text/30 hover:text-brand-text/70 transition-colors"
                       @click.stop aria-hidden="true">
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">

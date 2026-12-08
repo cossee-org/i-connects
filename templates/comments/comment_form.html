@@ -13,7 +13,7 @@
   Typing @ opens a list of the people who can open the task; picking one
   writes @Name into the box and tags them, which emails them (see
   mention_list.html). Callers draw this only when can_comment: the task's
-  creator, assignees and reviewers.
+  creator, assignees and reviewers, and the project's Leads.
 {% endcomment %}
 <form class="flex items-start gap-2"
       x-data="mentionBox()"

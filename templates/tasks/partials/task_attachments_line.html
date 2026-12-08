@@ -34,10 +34,10 @@
     {% if not s.has_attachments and not s.can_edit_attachments %}
       {# Signed off with nothing attached: the link stays, switched off, with why. #}
       <span class="flex flex-col"
-            title="Attachments can't be added once your part is reviewed or verified. Untick Done to add them."
+            title="{% if marks_locked %}Attachments can't be changed while the task is closed.{% else %}Attachments can't be added once your part is reviewed or verified. Untick Done to add them.{% endif %}"
             {% if details %}data-details-attachments{% else %}data-add-attachments-disabled{% endif %}>
         <span class="font-medium text-brand-text/40 cursor-not-allowed" aria-disabled="true">Add attachment</span>
-        <span class="text-[11px] leading-snug text-brand-text/50">Locked once reviewed or verified. Untick Done to add them.</span>
+        <span class="text-[11px] leading-snug text-brand-text/50">{% if marks_locked %}Locked: the task is closed.{% else %}Locked once reviewed or verified. Untick Done to add them.{% endif %}</span>
       </span>
     {% elif not s.has_attachments %}
       {# Nothing added yet: Add attachment opens the dialog straight on its form. #}

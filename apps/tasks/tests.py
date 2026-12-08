@@ -174,6 +174,9 @@ def test_approve_completion_requires_pm(client, user, other_user):
         name="T4",
     )
     log = complete_task(task=task, completed_by=pm_member)
+    # complete_task closes the task, which would refuse anyone; open it again
+    # so the endpoint's own Lead check is what answers.
+    Task.objects.filter(pk=task.pk).update(status=TaskStatus.NOT_COMPLETED)
 
     # Contributor cannot approve.
     client.force_login(other_user)
@@ -2879,8 +2882,9 @@ def test_an_assignee_ticks_and_unticks_their_own_part(client, user, other_user):
     client.force_login(other_user)
     pane = client.get(_pane_url(project, task)).content.decode()
     own = _row_for(pane, contrib)
-    assert "Mark your part not done" in own and undo_url in own
-    assert " checked" in own and "data-locked" not in own
+    # Closed, their own box is locked too, still ticked.
+    assert "Mark your part not done" not in own and undo_url not in own
+    assert " checked" in own and "data-locked" in own
 
 
 @pytest.mark.django_db
@@ -3952,46 +3956,125 @@ def _done_url(task, member):
 
 
 @pytest.mark.django_db
-def test_completed_task_keeps_the_assignees_own_actions_open(client, user, other_user):
-    """A Lead closing a task early does not stop the assignees still to tick
-    from marking their own part, nor one who marked from undoing it. What a
-    Lead sets for others stays frozen."""
-    from apps.tasks.services import mark_own_done
+def test_a_closed_task_takes_no_changes_from_anyone(client, user, other_user, pm_user):
+    """Once a Lead closes a task, nothing on it changes, for anyone: not an
+    assignee's own mark, a reviewer's review, a Lead's verification or
+    anything else a Lead sets. Each is refused until a Lead re-opens it.
+    Commenting is the one thing left open."""
+    from apps.contributions.models import ContributionRecord
+    from apps.tasks.services import mark_own_done, mark_reviewed
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
-    mark_own_done(task=task, member=contrib)
+    reviewer = ProjectMember.objects.create(project=project)
+    reviewer.users.add(pm_user)
+    ProjectPrivilege.objects.create(
+        project=project, user=pm_user, privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    task.reviewers.add(reviewer)
+    reviewed = mark_own_done(task=task, member=contrib)
+    mark_reviewed(task_log=reviewed, reviewer=reviewer)
+    waiting = mark_own_done(task=task, member=lead)  # done, not yet reviewed
 
     client.force_login(user)
     client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
     task.refresh_from_db()
     assert task.status == TaskStatus.COMPLETED
 
+    def refused(response):
+        assert response.status_code == 409, response.status_code
+        assert "re-open" in response.content.decode()
+
+    hx = {"HTTP_HX_REQUEST": "true"}
+    # The assignee: their own mark and its attachments.
+    client.force_login(other_user)
+    refused(client.post(reverse("tasks:undo", kwargs={"pk": task.pk}), **hx))
+    refused(client.post(reverse("tasks:attachments", kwargs={"pk": task.pk}), {"note": "x"}, **hx))
+    # The reviewer: a review, its withdrawal, and its comment.
+    client.force_login(pm_user)
+    refused(client.post(_review_url(task, waiting), {"reviewed": "1"}, **hx))
+    refused(client.post(_review_url(task, reviewed), {"reviewed": "0"}, **hx))
+    refused(client.post(
+        reverse("tasks:log_comment", kwargs={"pk": task.pk, "log_pk": reviewed.pk}),
+        {"kind": "review", "comment": "Later."}, **hx,
+    ))
+    # The Lead: their own mark, anyone's mark, verifying, the batch, the
+    # part's reviewers, and the board.
+    client.force_login(user)
+    refused(client.post(reverse("tasks:undo", kwargs={"pk": task.pk}), **hx))
+    refused(client.post(_done_url(task, contrib), {"done": "0"}, **hx))
+    refused(client.post(_verify_url(task, reviewed), {"verified": "1"}, **hx))
+    refused(client.post(_verify_batch_url(task), {"scope": "done"}, **hx))
+    refused(client.post(
+        reverse("tasks:member_reviewers", kwargs={"pk": task.pk}),
+        {"member": contrib.pk, "reviewers": [reviewer.pk]}, **hx,
+    ))
+    other_column = KanbanBoard.objects.filter(project=project).exclude(pk=task.container_id).first()
+    if other_column is None:
+        other_column = KanbanBoard.objects.create(project=project, name="Elsewhere")
+    refused(client.post(
+        reverse("tasks:move", kwargs={"pk": task.pk}),
+        {"container_id": other_column.pk, "order": 0}, **hx,
+    ))
+
+    task.refresh_from_db()
+    assert task.status == TaskStatus.COMPLETED
+    assert task.container_id != other_column.pk
+    reviewed.refresh_from_db()
+    waiting.refresh_from_db()
+    assert reviewed.status == TaskStatus.COMPLETED and reviewed.is_reviewed
+    assert not reviewed.is_verified and not waiting.is_reviewed
+    assert not ContributionRecord.objects.filter(task=task).exists()
+
+    # Commenting stays open to the assignee, the reviewer and the Lead.
+    for who in (other_user, pm_user, user):
+        client.force_login(who)
+        posted = client.post(
+            reverse("comments:create", kwargs={"task_pk": task.pk}),
+            {"content": f"Note from {who.pk}"}, **hx,
+        )
+        assert posted.status_code == 200
+    assert task.comments.count() == 3
+
+    # Re-opened, the same actions work again.
+    client.force_login(user)
+    client.post(reverse("tasks:reopen", kwargs={"pk": task.pk}))
+    client.force_login(pm_user)
+    assert client.post(_review_url(task, waiting), {"reviewed": "1"}, **hx).status_code == 200
+    waiting.refresh_from_db()
+    assert waiting.is_reviewed
+
+
+@pytest.mark.django_db
+def test_a_closed_task_draws_every_box_locked(client, user, other_user):
+    """On a closed task every Done, Reviewed and Verified box is locked, the
+    viewer's own included, and there is no Actions menu: a click shows the
+    notice saying a Lead has to re-open it, and that comments stay open."""
+    from apps.tasks.services import mark_own_done, mark_reviewed
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    task.reviewers.add(lead)
+    mark_own_done(task=task, member=contrib)
+    mark_reviewed(task_log=_current_log(task, contrib), reviewer=lead)
+    client.force_login(user)
+    client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
+
+    pane = client.get(_pane_url(project, task)).content.decode()
+    for member in (lead, contrib):
+        row = _row_for(pane, member)
+        assert row.count("data-locked") == 3  # Done, Reviewed, Verified
+        assert "hx-post" not in row and "confirm-withdraw" not in row
+    assert "data-completion-actions" not in pane
+    assert "nothing on it can change" in pane and "Re-open it first" in pane
+    assert "Comments stay open" in pane
+
     client.force_login(other_user)
     pane = client.get(_pane_url(project, task)).content.decode()
-    assert "Mark your part not done" in pane
+    own = _row_for(pane, contrib)
+    assert own.count("data-locked") == 3 and "Mark your part not done" not in own
+    assert "A Lead has to re-open it first" in pane
 
-    undo = client.post(reverse("tasks:undo", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    assert undo.status_code == 200
-    assert task.assignees_done_count == 0
-    redo = client.post(reverse("tasks:complete", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    assert redo.status_code == 200
-    assert task.assignees_done_count == 1
-
-    # The Lead, an assignee too, marks their own part after closing it.
-    client.force_login(user)
-    marked = client.post(reverse("tasks:complete", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    assert marked.status_code == 200
-    assert task.assignees_done_count == 2
-    # But clearing someone else's mark still waits for the task to reopen.
-    cleared = client.post(
-        reverse("tasks:member_done", kwargs={"pk": task.pk, "member_pk": contrib.pk}),
-        {"done": "0"},
-        HTTP_HX_REQUEST="true",
-    )
-    assert cleared.status_code == 403
-    assert task.assignees_done_count == 2
-    task.refresh_from_db()
-    assert task.status == TaskStatus.COMPLETED  # none of this reopened it
+    _page, box = _next_step_box(client, project, task)
+    assert "nothing on it can change" in box
 
 
 @pytest.mark.django_db
@@ -4008,6 +4091,8 @@ def test_every_change_of_a_done_mark_is_audited(client, user, other_user):
     client.post(complete_url, HTTP_HX_REQUEST="true")  # double click
     client.force_login(user)
     client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
+    client.post(complete_url, HTTP_HX_REQUEST="true")  # refused: closed
+    client.post(reverse("tasks:reopen", kwargs={"pk": task.pk}))
     client.post(complete_url, HTTP_HX_REQUEST="true")
     client.force_login(other_user)
     client.post(undo_url, HTTP_HX_REQUEST="true")
@@ -4019,8 +4104,8 @@ def test_every_change_of_a_done_mark_is_audited(client, user, other_user):
     )
     assert [(r.action, r.actor, r.metadata["assignee_member_id"], r.metadata["after_completion"]) for r in rows] == [
         (AuditAction.TASK_PART_DONE, other_user, contrib.pk, False),
-        (AuditAction.TASK_PART_DONE, user, lead.pk, True),
-        (AuditAction.TASK_PART_UNDONE, other_user, contrib.pk, True),
+        (AuditAction.TASK_PART_DONE, user, lead.pk, False),
+        (AuditAction.TASK_PART_UNDONE, other_user, contrib.pk, False),
     ]
     assert all(r.entity_id == task.pk and r.project == project for r in rows)
 
@@ -4036,101 +4121,6 @@ def test_a_lead_marking_for_someone_is_audited_under_the_lead(client, user, othe
     )
     row = AuditLog.objects.get(action=AuditAction.TASK_PART_DONE)
     assert row.actor == user and row.metadata["assignee_member_id"] == contrib.pk
-
-
-@pytest.mark.django_db
-def test_a_mark_made_after_closing_is_credited_once_verified(client, user, other_user):
-    """On a project tracking CRediT, closing writes no credit; a part marked
-    done after the Lead closed the task is credited when a Lead verifies it,
-    and undoing the mark takes back only that credit."""
-    from apps.contributions.models import ContributionRecord
-    from apps.tasks.services import mark_own_done, verify_part
-
-    project, task, lead, contrib = _two_assignee_task(user, other_user)
-    project.contribution_tracking = ContributionTracking.CREDIT
-    project.save(update_fields=["contribution_tracking"])
-    verify_part(task_log=mark_own_done(task=task, member=lead), lead=lead)
-    client.force_login(user)
-    client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
-    assert list(ContributionRecord.objects.filter(task=task).values_list("user", flat=True)) == [user.pk]
-
-    client.force_login(other_user)
-    client.post(reverse("tasks:complete", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    assert not ContributionRecord.objects.filter(task=task, user=other_user).exists()
-
-    client.force_login(user)
-    response = client.post(
-        _verify_url(task, _current_log(task, contrib)), {"verified": "1"}, HTTP_HX_REQUEST="true"
-    )
-    assert response.status_code == 200
-    late = ContributionRecord.objects.get(task=task, user=other_user)
-    assert late.verified_by == user  # the Lead who verified it
-
-    client.force_login(other_user)
-    client.post(reverse("tasks:undo", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    assert list(ContributionRecord.objects.filter(task=task).values_list("user", flat=True)) == [user.pk]
-    task.refresh_from_db()
-    assert task.status == TaskStatus.COMPLETED
-
-
-@pytest.mark.django_db
-def test_completed_task_locks_earlier_reviews_and_keeps_later_ones_open(client, user, other_user):
-    """On a completed task, a review given before it was completed is locked:
-    it cannot be withdrawn. A part marked after completion can be reviewed,
-    and that review withdrawn. None of it reopens the task."""
-    from apps.tasks.services import mark_own_done, mark_reviewed
-
-    project, task, lead, contrib = _two_assignee_task(user, other_user)
-    task.reviewers.add(lead, contrib)
-    mark_own_done(task=task, member=contrib)
-    reviewed_log = _current_log(task, contrib)
-    mark_reviewed(task_log=reviewed_log, reviewer=lead)
-
-    client.force_login(user)
-    client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
-    mark_own_done(task=task, member=lead)  # marked after completion
-    unreviewed_log = _current_log(task, lead)
-
-    pane = client.get(_pane_url(project, task)).content.decode()
-    # The Lead's own part, which they cannot review themself.
-    assert MARK_REVIEWED not in _row_for(pane, lead)
-    early_row = _row_for(pane, contrib)
-    assert MARK_NOT_REVIEWED not in early_row
-    assert "reviewed (locked)" in early_row
-    assert f"by {lead.display_name}" in early_row
-
-    # The earlier review cannot be withdrawn, even by a Lead.
-    refused = client.post(
-        _review_url(task, reviewed_log), {"reviewed": "0"}, HTTP_HX_REQUEST="true"
-    )
-    assert refused.status_code == 403
-    reviewed_log.refresh_from_db()
-    assert reviewed_log.is_reviewed
-
-    # The part marked after completion is reviewed (by the other reviewer:
-    # it is the Lead's own), and that review can still be withdrawn.
-    client.force_login(other_user)
-    pane = client.get(_pane_url(project, task)).content.decode()
-    assert MARK_REVIEWED in _row_for(pane, lead)
-    assert client.post(
-        _review_url(task, unreviewed_log), {"reviewed": "1"}, HTTP_HX_REQUEST="true"
-    ).status_code == 200
-    pane = client.get(_pane_url(project, task)).content.decode()
-    assert MARK_NOT_REVIEWED in _row_for(pane, lead)
-    assert client.post(
-        _review_url(task, unreviewed_log), {"reviewed": "0"}, HTTP_HX_REQUEST="true"
-    ).status_code == 200
-    unreviewed_log.refresh_from_db()
-    assert not unreviewed_log.is_reviewed
-    task.refresh_from_db()
-    assert task.status == TaskStatus.COMPLETED
-
-    # Reopening the task lifts the lock.
-    client.force_login(user)
-    client.post(reverse("tasks:reopen", kwargs={"pk": task.pk}))
-    assert client.post(
-        _review_url(task, reviewed_log), {"reviewed": "0"}, HTTP_HX_REQUEST="true"
-    ).status_code == 200
 
 
 @pytest.mark.django_db
@@ -4228,7 +4218,7 @@ def test_completed_task_freezes_the_leads_per_row_actions(client, user, other_us
 
     assert client.post(
         _done_url(task, contrib), {"done": "0"}, HTTP_HX_REQUEST="true"
-    ).status_code == 403
+    ).status_code == 409
     log.refresh_from_db()
     assert log.status == TaskStatus.COMPLETED
 
@@ -4395,7 +4385,7 @@ def test_completion_heading_carries_an_info_button_explaining_the_procedure(clie
         verified = info[info.index("3. Verified.") : info.index("4. Closed.")]
         assert "Verify all marked Done, or all Reviewed" in verified
         completed = info[info.index("4. Closed.") :]
-        assert "This action locks the task." in completed
+        assert "This locks the task: nothing on it can change" in completed
         assert "5." not in info
         assert "Tick to mark, untick to undo." not in html
         assert "0 of 2 done" not in html
@@ -4406,13 +4396,11 @@ def test_completion_heading_carries_an_info_button_explaining_the_procedure(clie
         assert 'x-show="open"' in panel and " id=" not in panel
 
 
-@pytest.mark.django_db
 def test_a_completed_tasks_boxes_explain_the_lock_when_clicked(client, user, other_user):
-    """On a completed task the Done boxes a Lead would set for others, and the
-    Reviewed box of a part reviewed before completion, are locked: they keep
-    their state, post nothing, and a click shows a notice that the task has
-    to be marked not complete first. The viewer's own Done box and the
-    Verified boxes stay live. Reopening drops the lock and the notice."""
+    """Closing a task locks every box (test_a_closed_task_draws_every_box_locked):
+    each keeps its state, posts nothing, and a click shows the notice. The
+    close response itself draws them so, and reopening drops the lock and
+    the notice."""
     from apps.tasks.services import mark_own_done, mark_reviewed
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
@@ -4429,34 +4417,14 @@ def test_a_completed_tasks_boxes_explain_the_lock_when_clicked(client, user, oth
         {"pane_mode": "1"},
         headers={"hx-request": "true"},
     ).content.decode()
-    for html in (closed, client.get(_pane_url(project, task)).content.decode()):
-        rows = _rows(html)
-        # The contributor's Done box and their earlier review are locked
-        # for the Lead.
-        assert rows.count("data-locked") == 2
-        assert rows.count('@click.prevent="showLocked()"') == 2
-        # The Lead's own box stays live: it posts the mark straight away.
-        own = _row_for(html, lead)
-        assert "data-mark-own-done" in own and "data-locked" not in own
-        assert reverse("tasks:complete", kwargs={"pk": task.pk}) in html
-        row = _row_for(html, contrib)
-        # Done and Reviewed still read as ticked and are locked; the part
-        # can still be verified.
-        assert row.count(" checked") == 2 and "reviewed (locked)" in row
-        assert MARK_NOT_REVIEWED not in row and MARK_VERIFIED in row
-        # The notice is there, hidden until a click, and tells a Lead what to do.
-        assert 'id="task-locked-notice"' in html and 'x-show="lockedNotice"' in html
-        assert "already closed" in html
-        assert "Re-open it first" in html
+    rows = _rows(closed)
+    assert rows.count("data-locked") == 6  # two rows, three boxes each
+    assert rows.count('@click.prevent="showLocked()"') == 6
+    row = _row_for(closed, contrib)
+    assert row.count(" checked") == 2 and "reviewed (locked)" in row
+    assert 'id="task-locked-notice"' in closed and 'x-show="lockedNotice"' in closed
+    assert "showLocked()" in closed.split("data-assignee-rows")[0]  # its x-data
 
-    # An assignee is told a Lead has to reopen it.
-    client.force_login(other_user)
-    pane = client.get(_pane_url(project, task)).content.decode()
-    assert "A Lead has to re-open it" in pane
-    assert "parts marked done after it was closed can still be reviewed" in pane
-    assert "Re-open it first" not in pane
-
-    client.force_login(user)
     reopened = client.post(
         reverse("tasks:reopen", kwargs={"pk": task.pk}),
         {"pane_mode": "1"},
@@ -4464,140 +4432,6 @@ def test_a_completed_tasks_boxes_explain_the_lock_when_clicked(client, user, oth
     ).content.decode()
     assert "data-locked" not in reopened and "task-locked-notice" not in reopened
     assert MARK_NOT_DONE in reopened
-
-
-@pytest.mark.django_db
-def test_a_part_marked_after_closing_is_reviewed_and_verified_as_usual(client, user, other_user):
-    """On a closed task, a part marked done after closing is reviewed as
-    usual, while an unreviewed part marked before closing takes no review.
-    Both can be verified: the review earns no credit by itself, the Lead's
-    verification does — the assignee's, and the reviewer's Validation — and
-    withdrawing it takes both back. The task stays closed throughout."""
-    from apps.contributions.models import ContributionRecord, ContributionSource
-    from apps.core.enums import ContributionType
-    from apps.tasks.services import mark_own_done
-
-    project, task, lead, contrib = _two_assignee_task(user, other_user)
-    project.contribution_tracking = ContributionTracking.CREDIT
-    project.save(update_fields=["contribution_tracking"])
-    task.reviewers.add(lead)
-    mark_own_done(task=task, member=lead)  # marked before closing, unreviewed
-    client.force_login(user)
-    client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
-
-    client.force_login(other_user)
-    client.post(reverse("tasks:complete", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    late_log = _current_log(task, contrib)
-    early_log = _current_log(task, lead)
-
-    client.force_login(user)
-    pane = client.get(_pane_url(project, task)).content.decode()
-    late_row = _row_for(pane, contrib)
-    assert _review_url(task, late_log) in late_row and "Awaiting review" in late_row
-    early_row = _row_for(pane, lead)
-    assert _review_url(task, early_log) not in early_row
-    assert "not reviewed (locked)" in early_row and "Not reviewed" in early_row
-    for row, log in ((late_row, late_log), (early_row, early_log)):
-        assert _verify_url(task, log) in row and "Awaiting verification" in row
-
-    refused = client.post(_review_url(task, early_log), {"reviewed": "1"}, HTTP_HX_REQUEST="true")
-    assert refused.status_code == 403
-    early_log.refresh_from_db()
-    assert not early_log.is_reviewed
-
-    reviewed = client.post(_review_url(task, late_log), {"reviewed": "1"}, HTTP_HX_REQUEST="true")
-    assert reviewed.status_code == 200
-    late_log.refresh_from_db()
-    assert late_log.is_reviewed and late_log.reviewed_by == lead
-    assert not ContributionRecord.objects.filter(task=task).exists()
-
-    verified = client.post(_verify_url(task, late_log), {"verified": "1"}, HTTP_HX_REQUEST="true")
-    assert verified.status_code == 200
-    record = ContributionRecord.objects.get(task=task, source=ContributionSource.ASSIGNEE)
-    assert record.user == other_user and record.verified_by == user
-    review_credit = ContributionRecord.objects.get(task=task, source=ContributionSource.REVIEWER)
-    assert review_credit.user == user
-    assert review_credit.contribution_type == ContributionType.VALIDATION
-
-    withdrawn = client.post(_verify_url(task, late_log), {"verified": "0"}, HTTP_HX_REQUEST="true")
-    assert withdrawn.status_code == 200
-    assert not ContributionRecord.objects.filter(task=task).exists()
-    task.refresh_from_db()
-    assert task.status == TaskStatus.COMPLETED
-
-
-@pytest.mark.django_db
-def test_an_assignee_can_undo_a_part_reviewed_before_completion(client, user, other_user):
-    """The exception to the review lock: an assignee can always take back
-    their own done mark on a closed task. Doing so clears the review given
-    before completion, which no one could withdraw directly, and the Lead's
-    verification and its credit. The task stays completed."""
-    from apps.contributions.models import ContributionRecord
-    from apps.tasks.services import mark_own_done, mark_reviewed, verify_part
-
-    project, task, lead, contrib = _two_assignee_task(user, other_user)
-    project.contribution_tracking = ContributionTracking.CREDIT
-    project.save(update_fields=["contribution_tracking"])
-    task.reviewers.add(lead)
-    log = mark_own_done(task=task, member=contrib)
-    mark_reviewed(task_log=log, reviewer=lead)
-    verify_part(task_log=log, lead=lead)
-    client.force_login(user)
-    client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
-    assert ContributionRecord.objects.filter(task=task, user=other_user).exists()
-
-    client.force_login(other_user)
-    pane = client.get(_pane_url(project, task)).content.decode()
-    own = _row_for(pane, contrib)
-    # Their Done box is live; the Reviewed box beside it stays locked.
-    assert reverse("tasks:undo", kwargs={"pk": task.pk}) in own
-    assert own.count("data-locked") == 1 and "reviewed (locked)" in own
-
-    response = client.post(reverse("tasks:undo", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    assert response.status_code == 200
-    log.refresh_from_db()
-    assert log.status == TaskStatus.NOT_COMPLETED
-    assert not log.is_reviewed and log.reviewed_by is None
-    assert not log.is_verified and log.verified_by is None
-    assert not ContributionRecord.objects.filter(task=task, user=other_user).exists()
-    task.refresh_from_db()
-    assert task.status == TaskStatus.COMPLETED
-    for action in (AuditAction.TASK_REVIEW_CLEARED, AuditAction.TASK_PART_UNVERIFIED):
-        row = AuditLog.objects.get(action=action)
-        assert row.actor == other_user
-        assert row.metadata["reason"] == "the done mark it stood on was reverted"
-
-    # Marked done again, the part comes back unreviewed and unverified, and
-    # open to review — this time after completion, so not locked.
-    client.post(reverse("tasks:complete", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    client.force_login(user)
-    pane = client.get(_pane_url(project, task)).content.decode()
-    row = _row_for(pane, contrib)
-    assert "Awaiting review" in row and "Awaiting verification" in row
-    assert "data-locked" in row  # only the Done box a Lead cannot set for them
-
-
-@pytest.mark.django_db
-def test_undoing_a_part_reviewed_after_completion_leaves_the_task_closed(client, user, other_user):
-    """A part marked and reviewed after the Lead completed the task stays open
-    to its assignee: undoing it clears that later review, and the task stays
-    closed — only a Lead completes or reopens one."""
-    from apps.tasks.services import mark_own_done, mark_reviewed
-
-    project, task, lead, contrib = _two_assignee_task(user, other_user)
-    task.reviewers.add(lead)
-    client.force_login(user)
-    client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
-    mark_own_done(task=task, member=contrib)
-    mark_reviewed(task_log=_current_log(task, contrib), reviewer=lead)
-
-    client.force_login(other_user)
-    response = client.post(reverse("tasks:undo", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    assert response.status_code == 200
-    task.refresh_from_db()
-    assert task.status == TaskStatus.COMPLETED
-    log = _current_log(task, contrib)
-    assert log.status == TaskStatus.NOT_COMPLETED and not log.is_reviewed
 
 
 def _sole_assignee_task(user, other_user, *, name="Reviewed to done"):
@@ -4641,8 +4475,8 @@ def test_reviewing_the_last_submission_leaves_completing_to_a_lead(client, user,
 
 
 @pytest.mark.django_db
-def test_a_completed_task_freezes_only_the_leads_marks_for_others(client, user, other_user):
-    """On a completed task a Lead cannot set or clear someone else's done
+def test_a_closed_task_freezes_the_leads_marks_for_others(client, user, other_user):
+    """On a closed task a Lead cannot set or clear someone else's done
     mark until they reopen it; clearing it then takes the review and the
     verification standing on it."""
     from apps.tasks.services import close_task, mark_own_done, mark_reviewed, verify_part
@@ -4657,7 +4491,7 @@ def test_a_completed_task_freezes_only_the_leads_marks_for_others(client, user, 
     refused = client.post(
         _done_url(task, contrib), {"done": "0", "pane_mode": "1"}, HTTP_HX_REQUEST="true"
     )
-    assert refused.status_code == 403
+    assert refused.status_code == 409
     assert _current_log(task, contrib).status == TaskStatus.COMPLETED
 
     client.post(reverse("tasks:reopen", kwargs={"pk": task.pk}), {"pane_mode": "1"}, HTTP_HX_REQUEST="true")
@@ -5211,18 +5045,24 @@ def test_reversing_the_completion_unlocks_the_task(client, user):
     assert task.name == "Renamed"
 
 
-@pytest.mark.django_db
-def test_a_completed_task_still_moves_between_columns(client, user):
-    """Which column it sits in is where it is, not what it is."""
-    project, _col1, col2, _member, task = _completed_task(user)
+def test_a_closed_task_stays_in_its_column(client, user):
+    """Where a closed task sits on the board is part of it too: it stays put,
+    and its card cannot be dragged, until a Lead re-opens it."""
+    project, col1, col2, _member, task = _completed_task(user)
     client.force_login(user)
 
-    client.post(
+    response = client.post(
         reverse("tasks:move", kwargs={"pk": task.pk}),
         {"container_id": col2.pk, "order": 0},
+        HTTP_HX_REQUEST="true",
     )
+    assert response.status_code == 409
     task.refresh_from_db()
-    assert task.container_id == col2.pk
+    assert task.container_id != col2.pk
+
+    board = client.get(reverse("tasks:board_kanban", kwargs={"project_pk": project.pk})).content.decode()
+    card = board[board.index(f'id="task-card-{task.pk}"'):]
+    assert "data-task-closed" in card[: card.index(">")]
 
 
 @pytest.mark.django_db
@@ -5676,8 +5516,8 @@ def test_a_part_not_done_cannot_be_verified(client, user, other_user):
     assert not log.is_verified
 
 
-@pytest.mark.django_db
-def test_a_lead_verifies_on_a_completed_task(client, user, other_user):
+def test_a_lead_cannot_verify_on_a_closed_task(client, user, other_user):
+    """Verifying is a change like any other: refused on a closed task."""
     from apps.tasks.services import mark_own_done
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
@@ -5686,13 +5526,11 @@ def test_a_lead_verifies_on_a_completed_task(client, user, other_user):
     client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
 
     pane = client.get(_pane_url(project, task)).content.decode()
-    assert MARK_VERIFIED in _row_for(pane, contrib)
+    assert MARK_VERIFIED not in _row_for(pane, contrib)
     response = client.post(_verify_url(task, log), {"verified": "1"}, HTTP_HX_REQUEST="true")
-    assert response.status_code == 200
+    assert response.status_code == 409
     log.refresh_from_db()
-    assert log.is_verified
-    task.refresh_from_db()
-    assert task.status == TaskStatus.COMPLETED
+    assert not log.is_verified
 
 
 @pytest.mark.django_db
@@ -5779,10 +5617,9 @@ def test_editing_the_type_carries_onto_verified_credit(client, user, other_user)
 
 
 @pytest.mark.django_db
-def test_a_part_marked_before_completion_takes_no_review_until_remarked_or_reopened(client, user, other_user):
-    """An unreviewed part already marked when the Lead completed the task
-    takes no review. It opens again if its assignee undoes and redoes the
-    mark (it is then marked after completion), or if a Lead reopens the task."""
+def test_reopening_a_task_opens_its_reviews_again(client, user, other_user):
+    """A part waiting for review when the Lead closed the task takes none
+    while it is closed, and takes one again once a Lead re-opens it."""
     from apps.tasks.services import mark_own_done
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
@@ -5794,52 +5631,34 @@ def test_a_part_marked_before_completion_takes_no_review_until_remarked_or_reope
     review = lambda: client.post(  # noqa: E731
         _review_url(task, _current_log(task, contrib)), {"reviewed": "1"}, HTTP_HX_REQUEST="true"
     )
-    assert review().status_code == 403
+    assert review().status_code == 409
     assert MARK_REVIEWED not in _row_for(client.get(_pane_url(project, task)).content.decode(), contrib)
 
-    # The assignee redoes the mark: now it was marked after completion.
-    client.force_login(other_user)
-    client.post(reverse("tasks:undo", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    client.post(reverse("tasks:complete", kwargs={"pk": task.pk}), HTTP_HX_REQUEST="true")
-    client.force_login(user)
+    client.post(reverse("tasks:reopen", kwargs={"pk": task.pk}))
     assert MARK_REVIEWED in _row_for(client.get(_pane_url(project, task)).content.decode(), contrib)
     assert review().status_code == 200
     assert _current_log(task, contrib).is_reviewed
 
-    # And on another part marked before completion, reopening lifts it.
-    other = _sole_assignee_task(user, other_user, name="Reopened")[1]
-    mark_own_done(task=other, member=other.assigned_members.get())
-    client.post(reverse("tasks:close", kwargs={"pk": other.pk}))
-    part = other.task_logs.get()
-    assert client.post(_review_url(other, part), {"reviewed": "1"}, HTTP_HX_REQUEST="true").status_code == 403
-    client.post(reverse("tasks:reopen", kwargs={"pk": other.pk}))
-    assert client.post(_review_url(other, part), {"reviewed": "1"}, HTTP_HX_REQUEST="true").status_code == 200
-
 
 @pytest.mark.django_db
-def test_verify_all_marked_done_works_on_a_completed_task(client, user, other_user):
-    """The batch buttons stay live once the task is completed. A part marked
-    before completion and left unreviewed — which can no longer be reviewed —
-    is still verified by Verify all marked done, though not by Verify all
-    marked reviewed."""
+def test_no_batch_verification_on_a_closed_task(client, user, other_user):
+    """A closed task has no Actions menu, and its batch verification is
+    refused, until a Lead re-opens it."""
     from apps.tasks.services import mark_own_done
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
-    task.reviewers.add(lead)
     mark_own_done(task=task, member=contrib)
     client.force_login(user)
     client.post(reverse("tasks:close", kwargs={"pk": task.pk}))
 
+    assert "data-completion-actions" not in client.get(_pane_url(project, task)).content.decode()
+    refused = client.post(_verify_batch_url(task), {"scope": "done", "pane_mode": "1"}, HTTP_HX_REQUEST="true")
+    assert refused.status_code == 409
+    assert not _current_log(task, contrib).is_verified
+
+    client.post(reverse("tasks:reopen", kwargs={"pk": task.pk}))
     menu = _actions_menu(client.get(_pane_url(project, task)).content.decode())
     assert 'aria-label="Verify all marked done (1)"' in menu
-    assert 'data-verify-scope="reviewed"' not in menu
-
-    client.post(_verify_batch_url(task), {"scope": "reviewed", "pane_mode": "1"}, HTTP_HX_REQUEST="true")
-    assert not _current_log(task, contrib).is_verified
-    client.post(_verify_batch_url(task), {"scope": "done", "pane_mode": "1"}, HTTP_HX_REQUEST="true")
-    assert _current_log(task, contrib).is_verified
-    task.refresh_from_db()
-    assert task.status == TaskStatus.COMPLETED
 
 
 @pytest.mark.django_db

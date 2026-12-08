@@ -14,17 +14,20 @@
   add a note and links (task_attachments_modal.html). Unticking asks first. A Lead ticking for someone else adds no attachments: those
   are the assignee's to give.
 
-  Once the task is marked completed, the marks a Lead sets for others
-  freeze; an assignee's own box stays live, so whoever had not ticked when
-  the Lead closed it still can, and whoever had can take it back. Unticking
-  clears the part's review and verification with it, even a review given
-  before completion that no one else can withdraw. A frozen box stays
-  clickable but never
-  toggles: a click shows the card's locked notice (``showLocked``, from
-  task_status_block.html) instead, saying the task has to be marked not
-  complete first.
+  Once the task is closed every box freezes, the assignee's own included:
+  nobody changes a closed task, a Lead included. A frozen box stays
+  clickable but never toggles: a click shows the card's locked notice
+  (``showLocked``, from task_status_block.html) instead, saying a Lead has
+  to re-open the task first.
 {% endcomment %}
-{% if s.is_viewer %}
+{% if marks_locked %}
+  <input type="checkbox" class="completion-tick completion-tick-done"{% if s.done %} checked{% endif %}
+         aria-disabled="true" data-locked
+         aria-describedby="task-locked-notice"
+         aria-label="{% if s.is_viewer %}Your part{% else %}{{ s.member.display_name }}{% endif %}: {% if s.done %}done{% else %}not done{% endif %} (locked)"
+         title="Locked: the task is closed"
+         @click.prevent="showLocked()">
+{% elif s.is_viewer %}
   {% if s.done %}
     {# Unticking asks first (task_withdraw_confirm_modal.html), saying what it undoes. #}
     {{ s.withdraw.done|json_script }}
@@ -61,13 +64,6 @@
          hx-swap="outerHTML"
          aria-label="Mark {{ s.member.display_name }}'s part done"
          title="Tick to mark done">
-{% elif marks_locked %}
-  <input type="checkbox" class="completion-tick completion-tick-done"{% if s.done %} checked{% endif %}
-         aria-disabled="true" data-locked
-         aria-describedby="task-locked-notice"
-         aria-label="{{ s.member.display_name }}: {% if s.done %}done{% else %}not done{% endif %} (locked)"
-         title="Locked: the task is closed"
-         @click.prevent="showLocked()">
 {% else %}
   <input type="checkbox" class="completion-tick completion-tick-done" disabled{% if s.done %} checked{% endif %}
          aria-label="{{ s.member.display_name }}: {% if s.done %}done{% else %}not done yet{% endif %}">

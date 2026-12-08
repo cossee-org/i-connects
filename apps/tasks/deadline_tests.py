@@ -178,7 +178,7 @@ def test_deadline_refused_on_a_completed_task(client, pm_user, other_user):
         deadline=_local_input(timezone.now() + timedelta(days=3)),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 409  # a closed task takes no changes
     assert not AssigneeDeadline.objects.exists()
 
 

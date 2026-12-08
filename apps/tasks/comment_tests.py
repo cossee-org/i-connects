@@ -257,7 +257,8 @@ def test_a_locked_reviews_comments_stay_as_they_are(client, other_user, done):
     close_task(task=task, closed_by=lead)
     client.force_login(other_user)
 
-    assert _edit(client, task, log, kind="review", comment="After.").status_code == 403
+    # Nothing on a closed task changes, a verdict's comment included.
+    assert _edit(client, task, log, kind="review", comment="After.").status_code == 409
 
 
 @pytest.mark.django_db

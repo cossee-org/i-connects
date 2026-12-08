@@ -1,8 +1,10 @@
 """Who may comment on a task, who may be tagged in one, and telling them.
 
 Commenting on a task is for the people working on it: the member who created
-it, its assignees and its reviewers. Everyone else in the project can read
-the thread but not add to it — which also means they cannot tag anyone.
+it, its assignees, its reviewers and every one of the project's Leads.
+Everyone else in the project can read the thread but not add to it — which
+also means they cannot tag anyone. It is the one thing a closed task still
+takes: everything else on it waits for a Lead to re-open it.
 
 Only the project's contributors can be tagged — the people on its
 Contributors list, Leads and Members alike. A tag is written either as
@@ -29,12 +31,16 @@ from .models import Comment, CommentMention
 # Who may comment
 # ---------------------------------------------------------------------------
 def task_participant_user_ids(task) -> set[int]:
-    """Ids of the users who may comment on ``task``.
+    """Ids of the users who may comment on ``task``, open or closed.
 
-    Its creator, assignees and reviewers. Any of these may be a team-shaped
-    membership, which counts for every user on it. A membership that has left
-    the project (``deleted``) no longer counts.
+    Its creator, assignees and reviewers, and all of the project's Leads. Any
+    of the memberships may be a team-shaped one, which counts for every user
+    on it. A membership that has left the project (``deleted``) no longer
+    counts.
     """
+    from apps.core.enums import MemberPrivileges
+    from apps.projects.models import ProjectPrivilege
+
     member_ids = {task.created_by_id}
     member_ids.update(task.assigned_members.values_list("pk", flat=True))
     member_ids.update(task.reviewers.values_list("pk", flat=True))
@@ -44,6 +50,12 @@ def task_participant_user_ids(task) -> set[int]:
         )
     )
     user_ids.discard(None)  # a membership with no users left on it
+    user_ids.update(
+        ProjectPrivilege.objects.filter(
+            project_id=task.project_id,
+            privilege=MemberPrivileges.PROJECT_MANAGER,
+        ).values_list("user_id", flat=True)
+    )
     return user_ids
 
 

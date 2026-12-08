@@ -815,9 +815,11 @@ def _completion_locked(task) -> bool:
     A lock rather than a wall: completion is reversible, and Re-open Task
     is the action a completed task still offers its Lead.
 
-    Board position is deliberately left out. Which column a task sits in is
-    where it is, not what it is, and dragging a finished task into Done is the
-    board doing its job.
+    Everything else stops there too: the marks, reviews and verifications
+    on its parts, their attachments, dates, types and reviewers, reminders,
+    and where it sits on the board. Nobody changes a closed task, a Lead
+    included; a Lead re-opens it first. The one thing left open is
+    commenting (``apps.comments.services.can_comment``).
     """
     return task.status == TaskStatus.COMPLETED
 
@@ -1375,7 +1377,11 @@ class TaskDeleteView(
 
 
 class TaskMoveView(
-    LoginRequiredMixin, ProjectManagerRequiredMixin, TaskMemberAccessMixin, View
+    LoginRequiredMixin,
+    ProjectManagerRequiredMixin,
+    TaskMemberAccessMixin,
+    CompletedTaskLockMixin,
+    View,
 ):
     """HTMX endpoint: drag-drop task into a new column / position."""
 
@@ -1393,7 +1399,11 @@ class TaskMoveView(
 
 
 class TaskChangeColumnView(
-    LoginRequiredMixin, ProjectManagerRequiredMixin, TaskMemberAccessMixin, View
+    LoginRequiredMixin,
+    ProjectManagerRequiredMixin,
+    TaskMemberAccessMixin,
+    CompletedTaskLockMixin,
+    View,
 ):
     """Keyboard-accessible alternative to SortableJS drag-drop.
 
@@ -1472,26 +1482,20 @@ def review_refusal(*, assignee, part_reviewers) -> str:
 
 
 def _marks_locked(task) -> bool:
-    """True once the task is marked completed, freezing the marks a Lead sets
-    for others.
+    """True while the task stands closed, freezing everything on it.
 
-    Each assignee's own mark (``TaskCompleteView``, ``TaskUndoOwnView``), the
-    reviewers' reviews (``TaskLogReviewView``) and the Lead's verifications
-    (``TaskLogVerifyView``) stay open on a completed task: closing it is the
-    Lead's call about the task, not a verdict on any one part. The exceptions
-    are a review given before the task was completed, which nobody can
-    withdraw (``services.review_locked``) — though the assignee undoing their
-    own mark still clears it — and a part marked before the task was
-    completed and left unreviewed, which can no longer be reviewed
-    (``services.review_closed``); only parts marked after completion are. A
-    Lead who needs to change either re-opens the task first (Re-open Task).
+    Every mark, review and verification -- each assignee's own included --
+    and every other per-part setting stops there, for everyone, Leads
+    included: the views refuse them (``CompletedTaskLockMixin``) and the
+    status block draws their boxes locked. A Lead re-opens the task first
+    (Re-open Task). Commenting is the one thing left open.
     """
     return task.status == TaskStatus.COMPLETED
 
 
 def _comment_state(
     *, task, log, member, is_viewer, sees, project_member, is_project_manager,
-    locked_review, needs_review, can_review, can_verify,
+    locked_review, needs_review, can_review, can_verify, closed=False,
 ) -> dict:
     """One row's verdict comments, and what the comments dialog
     (task_comments_modal.html) is handed for the link under each tick:
@@ -1503,9 +1507,9 @@ def _comment_state(
       task's reviewers and Leads, once there is one — it opens the dialog to
       read it, with Edit comment for whoever may change it.
 
-    A review's comment is the reviewer's who gave it, or a Lead's, and is
-    fixed once the review is locked on a closed task; a verification's is a
-    Lead's. Ticking Reviewed or Verified asks nothing: it marks straight away.
+    A review's comment is the reviewer's who gave it, or a Lead's; a
+    verification's is a Lead's. Both are fixed while the task is closed
+    (``closed``), like everything else on it. Ticking Reviewed or Verified asks nothing: it marks straight away.
     """
     from django.urls import reverse
 
@@ -1520,6 +1524,7 @@ def _comment_state(
     comment_url = reverse("tasks:log_comment", kwargs={"pk": task.pk, "log_pk": log.pk})
     can_comment_review = bool(
         log.is_reviewed
+        and not closed
         and needs_review
         and not locked_review
         and (
@@ -1527,7 +1532,7 @@ def _comment_state(
             or (project_member is not None and log.reviewed_by_id == project_member.pk)
         )
     )
-    can_comment_verify = bool(log.is_verified and is_project_manager)
+    can_comment_verify = bool(log.is_verified and is_project_manager and not closed)
 
     def name_of(m):
         return m.display_name if m is not None else "a former member"
@@ -1742,13 +1747,13 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     part_reviewers = task.part_reviewers_by_member() if needs_review else {}
     task_reviewers = list(task.reviewers.all()) if needs_review else []
     reviewer_by_id = {r.pk: r for r in task_reviewers}
-    can_set_part_reviewers = bool(is_project_manager and needs_review)
+    # A closed task takes no changes from anyone, a Lead included: every
+    # action below is off while it stands closed (``_marks_locked``).
     locked = _marks_locked(task)
+    can_set_part_reviewers = bool(is_project_manager and needs_review and not locked)
     individual_dates = {d.member_id: d for d in task.assignee_deadlines.all()}
     # Each member's own contribution type, on CRediT projects only: the type
-    # means nothing anywhere else. A Lead may change it whether or not the
-    # task is completed — it only decides what their credit is filed under,
-    # and credit stays correctable after completion.
+    # means nothing anywhere else. A Lead changes it while the task is open.
     tracks_credit = task.project.tracks_credit
     own_types = (
         {o.member_id: o for o in task.assignee_contribution_types.all()}
@@ -1756,7 +1761,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         else {}
     )
     type_labels = dict(ContributionType.choices)
-    can_set_type = bool(is_project_manager and tracks_credit)
+    can_set_type = bool(is_project_manager and tracks_credit and not locked)
     now = timezone.now()
     # A Lead sets members' own dates while the task is open; a completed
     # task has no dates left to keep.
@@ -1841,6 +1846,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
             and log.status == TaskStatus.COMPLETED
             and not log.is_reviewed
             and not closed_review
+            and not locked
         ):
             review_blocked = (
                 _OWN_PART_MESSAGE
@@ -1865,7 +1871,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # Whether *this viewer* may act on *this row's* review. Open
                 # on a completed task only for a part marked after it, and
                 # to a reviewer only on a part they may review.
-                "can_review": viewer_reviews_part and not closed_review,
+                "can_review": viewer_reviews_part and not closed_review and not locked,
                 # Why not, when the viewer cannot (see review_blocked above).
                 "review_blocked": review_blocked,
                 # The reviewers a Lead assigned to this part (empty: any
@@ -1881,6 +1887,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # Lead's alone.
                 "can_unreview": (
                     not locked_review
+                    and not locked
                     # A task that asks for no review offers no review action,
                     # withdrawal included. A verdict already given stays on
                     # show — see show_review below — it just has no buttons
@@ -1896,16 +1903,14 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                         )
                     )
                 ),
-                # A Lead setting or clearing someone's mark is the one action
-                # a completed task still freezes.
+                # A Lead sets or clears someone's mark while the task is open.
                 "can_mark_done": is_project_manager and not locked,
-                # Verifying is the Lead's alone, open on a part marked done
-                # whether or not the task is completed; withdrawing it is
-                # open whenever there is one to withdraw.
-                "can_verify": is_project_manager and done and not verified,
-                "can_unverify": is_project_manager and verified,
+                # Verifying is the Lead's alone, on a part marked done; and
+                # withdrawing it, while the task is open.
+                "can_verify": is_project_manager and done and not verified and not locked,
+                "can_unverify": is_project_manager and verified and not locked,
                 # The viewer's own row: they tick their own part done (and
-                # untick it) from it, even once the task is completed.
+                # untick it) from it while the task is open.
                 "is_viewer": is_viewer,
                 # The assignee's attachments for their part, for the viewers
                 # allowed to see them (see viewer_sees_all_attachments above).
@@ -1931,7 +1936,9 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 "attachment_limit": MAX_ATTACHMENTS,
                 # Whether the viewer may change it: their own part, done, and
                 # not yet reviewed or verified (services.attachments_editable).
-                "can_edit_attachments": is_viewer and attachments_editable(log),
+                "can_edit_attachments": (
+                    is_viewer and not locked and attachments_editable(log)
+                ),
                 # The entry the review buttons act on. None until the member
                 # has one seeded, in which case there is nothing to review.
                 "log": log,
@@ -2050,8 +2057,9 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                     is_project_manager=is_project_manager,
                     locked_review=locked_review,
                     needs_review=needs_review,
-                    can_review=viewer_reviews_part and not closed_review,
-                    can_verify=is_project_manager and done and not verified,
+                    can_review=viewer_reviews_part and not closed_review and not locked,
+                    can_verify=is_project_manager and done and not verified and not locked,
+                    closed=locked,
                 ),
                 # What the confirmation before each untick says.
                 "withdraw": _withdraw_prompts(
@@ -2098,6 +2106,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     # nothing left anywhere the button is left out rather than opening empty.
     has_completion_actions = bool(
         is_project_manager
+        and not locked
         and (
             verify_done_count
             or (show_review and verify_reviewed_count)
@@ -2143,9 +2152,8 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         # offers to choose from.
         "can_set_part_reviewers": can_set_part_reviewers,
         "part_reviewer_choices": task_reviewers if can_set_part_reviewers else [],
-        # A completed task freezes the marks a Lead sets for others, and the
-        # reviews given before it was completed with the marks under them;
-        # the rest stays live.
+        # A closed task freezes everything on it: every mark, review and
+        # verification, for everyone, Leads included, until a Lead re-opens it.
         "marks_locked": locked,
         # Whether review is expected of this task at all — see
         # ``Task.needs_review``. Gates who may review.
@@ -2224,12 +2232,17 @@ def _next_step(
     progress = f"{len(done)} of {total} part{pluralize(total)} marked done."
 
     if task.status == TaskStatus.COMPLETED:
-        if my_state and not my_state["done"]:
-            text = "This task is closed. You can still mark your part done to record it."
-        elif is_project_manager:
-            text = "This task is closed. Re-open it to change it or its marks."
+        # Nothing on a closed task changes, for anyone: only comments stay open.
+        if is_project_manager:
+            text = (
+                "This task is closed, so nothing on it can change. Re-open it "
+                "to change it or its marks. Comments stay open."
+            )
         else:
-            text = "This task is closed. Nothing more is needed from you."
+            text = (
+                "This task is closed, so nothing on it can change. A Lead has "
+                "to re-open it first. Comments stay open."
+            )
         return {"heading": "Task closed", "steps": [text], "waiting": True, "summary": ""}
 
     summary = ""
@@ -2486,12 +2499,13 @@ class TaskStatusBlockView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         return render(request, "tasks/partials/task_status_block.html", ctx)
 
 
-class TaskCompleteView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskCompleteView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """An assignee marks *their own* part of an INDIVIDUAL-mode task done.
 
-    Open on a completed task too: closing it is the Lead's call about the
-    task, not a verdict on who did their part, so it does not stop the
-    assignees still to tick from recording theirs.
+    Refused while the task is closed (``CompletedTaskLockMixin``), like
+    every change to it.
     """
 
     def post(self, request, *args, **kwargs):
@@ -2515,14 +2529,16 @@ class TaskCompleteView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
 
 
-class TaskAttachmentsView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskAttachmentsView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """An assignee sets, changes or clears the attachments on their done part.
 
     Only on their own part, once it is marked done and until it is reviewed
     or verified (``services.attachments_editable``); after that the assignee
     unticks Done to change it. The post is the whole list
     (``AttachmentsForm``), which replaces what was there; an empty one
-    clears it. Like marking, it stays open on a completed task.
+    clears it. Like marking, it is refused while the task is closed.
 
     The attachments are shown to the task's reviewers and Leads — see
     ``_task_status_context`` — and to the assignee themselves.
@@ -2550,15 +2566,14 @@ class TaskAttachmentsView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
 
 
-class TaskUndoOwnView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskUndoOwnView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """An assignee undoes their own INDIVIDUAL-mode completion.
 
-    Open on a completed task, like :class:`TaskCompleteView` — even where a
-    review given before the task was completed rests on the mark, which no
-    one else can withdraw (``services.review_locked``). The mark is the
-    assignee's own statement about their work, so they can always take it
-    back; the review and the verification standing on it go with it, along
-    with the credit the verification wrote. The task stays completed.
+    The review and the verification standing on the mark go with it, along
+    with the credit the verification wrote. Refused while the task is
+    closed, like :class:`TaskCompleteView`.
     """
 
     def post(self, request, *args, **kwargs):
@@ -2709,7 +2724,9 @@ class TaskActivityView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
 
 
-class TaskMemberDoneView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskMemberDoneView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """A Lead sets or clears one assignee's done mark from the matrix.
 
     The assignees' own two actions stay in the pane's top bar; this is the
@@ -2771,7 +2788,9 @@ def _posted_comment(request):
     return comment, None
 
 
-class TaskLogCommentView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskLogCommentView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """Change the comments left with a review or a verification, while the
     verdict stands.
 
@@ -2820,7 +2839,9 @@ class TaskLogCommentView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
 
 
-class TaskLogReviewView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskLogReviewView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """A task reviewer marks one assignee's submission reviewed, or undoes it.
 
     Permission is read from the task's live ``reviewers`` set (plus the Lead
@@ -2921,12 +2942,14 @@ class TaskLogReviewView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
 
 
-class TaskLogVerifyView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskLogVerifyView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """A Lead verifies one member's contribution, or withdraws that.
 
     Verifying is what credits the member (``services.verify_part``). It is
-    open on a completed task as much as an open one, and asks for the part to
-    be marked done but not reviewed: a Lead may verify a part the reviewers
+    refused while the task is closed, and asks for the part to be marked
+    done but not reviewed: a Lead may verify a part the reviewers
     have not reached.
 
     POST ``verified=0`` withdraws the verification; anything else records
@@ -2975,7 +2998,9 @@ class TaskLogVerifyView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
 
 
-class TaskVerifyBatchView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskVerifyBatchView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """A Lead verifies several contributions at once.
 
     POST ``scope=done`` verifies every part marked done; ``scope=reviewed``
@@ -3000,7 +3025,9 @@ class TaskVerifyBatchView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
 
 
-class TaskRemindView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskRemindView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """A Lead reminds assignees not done, or reviewers, in-app and by email.
 
     POST ``audience=assignees`` reminds assignees who have not marked their
@@ -3096,7 +3123,9 @@ def _reminder_notice(outcome) -> str:
     return " ".join(parts)
 
 
-class TaskMemberDatesView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskMemberDatesView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """A Lead sets or removes members' own start dates and deadlines.
 
     POST ``member=<id>`` with ``start_date`` and/or ``deadline`` (and an
@@ -3237,7 +3266,9 @@ def _member_type_choices(task, own_types) -> list[tuple[str, str]]:
     return choices
 
 
-class TaskMemberContributionTypeView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskMemberContributionTypeView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """A Lead gives one assignee their own contribution type, or puts them
     back on the task's.
 
@@ -3247,9 +3278,8 @@ class TaskMemberContributionTypeView(LoginRequiredMixin, TaskMemberAccessMixin, 
     verified for them moves with the change (see
     ``services.set_member_contribution_type``).
 
-    Open whether or not the task is completed: the type only decides what
-    the member's credit is filed under, and credit stays correctable. Only
-    on projects tracking contributions as CRediT.
+    Refused while the task is closed, like every change to it. Only on
+    projects tracking contributions as CRediT.
     """
 
     def post(self, request, *args, **kwargs):
@@ -3292,7 +3322,9 @@ class TaskMemberContributionTypeView(LoginRequiredMixin, TaskMemberAccessMixin, 
         )
 
 
-class TaskMemberReviewersView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskMemberReviewersView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """A Lead assigns reviewers to one assignee's part, or opens it to every
     reviewer again.
 
@@ -3301,9 +3333,7 @@ class TaskMemberReviewersView(LoginRequiredMixin, TaskMemberAccessMixin, View):
     of the task's reviewers may review the part again. The reviewers must be
     reviewers on the task (``services.set_part_reviewers``).
 
-    Only on a task under review. Open whether or not the task is completed:
-    parts marked done after it was completed can still be reviewed, so who
-    reviews them can still matter.
+    Only on a task under review, and refused while it is closed.
     """
 
     def post(self, request, *args, **kwargs):
@@ -3345,7 +3375,9 @@ class TaskMemberReviewersView(LoginRequiredMixin, TaskMemberAccessMixin, View):
         )
 
 
-class TaskLogApproveView(LoginRequiredMixin, TaskMemberAccessMixin, View):
+class TaskLogApproveView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
     """Project-manager only: approve / reject a TaskLog completion entry."""
 
     def post(self, request, *args, **kwargs):

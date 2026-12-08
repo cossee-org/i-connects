@@ -5,12 +5,20 @@
   Expects ``s`` (one entry of views._task_status_context's assignee_states)
   and ``task``; it swaps #task-status-block.
 
-  Leads only, and open whether or not the task is completed: a part can be
-  verified once it is marked done (``s.can_verify``), reviewed or not, and a
-  verification can be withdrawn while it stands (``s.can_unverify``).
-  Everyone else sees it read-only.
+  Leads only, while the task is open: a part can be verified once it is
+  marked done (``s.can_verify``), reviewed or not, and a verification can
+  be withdrawn while it stands (``s.can_unverify``). Everyone else sees it
+  read-only. Frozen while the task is closed (``marks_locked``), as in
+  task_done_tick.html.
 {% endcomment %}
-{% if s.verified %}
+{% if marks_locked %}
+  <input type="checkbox" class="completion-tick completion-tick-verify"{% if s.verified %} checked{% endif %}
+         aria-disabled="true" data-locked
+         aria-describedby="task-locked-notice"
+         aria-label="{{ s.member.display_name }}: {% if s.verified %}verified{% else %}not verified{% endif %} (locked)"
+         title="Locked: the task is closed"
+         @click.prevent="showLocked()">
+{% elif s.verified %}
   {% if s.can_unverify %}
     {# Unticking asks first (task_withdraw_confirm_modal.html), saying what it undoes. #}
     {{ s.withdraw.verify|json_script }}
