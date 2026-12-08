@@ -6709,8 +6709,8 @@ def test_next_step_box_gives_a_lead_where_every_part_stands(client, user, other_
 
 @pytest.mark.django_db
 def test_pane_shows_the_next_step_box(client, user, other_user):
-    """The side pane carries the same box as the full page, stacked: the
-    button under the text, the pane being too narrow for both side by side."""
+    """The side pane carries the same box as the full page, the Lead's
+    button on its right, beside the text."""
     from apps.tasks.services import mark_own_done
 
     project, task, lead, contrib = _two_assignee_task(user, other_user)
@@ -6720,7 +6720,7 @@ def test_pane_shows_the_next_step_box(client, user, other_user):
     pane = client.get(_pane_url(project, task)).content.decode()
     start = pane.index('<section id="task-next-step"')
     box = pane[start : pane.index("</section>", start)]
-    assert 'data-layout="pane"' in box and "sm:flex-row" not in box
+    assert 'data-layout="pane"' in box and "flex flex-row flex-wrap items-center" in box
     assert f"Verify the part marked done by {contrib.display_name}." in box
     assert "data-next-step-summary>1 of 2 parts done · 1 waiting for verification</p>" in box
     assert box.index("data-next-step-summary") < box.index("Close Task")
@@ -6763,3 +6763,19 @@ def test_task_page_edit_and_menu_share_the_way_backs_line(client, user, other_us
     page, box = _next_step_box(client, project, task)
     assert page.index("&larr; ") < page.index('aria-label="More actions"') < page.index('id="task-next-step"')
     assert 'id="task-completion-button"' not in box
+
+
+@pytest.mark.django_db
+def test_pane_top_bar_has_open_on_the_left(client, user, other_user):
+    """Open full page alone on the left of the pane's bar; Edit, the ⋯ menu
+    and Close pane together on the right."""
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    client.force_login(user)
+    pane = client.get(_pane_url(project, task)).content.decode()
+    bar = pane[pane.index('<div class="sticky top-0') : pane.index('aria-label="Close pane"')]
+    assert "justify-between" in bar
+    groups = bar.split('<div class="flex items-center gap-1 shrink-0">')[1:]
+    # The second group opens with the Edit / menu wrapper (which has an
+    # inner div of the same classes, hence the split's third piece).
+    assert 'aria-label="Open full task page"' in groups[0] and 'id="task-lead-actions"' not in groups[0]
+    assert 'id="task-lead-actions"' in groups[1]

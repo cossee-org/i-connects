@@ -14,15 +14,16 @@
   it follows each mark, review, verification and close.
 
   On the full task page and in the side pane. Pass layout="pane" for the
-  pane: too narrow for the button beside the text, so it goes under it.
+  pane: the button beside the text, as on the page, until the pane is too
+  narrow to leave the text 14rem (a phone), when it wraps under it.
 
   Expects task, is_project_manager and next_step.
 {% endcomment %}
 <section id="task-next-step"{% if oob %} hx-swap-oob="true"{% endif %}
          aria-labelledby="task-next-step-heading"
          data-layout="{{ layout|default:'page' }}"
-         class="brand-card border-l-4 border-l-brand-coral flex flex-col {% if layout == 'pane' %}p-4 gap-3{% else %}p-4 sm:p-5 sm:flex-row sm:items-center gap-4{% endif %}">
-  <div class="flex-1 min-w-0 flex flex-col gap-1">
+         class="brand-card border-l-4 border-l-brand-coral flex {% if layout == 'pane' %}flex-row flex-wrap items-center p-4 gap-3{% else %}flex-col p-4 sm:p-5 sm:flex-row sm:items-center gap-4{% endif %}">
+  <div class="flex-1 {% if layout == 'pane' %}min-w-[14rem]{% else %}min-w-0{% endif %} flex flex-col gap-1">
     <h2 id="task-next-step-heading" class="text-xs uppercase tracking-wider text-brand-coral font-semibold">{{ next_step.heading }}</h2>
     {% if next_step.steps|length == 1 %}
       <p class="text-sm text-brand-text">{{ next_step.steps.0 }}</p>

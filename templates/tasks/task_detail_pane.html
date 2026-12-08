@@ -5,8 +5,9 @@
 <div hx-vals='{"surface": "pane"}'>
 
   {# ── Header ── #}
+  {# Open full page on the left; Edit, the ⋯ menu and Close pane on the right. #}
   {# The Lead's Close Task / Re-open Task is in the Next step box below; an assignee marks their own part from the Completion table. #}
-  <div class="sticky top-0 z-10 bg-white flex flex-wrap items-center justify-end px-4 py-3 border-b border-brand-light/60 gap-2">
+  <div class="sticky top-0 z-10 bg-white flex flex-wrap items-center justify-between px-4 py-3 border-b border-brand-light/60 gap-2">
     <div class="flex items-center gap-1 shrink-0">
       <a href="{{ full_page_url }}"
          class="btn btn-ghost btn-xs gap-1 shrink-0"
@@ -18,6 +19,8 @@
         </svg>
         Open
       </a>
+    </div>
+    <div class="flex items-center gap-1 shrink-0">
       {% include "tasks/partials/task_lead_actions.html" with task=task project=project is_project_manager=is_project_manager %}
       <button type="button"
               class="btn btn-ghost btn-xs btn-circle"
