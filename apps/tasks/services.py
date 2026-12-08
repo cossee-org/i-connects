@@ -21,6 +21,7 @@ from apps.tasks.models import (
     AssigneeDeadline,
     AssigneeReviewer,
     MAX_ATTACHMENTS,
+    is_own_part,
     KanbanBoard,
     Task,
     TaskActivity,
@@ -571,6 +572,17 @@ def all_submissions_reviewed(task: Task) -> bool:
     return True
 
 
+class VerifiedPartReview(ValueError):
+    """Raised by :func:`mark_reviewed` on a verified part: verification
+    freezes the part, so a review is given before it, or after a Lead
+    withdraws it."""
+
+
+class OwnPartReview(ValueError):
+    """Raised by :func:`mark_reviewed` when the reviewer is the part's own
+    assignee: nobody reviews their own part, a Lead included."""
+
+
 @transaction.atomic
 def mark_reviewed(
     *, task_log: TaskLog, reviewer: ProjectMember, comment: str = ""
@@ -585,13 +597,21 @@ def mark_reviewed(
 
     Callers are responsible for checking that ``reviewer`` may review this
     task and that the submission exists (see ``views.TaskLogReviewView``).
+    Two rules are kept here too, as a backstop: nobody reviews their own
+    part (``Task.may_review_part``), so that raises :class:`OwnPartReview`;
+    and a verified part takes no review, which raises
+    :class:`VerifiedPartReview`.
 
-    Open whether or not the task is completed, and it does not change the
-    task's status: closing is a Lead's call. It credits the assignee nothing
+    It does not change the task's status: closing is a Lead's call. (The
+    views refuse it on a closed task, like every change to one.) It credits the assignee nothing
     — that waits on a Lead's verification (:func:`verify_part`) — but on a
     part already verified it earns an assigned reviewer their Validation
     credit (:func:`apps.contributions.services.sync_reviewer_contribution`).
     """
+    if is_own_part(reviewer, task_log.assigned_to_id):
+        raise OwnPartReview("Nobody reviews their own part.")
+    if task_log.is_verified:
+        raise VerifiedPartReview("A verified part takes no review.")
     now = timezone.now()
     comment = (comment or "").strip()
     previous_reviewer = task_log.reviewed_by
@@ -623,9 +643,7 @@ def clear_review(
 
     A no-op on an unreviewed entry, so a double-clicked Undo is harmless.
 
-    Open on a completed task for a review given after it was completed; one
-    given before stays locked (see :func:`review_locked`, which callers
-    check). It leaves the task's status, the Lead's verification and the
+    The views refuse it on a closed task, like every change to one. It leaves the task's status, the Lead's verification and the
     assignee's credit alone: verification does not rest on the review (see
     :func:`verify_part`). The reviewer's own Validation credit does rest on
     it, so that goes unless another part they reviewed still stands verified.
@@ -673,9 +691,9 @@ def verify_part(
     This is the ledger event: on a project tracking contributions as CRediT
     it writes the member's ContributionRecord, verified by ``lead``, and, when
     an assigned reviewer has reviewed the part, that reviewer's Validation
-    credit for the task (one per task, however many parts they reviewed). It is
-    open whether or not the task is completed and does not need a review:
-    a Lead may verify a part the reviewers have not reached.
+    credit for the task (one per task, however many parts they reviewed). It
+    does not need a review: a Lead may verify a part the reviewers have not
+    reached. (The views refuse it on a closed task, like every change to one.)
 
     A no-op on a part already verified, so a double click writes nothing
     twice. Callers check that ``lead`` is a Lead, that the part is marked
@@ -1268,7 +1286,8 @@ def set_part_reviewers(
 
     Only the reviewers assigned to a part may review it, besides Leads
     (``Task.may_review_part``). They have to be reviewers on the task
-    already, or :class:`PartReviewersInvalid` is raised and nothing changes.
+    already, and not the part's own assignee (nobody reviews their own
+    part), or :class:`PartReviewersInvalid` is raised and nothing changes.
     Callers check that ``lead`` is a Lead and ``member`` is assigned
     (``views.TaskMemberReviewersView``).
 
@@ -1284,6 +1303,12 @@ def set_part_reviewers(
     if not wanted <= task_reviewers:
         raise PartReviewersInvalid(
             "Choose reviewers from the task's reviewers."
+        )
+    # Nobody reviews their own part, so nobody is assigned to.
+    if any(is_own_part(r, member) for r in reviewers):
+        raise PartReviewersInvalid(
+            f"{member.display_name} can't review their own part. Choose "
+            "other reviewers."
         )
     rows = AssigneeReviewer.objects.filter(task=task, member=member)
     current = set(rows.values_list("reviewer_id", flat=True))

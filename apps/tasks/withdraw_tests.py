@@ -21,6 +21,7 @@ from apps.tasks.services import (
     close_task,
     mark_own_done,
     mark_reviewed,
+    unverify_part,
     verify_part,
 )
 
@@ -62,26 +63,38 @@ def test_ticked_boxes_ask_before_unticking(client, pm_user, marked):
 
     row = html[html.index(f'data-assignee-row="{bob.pk}"') :]
     row = row[: row.index("</tr>")]
-    for kind in ("done", "review", "verify"):
-        assert f'data-confirm-withdraw="{kind}"' in row
-    # None of the three posts on click any more.
+    # Verified, the part is frozen: the Lead withdraws the verification
+    # (asking first); the Done and Reviewed boxes only say why they stay.
+    assert 'data-confirm-withdraw="verify"' in row
+    for kind in ("done", "review"):
+        assert f'data-confirm-withdraw="{kind}"' not in row
+    assert row.count("data-verified-locked") == 2
     assert "hx-post" not in row
     assert "data-withdraw-modal" in html
+
+    # The assignee's own Done asks before unticking.
+    client.force_login(bob.users.first())
+    row = _block(client, task)
+    row = row[row.index(f'data-assignee-row="{bob.pk}"') :]
+    assert 'data-confirm-withdraw="done"' in row[: row.index("</tr>")]
 
 
 @pytest.mark.django_db
 def test_undoing_done_names_what_goes_with_it(client, pm_user, marked):
+    """On a verified part, the assignee's untick is the one that undoes it
+    all: the dialog names the review and verification going with it."""
     _project, task, lead, bob, carol = marked
-    client.force_login(pm_user)
+    client.force_login(bob.users.first())
 
     prompt = _prompt(_block(client, task), bob, "done")
 
-    assert prompt["title"] == f"Mark {bob.display_name}'s part not done?"
+    assert prompt["title"] == "Mark your part not done?"
     assert prompt["confirm"] == "Mark not done"
     assert prompt["lines"][0] == f"The review by {carol.display_name} is cleared."
-    assert prompt["lines"][1].startswith("The verification by you is cleared, and the credit")
-    assert f"gave {bob.display_name} as Other comes off Contribution Tracking" in prompt["lines"][1]
-    assert "Their attachments stay." in prompt["lines"]
+    assert prompt["lines"][1].startswith(
+        f"The verification by {lead.display_name} is cleared, and the credit"
+    )
+    assert "gave you as Other comes off Contribution Tracking" in prompt["lines"][1]
 
 
 @pytest.mark.django_db
@@ -98,17 +111,21 @@ def test_the_assignee_hears_it_in_the_second_person(client, user, marked):
 
 @pytest.mark.django_db
 def test_withdrawing_a_review_or_verification(client, pm_user, other_user, marked):
-    _project, task, _lead, bob, carol = marked
+    _project, task, lead, bob, carol = marked
     client.force_login(pm_user)
     html = _block(client, task)
-
-    review = _prompt(html, bob, "review")
-    assert review["title"] == f"Withdraw {carol.display_name}'s review of {bob.display_name}'s part?"
-    assert "The Done mark and any verification stay" in review["lines"][-1]
 
     verify = _prompt(html, bob, "verify")
     assert verify["title"] == f"Withdraw the verification of {bob.display_name}'s contribution?"
     assert verify["lines"][0].startswith("The credit it gave")
+
+    # The review can be withdrawn once the verification is: before, the
+    # part is frozen.
+    unverify_part(task_log=task.task_logs.get(assigned_to=bob), actor=lead)
+    html = _block(client, task)
+    review = _prompt(html, bob, "review")
+    assert review["title"] == f"Withdraw {carol.display_name}'s review of {bob.display_name}'s part?"
+    assert "The Done mark and any verification stay" in review["lines"][-1]
 
     # The reviewer withdrawing their own review.
     client.force_login(other_user)
@@ -161,14 +178,23 @@ def test_locked_boxes_never_ask(client, pm_user, user):
 
 @pytest.mark.django_db
 def test_confirming_posts_what_the_untick_did(client, pm_user, marked):
-    """The dialog posts the same request as before; the endpoints are
-    unchanged."""
+    """The dialog posts the same request as before. On a verified part the
+    Lead's untick of someone's Done is refused; the assignee's undoes it
+    all."""
     _project, task, _lead, bob, _carol = marked
     client.force_login(pm_user)
 
-    response = client.post(
+    refused = client.post(
         reverse("tasks:member_done", kwargs={"pk": task.pk, "member_pk": bob.pk}),
         {"done": "0", "pane_mode": "1"},
+        HTTP_HX_REQUEST="true",
+    )
+    assert refused.status_code == 403
+
+    client.force_login(bob.users.first())
+    response = client.post(
+        reverse("tasks:undo", kwargs={"pk": task.pk}),
+        {"pane_mode": "1"},
         HTTP_HX_REQUEST="true",
     )
 

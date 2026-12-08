@@ -539,7 +539,7 @@ def test_no_reminders_on_a_completed_task(setup, client):
     response = _post(
         client, setup["task"], audience="assignees", members=[setup["members"]["dan"].pk]
     )
-    assert response.status_code == 400
+    assert response.status_code == 409  # a closed task takes no changes
     assert not Reminder.objects.exists()
 
 

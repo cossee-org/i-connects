@@ -391,7 +391,9 @@ def test_empty_type_or_clear_puts_the_member_back_on_the_tasks(client, pm_user, 
 
 
 @pytest.mark.django_db
-def test_lead_can_set_a_type_on_a_completed_task(client, pm_user, user):
+def test_no_type_is_set_on_a_closed_task(client, pm_user, user):
+    """Nothing on a closed task changes, a Lead's per-member type included:
+    the Lead re-opens it first."""
     _p, task, lead, [alice] = _setup(pm_user, user)
     _verify(task, alice, lead)
     close_task(task=task, closed_by=lead)
@@ -402,8 +404,8 @@ def test_lead_can_set_a_type_on_a_completed_task(client, pm_user, user):
         contribution_type=ContributionType.VALIDATION,
     )
 
-    assert response.status_code == 200
-    assert _type_of(user) == ContributionType.VALIDATION
+    assert response.status_code == 409
+    assert _type_of(user) != ContributionType.VALIDATION
 
 
 @pytest.mark.django_db

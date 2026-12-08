@@ -54,6 +54,15 @@ class Project(models.Model):
     # Communications pages are still reached from the project's Settings.
     show_communications_tab = models.BooleanField(default=False)
 
+    # The users who have starred this project as a favorite: it leads their
+    # Projects page (views.MyProjectListView). Each user's own choice --
+    # only members can set it (views.toggle_project_favorite).
+    favorited_by = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        related_name="favorite_projects",
+        blank=True,
+    )
+
     discord_webhook_url = models.URLField(
         max_length=500,
         blank=True,
@@ -357,3 +366,53 @@ class JoinRequest(models.Model):
 
     def __str__(self) -> str:
         return f"JoinRequest #{self.pk} ({self.user_id} → {self.project_id}, {self.status})"
+
+
+class SeenItem(models.Model):
+    """When a user last opened one of the things the Dashboard lists for
+    them: a task, a join request to a project they lead, or an invitation.
+
+    Recorded on opening. The Dashboard used it to mark rows "new" until
+    their user opened them; those marks are off for now, and the record is
+    kept so they can come back without losing the history.
+    """
+
+    class Kind(models.TextChoices):
+        TASK = "task", "Task"
+        JOIN_REQUEST = "join_request", "Join request"
+        INVITATION = "invitation", "Invitation"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="seen_items",
+    )
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    object_id = models.PositiveIntegerField()
+    seen_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "kind", "object_id"], name="uniq_seen_item_per_user"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} saw {self.kind} #{self.object_id} at {self.seen_at}"
+
+    @classmethod
+    def mark(cls, user, kind, object_ids):
+        """Record that ``user`` opened each of ``object_ids`` (one id or
+        several) of ``kind`` just now. Anonymous users leave no mark."""
+        from django.utils import timezone
+
+        if not getattr(user, "is_authenticated", False):
+            return
+        if isinstance(object_ids, int):
+            object_ids = [object_ids]
+        now = timezone.now()
+        for object_id in object_ids:
+            cls.objects.update_or_create(
+                user=user, kind=kind, object_id=object_id, defaults={"seen_at": now}
+            )

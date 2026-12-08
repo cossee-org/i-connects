@@ -6,18 +6,18 @@
 
   The same rules as before: only a part marked done can be reviewed, by one
   of the task's reviewers or a Lead (``s.can_review``); a review can be
-  withdrawn by whoever gave it or a Lead (``s.can_unreview``). Everyone else
-  sees it read-only.
+  withdrawn by whoever gave it or a Lead (``s.can_unreview``) -- but never on
+  one's own part, a Lead's included: unticking one's own Done undoes it
+  instead, with the verification (``s.unreview_blocked`` says so on a
+  click). Everyone else sees it read-only.
 
-  Open whether or not the task is marked completed, with one exception: a
-  review given before the task was completed is locked (``s.review_locked``).
-  Its box stays ticked and clickable but never toggles; a click shows the
-  card's locked notice instead — see task_done_tick.html. A review given
-  after completion can still be withdrawn.
+  A verified part is frozen too (``s.verified``): no review is given or
+  withdrawn on it until a Lead withdraws the verification, or its assignee
+  unticks Done.
 
-  Likewise, a part marked done before the task was completed and left
-  unreviewed takes no review any more (``s.review_closed``): its box is
-  locked, unticked. Only parts marked after completion can be reviewed.
+  Frozen while the task is closed (``marks_locked``): the box stays as it
+  was and clickable, but never toggles; a click shows the card's locked
+  notice instead — see task_done_tick.html. A Lead re-opens the task first.
 
   A part waiting on a review the viewer may not give — a Lead assigned it to
   other reviewers, or the viewer is not a reviewer on the task — keeps a
@@ -26,20 +26,28 @@
   (task_status_block.html). A tick the endpoint refuses all the same says
   its refusal there too.
 {% endcomment %}
-{% if s.review_locked %}
-  <input type="checkbox" class="completion-tick completion-tick-review" checked
+{% if marks_locked %}
+  <input type="checkbox" class="completion-tick completion-tick-review"{% if s.reviewed %} checked{% endif %}
          aria-disabled="true" data-locked
          aria-describedby="task-locked-notice"
-         aria-label="{{ s.member.display_name }}: reviewed (locked)"
-         title="Locked: reviewed before the task was closed"
+         aria-label="{{ s.member.display_name }}: {% if s.reviewed %}reviewed{% else %}not reviewed{% endif %} (locked)"
+         title="Locked: the task is closed"
          @click.prevent="showLocked()">
-{% elif s.review_closed %}
-  <input type="checkbox" class="completion-tick completion-tick-review"
-         aria-disabled="true" data-locked
-         aria-describedby="task-locked-notice"
-         aria-label="{{ s.member.display_name }}: not reviewed (locked)"
-         title="Locked: marked done before the task was closed"
-         @click.prevent="showLocked()">
+{% elif s.verified %}
+  {# A verified part is frozen: its review neither given nor withdrawn.    #}
+  {# For those who would act on it, a click says why (s.verified_blocked). #}
+  {% if s.verified_blocked %}
+    <input type="checkbox" class="completion-tick completion-tick-review"{% if s.reviewed %} checked{% endif %}
+           aria-disabled="true" data-review-not-allowed data-verified-locked
+           data-message="{{ s.verified_blocked }}"
+           aria-describedby="task-review-notice-{{ task.pk }}"
+           aria-label="{{ s.member.display_name }}: {% if s.reviewed %}reviewed{% else %}not reviewed{% endif %} (verified, locked)"
+           title="{{ s.verified_blocked }}"
+           @click.prevent="$dispatch('review-not-allowed', $el.dataset.message)">
+  {% else %}
+    <input type="checkbox" class="completion-tick completion-tick-review" disabled{% if s.reviewed %} checked{% endif %}
+           aria-label="{{ s.member.display_name }}: {% if s.reviewed %}reviewed{% else %}not reviewed{% endif %}">
+  {% endif %}
 {% elif s.reviewed %}
   {% if s.can_unreview %}
     {# Unticking asks first (task_withdraw_confirm_modal.html), saying what it undoes. #}
@@ -50,6 +58,16 @@
            data-confirm-withdraw="review"
            aria-label="Mark {% if s.is_viewer %}your{% else %}{{ s.member.display_name }}'s{% endif %} part not reviewed"
            title="Untick to undo">
+  {% elif s.unreview_blocked %}
+    {# The review of the viewer's own part: a click only says why it stays #}
+    {# (s.unreview_blocked) -- unticking their Done is what undoes it.      #}
+    <input type="checkbox" class="completion-tick completion-tick-review" checked
+           aria-disabled="true" data-review-not-allowed
+           data-message="{{ s.unreview_blocked }}"
+           aria-describedby="task-review-notice-{{ task.pk }}"
+           aria-label="Your part: reviewed (you can't withdraw it)"
+           title="{{ s.unreview_blocked }}"
+           @click.prevent="$dispatch('review-not-allowed', $el.dataset.message)">
   {% else %}
     <input type="checkbox" class="completion-tick completion-tick-review" disabled checked
            aria-label="{{ s.member.display_name }}: reviewed">

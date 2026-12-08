@@ -432,14 +432,16 @@ def test_the_endpoint_refuses_a_task_without_review(client, setup):
 
 
 @pytest.mark.django_db
-def test_the_endpoint_is_open_on_a_completed_task(client, setup):
+def test_the_endpoint_is_closed_on_a_closed_task(client, setup):
+    """Nothing on a closed task changes, its parts' reviewers included."""
     m = setup["members"]
     Task.objects.filter(pk=setup["task"].pk).update(
         status=TaskStatus.COMPLETED, closed_at=timezone.now()
     )
     client.force_login(setup["lead_user"])
     response = _set(client, setup, member=m["bob"].pk, reviewers=[m["rita"].pk])
-    assert response.status_code == 200
+    assert response.status_code == 409
+    assert not setup["task"].part_reviewer_ids(m["bob"])
 
 
 # ---------------------------------------------------------------------------

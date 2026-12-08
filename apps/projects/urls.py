@@ -18,6 +18,11 @@ urlpatterns = [
     path("projects/<int:pk>/", views.ProjectDetailView.as_view(), name="detail"),
     path("projects/<int:pk>/edit/", views.ProjectUpdateView.as_view(), name="update"),
     path(
+        "projects/<int:pk>/favorite/",
+        views.toggle_project_favorite,
+        name="toggle_favorite",
+    ),
+    path(
         "projects/<int:pk>/delete/",
         views.ProjectDeleteView.as_view(),
         name="delete",

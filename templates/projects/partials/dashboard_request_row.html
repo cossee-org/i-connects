@@ -1,0 +1,99 @@
+{% comment %}
+One request row of the dashboard's "Active tasks and requests" list,
+given ``item``: {"kind": "join_request" | "invitation", "obj": ...} -- a
+join request to a project the user leads, or an invitation addressed to
+them. dashboard.html interleaves these with the task rows
+(dashboard_task_row.html) by date.
+
+The row is one link to where the request is answered -- for a join
+request, the project's Join requests page (Contributors > Join requests)
+with this request brought to the top, where its Review button opens the
+approve / decline dialog; for an invitation, the project's own page, where
+the invitation sits above the project's About and Contributors with its
+Accept and Decline (invitation_banner.html) --
+as a task row is one link to its task. Its sentence names who asked
+("... requested to join your project." / "... invited you to join a
+project."), and the project's name sits under it, as a task card's does;
+together they are the link's accessible name.
+
+Rows share their shape with the task rows so the two read as one list:
+line one at text-sm with the name in semibold navy and a pill cluster at
+the top right, then the project in text-xs grey, then a text-xs meta line
+with the date behind a clock. Keep the two partials in step.
+{% endcomment %}
+<li>
+  {% if item.kind == 'join_request' %}
+    {% with jr=item.obj %}
+      <a href="{% url 'projects:join_requests' pk=jr.project.pk %}?request={{ jr.pk }}"
+         class="brand-card px-3 py-2 hover:shadow-md transition flex items-start gap-3">
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <p class="flex items-center gap-2 min-w-0 text-sm leading-snug">
+            <span class="truncate min-w-0">
+              <span class="font-semibold text-brand-navy">{{ jr.user.name|default:jr.user.email }}</span>
+              <span class="text-brand-text/70">requested to join your project.</span>
+            </span>
+          </p>
+          <p class="text-xs text-brand-text/75 truncate">{{ jr.project.name }}</p>
+
+          <div class="flex items-center gap-2 text-xs text-brand-text/75 min-w-0">
+            <span class="inline-flex items-center gap-1 shrink-0">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                   stroke-width="1.8" stroke="currentColor" class="w-3 h-3 shrink-0" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m5-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+              </svg>
+              {{ jr.created_at|date:"M j" }}
+            </span>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 mt-0.5">
+          {% include "_components/request_type_pill.html" with kind="join_request" %}
+          {% comment %}
+          Only the Lead pill. "Member" is what almost every request asks
+          for, so the pill was on nearly every row without telling the
+          reader anything; asking to lead a project is the exception
+          worth flagging before they open it.
+          {% endcomment %}
+          {% if jr.requested_privilege == 'PROJECT_MANAGER' %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 bg-brand-coral/10 text-brand-coral">
+              {{ jr.get_requested_privilege_display }}
+            </span>
+          {% endif %}
+        </div>
+      </a>
+    {% endwith %}
+  {% else %}
+    {% with inv=item.obj %}
+      <a href="{% url 'projects:detail' pk=inv.project_id %}"
+         class="brand-card px-3 py-2 hover:shadow-md transition flex items-start gap-3">
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <p class="flex items-center gap-2 min-w-0 text-sm leading-snug">
+            <span class="truncate min-w-0">
+              <span class="font-semibold text-brand-navy">{{ inv.added_by }}</span>
+              <span class="text-brand-text/70">invited you to join a project.</span>
+            </span>
+          </p>
+          <p class="text-xs text-brand-text/75 truncate">{{ inv.project.name }}</p>
+
+          <div class="flex items-center gap-2 text-xs text-brand-text/75 min-w-0">
+            <span class="inline-flex items-center gap-1 shrink-0">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                   stroke-width="1.8" stroke="currentColor" class="w-3 h-3 shrink-0" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m5-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+              </svg>
+              {{ inv.created_at|date:"M j" }}
+            </span>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 mt-0.5">
+          {% include "_components/request_type_pill.html" with kind="invitation" %}
+          {# Only the Lead pill, as on join requests above. #}
+          {% if inv.privilege == 'PROJECT_MANAGER' %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 bg-brand-coral/10 text-brand-coral">
+              {{ inv.get_privilege_display }}
+            </span>
+          {% endif %}
+        </div>
+      </a>
+    {% endwith %}
+  {% endif %}
+</li>

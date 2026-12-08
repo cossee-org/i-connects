@@ -130,6 +130,15 @@ class TaskQuerySet(models.QuerySet):
         The All tasks page and the dashboard read their To review / To
         verify marks off these, so the two agree.
         """
+        to_review, to_verify = self._parts_waiting_on(user)
+        return self.annotate(
+            has_to_review=Exists(to_review), has_to_verify=Exists(to_verify)
+        )
+
+    def _parts_waiting_on(self, user):
+        """The TaskLogs behind :meth:`with_waiting_on`, as ``(to_review,
+        to_verify)``: the task's parts (``OuterRef("pk")``) waiting on
+        ``user``'s review, and on their verification."""
         from apps.projects.models import ProjectMember
 
         newer_log = TaskLog.objects.filter(
@@ -151,7 +160,12 @@ class TaskQuerySet(models.QuerySet):
         )
         to_review = done_parts.filter(
             reviewed_at__isnull=True,
+            # A verified part is frozen: it takes no review.
+            verified_at__isnull=True,
             task__reviewers__users=user,
+        ).exclude(
+            # Nobody reviews their own part (``Task.may_review_part``).
+            assigned_to__users=user,
         ).filter(
             ~Exists(part_rows) | Exists(part_rows.filter(reviewer__users=user))
         ).filter(
@@ -170,16 +184,147 @@ class TaskQuerySet(models.QuerySet):
             task__project__privileges__user=user,
             task__project__privileges__privilege=MemberPrivileges.PROJECT_MANAGER,
         ).filter(Q(reviewed_at__isnull=False) | ~Exists(task_has_reviewers))
-        return self.annotate(
-            has_to_review=Exists(to_review), has_to_verify=Exists(to_verify)
+        return to_review, to_verify
+
+    def with_action_at(self, user):
+        """Annotate ``action_at``: when the task last came to need ``user`` --
+        the latest moment one of the things waiting on them arrived:
+
+        - to do: they were put on it (their newest part, ``created_at``);
+        - to review: a part waiting on their review was marked done;
+        - to verify: a part waiting on their verification was marked done,
+          or reviewed where the task takes review;
+        - to close: the last part was verified.
+
+        Never earlier than the task's own creation. Reads the ``has_to_do``,
+        ``has_to_review``, ``has_to_verify`` and ``has_to_close`` annotations
+        (:meth:`with_waiting_on`, :meth:`with_to_close`, :attr:`TO_DO`), so
+        only what is waiting on the user now counts. The dashboard's
+        "Newest first" and its "new" marks read this.
+        """
+        from django.db.models import Case, DateTimeField, When
+        from django.db.models.functions import Coalesce, Greatest
+
+        from apps.projects.models import ProjectMember
+
+        def latest(logs, at):
+            return Subquery(
+                logs.annotate(_at=at).order_by("-_at").values("_at")[:1],
+                output_field=DateTimeField(),
+            )
+
+        to_review, to_verify = self._parts_waiting_on(user)
+        done_at = Coalesce(F("completed_at"), F("created_at"))
+        own_part = TaskLog.objects.filter(
+            task=OuterRef("pk"),
+            assigned_to__in=ProjectMember.objects.filter(users=user),
         )
+        moments = {
+            "has_to_do": latest(own_part, F("created_at")),
+            "has_to_review": latest(to_review, done_at),
+            "has_to_verify": latest(
+                to_verify,
+                Greatest(done_at, Coalesce(F("reviewed_at"), F("created_at"))),
+            ),
+            "has_to_close": latest(
+                TaskLog.objects.filter(task=OuterRef("pk"), verified_at__isnull=False),
+                F("verified_at"),
+            ),
+        }
+        # Greatest is NULL on SQLite if any argument is: every term falls
+        # back to the task's creation.
+        return self.annotate(
+            action_at=Greatest(
+                F("created_at"),
+                *(
+                    Case(
+                        When(**{flag: True}, then=Coalesce(moment, F("created_at"))),
+                        default=F("created_at"),
+                        output_field=DateTimeField(),
+                    )
+                    for flag, moment in moments.items()
+                ),
+            )
+        )
+
+    def with_to_close(self, user):
+        """Annotate ``has_to_close``: the task is open, ``user`` is a Lead of
+        its project, and every step is taken on every part -- the In
+        progress 100% of :attr:`Task.progress`, "waiting for a Lead to close
+        the task".
+
+        That is: the task has at least one assignee, and each assignee's
+        current part (their newest TaskLog) is marked done and verified. A
+        verified part is frozen, so it waits on no review (``Task.progress``).
+        Counted in SQL rather than off ``Task.progress`` so a list can
+        filter and count on it. The dashboard reads its To Close mark off
+        this.
+        """
+        from django.db.models import BooleanField, Case, Value, When
+
+        from apps.projects.models import ProjectMember, ProjectPrivilege
+
+        newer_log = TaskLog.objects.filter(
+            task=OuterRef("task"), assigned_to=OuterRef("assigned_to")
+        ).filter(
+            Q(created_at__gt=OuterRef("created_at"))
+            | Q(created_at=OuterRef("created_at"), pk__gt=OuterRef("pk"))
+        )
+        # A finished part: the assignee's current log, done and verified.
+        # Verifying freezes a part, so a verified part waits on no review
+        # even on a task under review (``Task.progress``). Two levels down
+        # from the task: task -> assignee -> their log.
+        finished_part = (
+            TaskLog.objects.filter(
+                task=OuterRef(OuterRef("pk")),
+                assigned_to=OuterRef("pk"),
+                status=TaskStatus.COMPLETED,
+                verified_at__isnull=False,
+            )
+            .filter(~Exists(newer_log))
+        )
+        assignees = ProjectMember.objects.filter(assigned_tasks=OuterRef("pk"))
+        unfinished_assignees = assignees.filter(~Exists(finished_part))
+        is_lead = ProjectPrivilege.objects.filter(
+            project=OuterRef("project"),
+            user=user,
+            privilege=MemberPrivileges.PROJECT_MANAGER,
+        )
+        return self.annotate(
+            has_to_close=Case(
+                When(
+                    Q(status=TaskStatus.NOT_COMPLETED)
+                    & Exists(is_lead)
+                    & Exists(assignees)
+                    & ~Exists(unfinished_assignees),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        )
+
+    #: The user's own part waits on them: assigned, and their part not yet
+    #: marked done. NULL-safe: with no TaskLog yet for the user,
+    #: user_log_status is NULL, and ``~Q(user_log_status=COMPLETED)`` alone
+    #: would drop the task (NOT (NULL = x) is not true in SQL). Reads the
+    #: ``is_assigned`` / ``user_log_status`` annotations; :meth:`on_my_list`
+    #: turns it into ``has_to_do``, and the dashboard reads it the same way.
+    TO_DO = Q(is_assigned=True) & (
+        Q(user_log_status__isnull=True) | ~Q(user_log_status=TaskStatus.COMPLETED)
+    )
 
     def on_my_list(self, user):
         """The tasks the Tasks page's All tab holds for ``user``: those
-        assigned to them, and those with a submission waiting on their review
-        or verification (:meth:`with_waiting_on`). Annotates
-        ``user_log_status`` (the user's own part's newest status) and
-        ``is_assigned`` besides. Every status: narrow with ``status=``."""
+        assigned to them, those with a submission waiting on their review or
+        verification (:meth:`with_waiting_on`), and those waiting on them to
+        close (:meth:`with_to_close`). Annotates ``user_log_status`` (the
+        user's own part's newest status), ``is_assigned`` and ``has_to_do``
+        (:attr:`TO_DO`) besides, so every task carries the four marks its
+        card and the page's tabs read. Every status: narrow with
+        ``status=``."""
+        from django.db.models import BooleanField, Case, Value, When
+
         from apps.projects.models import ProjectMember
 
         user_member_qs = ProjectMember.objects.filter(users=user)
@@ -190,25 +335,39 @@ class TaskQuerySet(models.QuerySet):
         )
         return (
             self.with_waiting_on(user)
+            .with_to_close(user)
             .annotate(
                 user_log_status=latest_log_status,
                 is_assigned=Exists(user_member_qs.filter(assigned_tasks=OuterRef("pk"))),
             )
+            .annotate(
+                has_to_do=Case(
+                    When(self.TO_DO, then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+            )
             .filter(
-                Q(is_assigned=True) | Q(has_to_review=True) | Q(has_to_verify=True)
+                Q(is_assigned=True)
+                | Q(has_to_review=True)
+                | Q(has_to_verify=True)
+                | Q(has_to_close=True)
             )
         )
 
     #: Each tab of the Tasks page but All, as a condition on
-    #: :meth:`on_my_list`'s annotations. Assigned holds only parts the user
-    #: has still to mark done — NULL-safe: with no TaskLog yet for the user,
-    #: user_log_status is NULL, and ``~Q(user_log_status=COMPLETED)`` alone
-    #: would drop the task (NOT (NULL = x) is not true in SQL).
+    #: :meth:`on_my_list`'s annotations. Every task on the list is under at
+    #: least one of the first four or else under Waiting: one
+    #: assigned to the user whose part they have marked done, with nothing
+    #: else waiting on them -- so every task the page holds has a tab.
     MY_LIST_TABS = {
-        "assigned": Q(is_assigned=True)
-        & (Q(user_log_status__isnull=True) | ~Q(user_log_status=TaskStatus.COMPLETED)),
+        "todo": Q(has_to_do=True),
         "review": Q(has_to_review=True),
         "verify": Q(has_to_verify=True),
+        "close": Q(has_to_close=True),
+        "waiting": Q(
+            has_to_do=False, has_to_review=False, has_to_verify=False, has_to_close=False
+        ),
     }
 
     def my_list_counts(self, user):
@@ -670,6 +829,9 @@ class Task(models.Model):
         under review (:attr:`needs_review`) reviewed, and verified by a Lead,
         so each part is two steps, or three. Only a part still marked done
         counts its review and verification, as undoing the mark clears them.
+        A verified part counts its review step as taken even with no review:
+        verifying freezes the part, so it takes no review after
+        (``views._task_status_context``) and nothing is left to wait on.
         A task the Lead has closed is
         Closed whatever the figure; an open one is In progress once any step
         is taken, and Open before that or while nobody is assigned.
@@ -681,7 +843,7 @@ class Task(models.Model):
         current = self._current_logs_by_member()
         assignees = list(self.assigned_members.all())
         counts_review = self.needs_review
-        done = reviewed = verified = 0
+        done = reviewed = verified = review_steps = 0
         for member in assignees:
             log = current.get(member.id)
             if log is None or log.status != TaskStatus.COMPLETED:
@@ -691,8 +853,10 @@ class Task(models.Model):
                 reviewed += 1
             if log.is_verified:
                 verified += 1
+            if log.is_reviewed or log.is_verified:
+                review_steps += 1
         total = len(assignees) * (3 if counts_review else 2)
-        taken = done + (reviewed if counts_review else 0) + verified
+        taken = done + (review_steps if counts_review else 0) + verified
         # Floored, so 100% means every step is taken, but never down to 0%
         # once one is.
         percent = max(1, taken * 100 // total) if taken else 0
@@ -764,7 +928,9 @@ class Task(models.Model):
     def may_review_part(self, member, assignee, *, is_lead: bool = False) -> bool:
         """True when ``member`` may review ``assignee``'s part of this task.
 
-        Nobody reviews on a task that asks for no review. Otherwise a Lead
+        Nobody reviews on a task that asks for no review, and nobody reviews
+        their own part -- not even a Lead: a submission is reviewed by
+        someone other than the person who made it. Otherwise a Lead
         (``is_lead``) reviews any part; a reviewer reviews a part a Lead
         assigned them to, and any part a Lead assigned nobody to. A reviewer
         the Lead did not assign to a part cannot review it.
@@ -775,6 +941,8 @@ class Task(models.Model):
         """
         if not self.needs_review:
             return False
+        if is_own_part(member, assignee):
+            return False
         if is_lead:
             return True
         if not self.is_reviewer(member):
@@ -782,6 +950,27 @@ class Task(models.Model):
         assigned = self.part_reviewer_ids(assignee)
         return not assigned or member.pk in assigned
 
+
+
+def is_own_part(member, assignee) -> bool:
+    """True when ``assignee``'s part is ``member``'s own: the same
+    membership, or a team membership one of ``member``'s people is in (a
+    team's part is each of its people's own). Either may be a
+    ``ProjectMember`` or its id; None is never anyone's."""
+    member_id = getattr(member, "pk", member)
+    assignee_id = getattr(assignee, "pk", assignee)
+    if member_id is None or assignee_id is None:
+        return False
+    if member_id == assignee_id:
+        return True
+    from django.contrib.auth import get_user_model
+
+    return (
+        get_user_model()
+        .objects.filter(project_memberships=member_id)
+        .filter(project_memberships=assignee_id)
+        .exists()
+    )
 
 class TaskLog(models.Model):
     """Audit trail of task assignment and completion events."""

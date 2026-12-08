@@ -5,11 +5,9 @@
 <div hx-vals='{"surface": "pane"}'>
 
   {# ── Header ── #}
+  {# Open full page on the left; Edit, the ⋯ menu and Close pane on the right. #}
+  {# The Lead's Close Task / Re-open Task is in the Next step box below; an assignee marks their own part from the Completion table. #}
   <div class="sticky top-0 z-10 bg-white flex flex-wrap items-center justify-between px-4 py-3 border-b border-brand-light/60 gap-2">
-    {# The Lead's task-level toggle on the left; an assignee marks their own part from the Completion table. #}
-    <div class="flex items-center gap-1 min-w-0">
-      {% include "tasks/partials/task_completion_button.html" with task=task is_project_manager=is_project_manager %}
-    </div>
     <div class="flex items-center gap-1 shrink-0">
       <a href="{{ full_page_url }}"
          class="btn btn-ghost btn-xs gap-1 shrink-0"
@@ -21,6 +19,8 @@
         </svg>
         Open
       </a>
+    </div>
+    <div class="flex items-center gap-1 shrink-0">
       {% include "tasks/partials/task_lead_actions.html" with task=task project=project is_project_manager=is_project_manager %}
       <button type="button"
               class="btn btn-ghost btn-xs btn-circle"
@@ -46,6 +46,9 @@
     still carries them.
   {% endcomment %}
   <div class="px-4 pt-4 pb-12 space-y-3 bg-brand-lighter/40 min-h-full [&_.brand-card]:shadow-none">
+
+    {# ── Next step: what waits on the viewer, with a Lead's Close Task / Re-open Task ── #}
+    {% include "tasks/partials/task_next_step.html" with task=task is_project_manager=is_project_manager next_step=status_block.next_step layout="pane" %}
 
     {# ── The task: name, state, details, description ── #}
     {% include "tasks/partials/task_overview_card.html" with task=task %}
@@ -81,8 +84,9 @@
         </h3>
 
         {% comment %}
-          The box is for the task's participants: its creator, assignees and
-          reviewers. Everyone else in the project reads the thread, with no
+          The box is for the task's participants: its creator, assignees,
+          reviewers and the project's Leads -- open or closed, as commenting is
+          the one thing a closed task still takes. Everyone else in the project reads the thread, with no
           box and no send button above it.
         {% endcomment %}
         {% if can_comment %}
@@ -96,7 +100,10 @@
             {% for comment in task.comments.all|slice:":3" %}
               {% include "comments/comment_item.html" with comment=comment task=task project_member=project_member is_project_manager=is_project_manager %}
             {% empty %}
-              <p class="text-sm text-brand-text/50">No comments yet.</p>
+              {# Shown only while it is alone in the thread: a comment posted #}
+              {# here lands beside it (afterbegin) and hides it, and deleting #}
+              {# the last one brings it back.                                  #}
+              <p class="hidden only:block text-sm text-brand-text/50" data-no-comments>No comments yet.</p>
             {% endfor %}
           </div>
 

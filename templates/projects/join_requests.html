@@ -29,6 +29,11 @@
         direction. Requested as puts Leads first; Submitted sorts by time; an
         empty message sorts last either way. Ties keep the server's order,
         oldest first, which is also the order before any header is clicked.
+
+        Opened from a join request on the dashboard (?request=<pk>), the
+        server puts that request first and it is lightly shaded, so the Lead
+        sees at once which one they clicked; its Review button opens the
+        same dialog as every other row's.
       {% endcomment %}
       <table class="table" x-data="sortableRows()">
         <thead class="bg-brand-lighter text-brand-navy">
@@ -42,7 +47,8 @@
         </thead>
         <tbody x-ref="rows">
           {% for jr in join_requests %}
-            <tr class="hover:bg-brand-lighter/40 align-top"
+            <tr class="{% if jr.pk == focused_join_request_pk %}bg-brand-lighter/70{% else %}hover:bg-brand-lighter/40{% endif %} align-top"
+                {% if jr.pk == focused_join_request_pk %}data-focused-request{% endif %}
                 data-order="{{ forloop.counter0 }}"
                 data-sort-user="{{ jr.user.name|default:jr.user.email|lower }}"
                 data-sort-privilege="{% if jr.requested_privilege == 'PROJECT_MANAGER' %}0{% else %}1{% endif %}"

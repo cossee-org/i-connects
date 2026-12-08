@@ -20,10 +20,11 @@
 {% endblock %}
 
 {% block content %}
-  {# The way back, above the task. #}
+  {# The way back on the left; the task's Edit and ⋯ menu on the right, on the same line. #}
   <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
     <a href="{{ back_url }}"
        class="btn btn-sm btn-ghost text-brand-navy">&larr; {{ back_label }}</a>
+    {% include "tasks/partials/task_lead_actions.html" with task=task project=project is_project_manager=is_project_manager size="sm" %}
   </div>
 
   {% comment %}
@@ -37,20 +38,15 @@
     Closed by row, the days-left hint) come back in the card's shape here
     too. Milestone and GitHub are not shown, as in the pane.
   {% endcomment %}
-  <div class="space-y-3 [&_.brand-card]:shadow-none" hx-vals='{"surface": "pane"}'>
+  <div class="space-y-3 [&_.brand-card]:shadow-none" hx-vals='{"surface": "pane", "page": "task"}'>
 
     {% comment %}
-      The pane's top bar: the Lead's task-level toggle on the left, Edit and
-      the ⋯ menu on the right. The toggle lives outside #task-status-block, so
-      the block's swap refreshes it out of band. An assignee marks their own
-      part from their row's Done box in the Completion table.
+      Next step: what is waiting on the viewer, or what the task waits on,
+      with a Lead's Close Task / Re-open Task on the right. (Edit and the
+      ⋯ menu are on the way back's line, above.) page=task (hx-vals above)
+      tells the Completion block's swaps to send it back out of band.
     {% endcomment %}
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-1 min-w-0">
-        {% include "tasks/partials/task_completion_button.html" with task=task is_project_manager=is_project_manager %}
-      </div>
-      {% include "tasks/partials/task_lead_actions.html" with task=task project=project is_project_manager=is_project_manager %}
-    </div>
+    {% include "tasks/partials/task_next_step.html" with task=task is_project_manager=is_project_manager next_step=status_block.next_step %}
 
     {% include "tasks/partials/task_overview_card.html" with task=task title_class="text-2xl" %}
 
@@ -80,8 +76,9 @@
         </h3>
 
         {% comment %}
-          The box is for the task's participants: its creator, assignees and
-          reviewers. Everyone else in the project reads the thread, with no
+          The box is for the task's participants: its creator, assignees,
+          reviewers and the project's Leads -- open or closed, as commenting is
+          the one thing a closed task still takes. Everyone else in the project reads the thread, with no
           box and no send button above it.
         {% endcomment %}
         {% if can_comment %}
@@ -93,7 +90,10 @@
             {% for comment in task.comments.all|slice:":3" %}
               {% include "comments/comment_item.html" with comment=comment task=task project_member=project_member is_project_manager=is_project_manager %}
             {% empty %}
-              <p class="text-sm text-brand-text/50">No comments yet.</p>
+              {# Shown only while it is alone in the thread: a comment posted #}
+              {# here lands beside it (afterbegin) and hides it, and deleting #}
+              {# the last one brings it back.                                  #}
+              <p class="hidden only:block text-sm text-brand-text/50" data-no-comments>No comments yet.</p>
             {% endfor %}
           </div>
 

@@ -178,7 +178,7 @@ def test_deadline_refused_on_a_completed_task(client, pm_user, other_user):
         deadline=_local_input(timezone.now() + timedelta(days=3)),
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 409  # a closed task takes no changes
     assert not AssigneeDeadline.objects.exists()
 
 
@@ -400,7 +400,7 @@ def test_dashboard_overdue_follows_the_users_own_deadline(client, pm_user, user,
     response = client.get(dashboard, {"type": "overdue"})
     assert response.context["active_tasks_match_count"] == 0
     content = client.get(dashboard).content.decode()
-    assert "(yours)" in content
+    assert "(your deadline)" in content
 
     client.force_login(user)
     response = client.get(dashboard, {"type": "overdue"})

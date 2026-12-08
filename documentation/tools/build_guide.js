@@ -247,7 +247,7 @@ const ch2 = [
     "Enter the email address and password you signed up with, then click `Sign in`.",
   ]),
   ...figure("02_signin_filled", "The sign-in page."),
-  p("You arrive at your **Dashboard**. Its three counters show how many projects you belong to, how many tasks are waiting on you and how many requests (invitations and join requests) need an answer. Below them, `Active tasks and requests` lists everything that needs your attention; a brand-new account has nothing there yet."),
+  p("You arrive at your **Dashboard**. Its three counters show how many projects you belong to, how many tasks are waiting on you and how many requests (invitations and join requests) need an answer. Below them, `Active tasks and requests` lists everything that needs your attention in one list, by date: the tasks waiting on you, each marked `To Do`, `To Review`, `To Verify` or `To Close`, and the requests that need an answer. `Show all` under the list shows the rest of it right there. A brand-new account has nothing there yet."),
   ...figure("02_signin_dashboard", "The Dashboard of a new account. The sidebar on the left leads to every part of i-CONNECTS."),
   p("The sidebar is always available once you are signed in:"),
   ...bullets([
@@ -317,7 +317,7 @@ const ch5 = [
   p("When someone invites you to a project, you hear about it in two places: by email, and on your i-CONNECTS Dashboard."),
   ...figure("05_invite_email", "The invitation email. The link opens the invitation in i-CONNECTS."),
   ...steps([
-    "Click the link in the email, or sign in and find the invitation under `Active tasks and requests` on your Dashboard (also under `Requests` in the sidebar). Click `Review`.",
+    "Click the link in the email, or sign in and find the invitation under `Active tasks and requests` on your Dashboard (also under `Requests` in the sidebar). Click it to open it. From the Dashboard it opens the project's own page, with the invitation at the top and the project's About and Contributors under it.",
   ]),
   ...figure("05_dashboard_invite", "An invitation waiting on the invitee's Dashboard."),
   ...steps([

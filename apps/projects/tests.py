@@ -657,6 +657,30 @@ def test_request_to_join_post_creates_request(client, user, other_user):
 
 
 @pytest.mark.django_db
+def test_request_to_join_htmx_shows_its_message_at_once(client, user, other_user):
+    """Sent from the modal (HTMX), the confirmation shows with the pending
+    panel -- swapped out of band into #flash-messages -- rather than on
+    whatever page comes next."""
+    project = _make_project(user)
+    client.force_login(other_user)
+    response = client.post(
+        reverse("projects:request_to_join", kwargs={"pk": project.pk}),
+        {"requested_privilege": MemberPrivileges.CONTRIBUTOR, "message": "Hi"},
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert 'id="project-join-request"' in content
+    oob = content[content.index('<div id="flash-messages" hx-swap-oob="innerHTML">'):]
+    assert "was sent to the project leads" in oob
+    assert 'x-data="flash(5000)"' in oob
+
+    # Shown once: the next page does not repeat it.
+    page = client.get(reverse("projects:dashboard")).content.decode()
+    assert "was sent to the project leads" not in page
+
+
+@pytest.mark.django_db
 def test_request_to_join_redirects_when_already_member(client, user):
     project = _make_project(user)
     client.force_login(user)
@@ -715,6 +739,30 @@ def test_pm_can_approve_via_view(client, user, other_user):
     assert ProjectPrivilege.objects.filter(
         project=project, user=other_user
     ).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("view", "text"),
+    [("approve_join_request", "Join request approved."),
+     ("decline_join_request", "Join request declined.")],
+)
+def test_review_modal_messages_wait_for_its_reload(client, user, other_user, view, text):
+    """The review modal reloads the page when Approve/Decline succeeds, so
+    their message is left for that page rather than swapped in and lost."""
+    project = _make_project(user)
+    jr = create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    client.force_login(user)
+    response = client.post(
+        reverse(f"projects:{view}", kwargs={"pk": project.pk, "join_request_pk": jr.pk}),
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 200
+    assert "flash-messages" not in response.content.decode()
+    page = client.get(reverse("projects:detail", kwargs={"pk": project.pk}))
+    assert text in page.content.decode()
 
 
 @pytest.mark.django_db
@@ -1058,15 +1106,15 @@ def _task(project, member, name, **kwargs):
 def _active_task_rows(content):
     """The dashboard's active-task list, sliced out of the rendered page so
     an assertion about a row cannot be satisfied by the surrounding chrome."""
-    start = content.index('<ul aria-label="Active tasks"')
+    start = content.index('<ul aria-label="Active tasks and requests"')
     return content[start : content.index("</ul>", start)]
 
 
 @pytest.mark.django_db
-def test_dashboard_active_task_list_orders_by_deadline_and_caps(client, user):
-    """The list is ordered by deadline (undated last either way) and shows
-    at most ACTIVE_TASK_LIMIT rows, with a link out to the full Tasks
-    page."""
+def test_dashboard_list_holds_every_row_and_collapses(client, user):
+    """Every row is on the page, newest first, those past the first
+    ITEM_LIMIT hidden until "Show all" shows them in the browser -- no
+    request, and not a link out to the Tasks page."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1080,7 +1128,7 @@ def test_dashboard_active_task_list_orders_by_deadline_and_caps(client, user):
     member = ProjectMember.objects.filter(project=project, users=user).first()
     now = timezone.now()
 
-    overflow = DashboardView.ACTIVE_TASK_LIMIT + 1
+    overflow = DashboardView.ITEM_LIMIT + 1
     for i in range(overflow):
         task = _task(project, member, f"Dated task {i}", deadline=now + timedelta(days=i + 1))
         task.assigned_members.add(member)
@@ -1088,29 +1136,30 @@ def test_dashboard_active_task_list_orders_by_deadline_and_caps(client, user):
     undated.assigned_members.add(member)
 
     client.force_login(user)
-    response = client.get(reverse("projects:dashboard"), {"sort": "oldest"})
+    response = client.get(reverse("projects:dashboard"))
     content = response.content.decode()
 
     assert response.status_code == 200
     assert 'id="dashboard-open-work-heading"' in content
-    # Oldest first, capped: the earliest deadlines are shown...
-    for i in range(DashboardView.ACTIVE_TASK_LIMIT):
-        assert f"Dated task {i}" in content
-    # ...and everything past the cap is not, undated tasks included even
-    # though they sort last only because of the nulls_last ordering.
-    assert f"Dated task {overflow - 1}" not in content
-    assert "Undated task" not in content
-    # The count on the section, and the link out, cover the whole list.
+    # Newest first, every row rendered: the last made leads.
+    names = [t.name for t in response.context["active_tasks"]]
+    assert names == ["Undated task"] + [f"Dated task {i}" for i in reversed(range(overflow))]
+    assert "Undated task" in content
     assert response.context["active_tasks_total"] == overflow + 1
-    assert f"All {overflow + 1} tasks" in content
-    assert reverse("tasks:my_list") in content
+    # The list starts collapsed: rows past ITEM_LIMIT are hidden by CSS, and
+    # Show all is a button that reveals them, not a link that reloads.
+    assert 'class="flex flex-col gap-2 list-none p-0 m-0 is-collapsed"' in content
+    assert f"li:nth-child(n+{DashboardView.ITEM_LIMIT + 1})" in content
+    assert '<button type="button" id="dashboard-open-work-toggle"' in content
+    assert "all=1" not in content
+    assert reverse("tasks:my_list") + '"' not in content.split('id="dashboard-open-work-list"')[1]
 
 
 @pytest.mark.django_db
 def test_dashboard_active_task_list_flags_review_work_and_skips_finished_tasks(client, user):
-    """A task the user only reviews is listed and marked "To review" once a
-    submission waits on their review; tasks the user has already marked
-    complete, and closed tasks, are not listed."""
+    """A task the user only reviews is listed and marked "To Review" once a
+    submission waits on their review; a task the user has already marked
+    done is no longer To Do, and closed tasks are not listed."""
     from apps.tasks.models import TaskLog
 
     project = create_project_with_owner(
@@ -1140,17 +1189,22 @@ def test_dashboard_active_task_list_flags_review_work_and_skips_finished_tasks(c
 
     assert response.status_code == 200
     assert "Task to review" in content
-    assert "To review" in content
-    assert "Task I finished" not in content
+    assert ">To Review</span>" in content
+    # The user's own finished part is no longer To Do -- but they lead the
+    # project, so it now waits on their verification instead.
+    rows = {t.name: t for t in response.context["active_tasks"]}
+    assert not rows["Task I finished"].has_to_do
+    assert rows["Task I finished"].has_to_verify
     assert "Closed task" not in content
-    assert response.context["active_tasks_total"] == 1
+    assert response.context["active_tasks_total"] == 2
 
 
 @pytest.mark.django_db
-def test_dashboard_active_task_rows_label_the_deadline_and_drop_assignees(client, user):
-    """A deadline still to come reads "Due <date>"; an overdue one keeps
-    the red "Overdue" wording it already had. Neither row names who the
-    task is assigned to -- on this list that is almost always the reader."""
+def test_dashboard_task_cards_put_the_due_date_under_the_project(client, user):
+    """A dashboard task card is the Tasks page's card: the due date sits on
+    its own line under the project name, in the Tasks page's format and red
+    once past. Unlike that page, it names neither the description nor who
+    the task is assigned to."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1162,7 +1216,10 @@ def test_dashboard_active_task_rows_label_the_deadline_and_drop_assignees(client
     member = ProjectMember.objects.filter(project=project, users=user).first()
     now = timezone.now()
 
-    upcoming = _task(project, member, "Upcoming task", deadline=now + timedelta(days=3))
+    upcoming = _task(
+        project, member, "Upcoming task", deadline=now + timedelta(days=3),
+        description="Secret description",
+    )
     upcoming.assigned_members.add(member)
     late = _task(project, member, "Late task", deadline=now - timedelta(days=3))
     late.assigned_members.add(member)
@@ -1171,19 +1228,25 @@ def test_dashboard_active_task_rows_label_the_deadline_and_drop_assignees(client
     content = client.get(reverse("projects:dashboard")).content.decode()
     rows = _active_task_rows(content)
 
-    assert f"Due {(now + timedelta(days=3)).strftime('%b %-d')}" in rows
-    assert f"Overdue &middot; {(now - timedelta(days=3)).strftime('%b %-d')}" in rows
-    # The overdue row keeps its red treatment.
-    assert "text-error font-medium" in rows
-    # Neither row names who the task is assigned to. Scoped to the list:
-    # the navbar prints the reader's own name too.
+    card = rows[rows.index("Upcoming task") :]
+    card = card[: card.index("</a>")]
+    due = (now + timedelta(days=3)).strftime("%b %-d, %Y")
+    assert card.index("Upcoming task") < card.index("Dated") < card.index(due)
+    late_card = rows[rows.index("Late task") :]
+    late_card = late_card[: late_card.index("</a>")]
+    assert (now - timedelta(days=3)).strftime("%b %-d, %Y") in late_card
+    assert "text-error font-medium" in late_card
+    # No description, no assignees -- the navbar prints the reader's own
+    # name too, so the check is scoped to the list.
+    assert "Secret description" not in rows
     assert user.name not in rows
 
+
 @pytest.mark.django_db
-def test_dashboard_priority_task_row_marks_priority_with_the_flag_alone(client, user):
-    """A high-priority task is marked once -- the red flag, carrying its
-    wording in a hover tooltip and an aria-label -- rather than by a flag
-    and a red border down the row."""
+def test_dashboard_priority_task_card_shows_the_flag_under_the_project(client, user):
+    """A high-priority task carries the Tasks page's "High priority" flag,
+    with its words, on the line under the project name -- not as a bare
+    icon among the status pills."""
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Urgent", "status": ProjectStatus.ACTIVE, "is_public": True},
@@ -1195,10 +1258,10 @@ def test_dashboard_priority_task_row_marks_priority_with_the_flag_alone(client, 
     client.force_login(user)
     rows = _active_task_rows(client.get(reverse("projects:dashboard")).content.decode())
 
-    assert 'aria-label="High priority"' in rows
-    assert 'data-tooltip="High priority"' in rows
-    # Left-hung, so the scroll box the list sits in cannot clip it.
-    assert "hover-tooltip hover-tooltip-left" in rows
+    assert "<span>High priority</span>" in rows
+    assert rows.index("Urgent task") < rows.index("Urgent</p>") < rows.index("High priority")
+    # Ahead of the status pills, in the card's left column.
+    assert rows.index("High priority") < rows.index(">To Do</span>")
     assert "border-l-error" not in rows
 
 
@@ -1254,15 +1317,15 @@ def test_dashboard_request_list_merges_join_requests_and_invitations(client, use
     assert other_user.name in content
     assert "Invited" in content
     assert (
-        reverse(
-            "projects:review_join_request",
-            kwargs={"pk": project.pk, "join_request_pk": join_request.pk},
-        )
+        reverse("projects:join_requests", kwargs={"pk": project.pk})
+        + f"?request={join_request.pk}"
         in content
     )
+    # An invitation opens the project's page, where it sits with the project.
+    assert f'href="{reverse("projects:detail", kwargs={"pk": invitation.project_id})}"' in content
     assert (
         reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code})
-        in content
+        not in content
     )
 
 
@@ -1286,25 +1349,23 @@ def test_dashboard_request_list_ignores_requests_the_user_cannot_act_on(client, 
     create_join_request(
         project=theirs, user=user, requested_privilege=MemberPrivileges.CONTRIBUTOR
     )
-    # An active task keeps the section from collapsing to its combined
-    # empty state, so the requests column's own empty panel is what shows.
     member = ProjectMember.objects.filter(project=mine, users=user).first()
     _task(mine, member, "Something to do").assigned_members.add(member)
 
     client.force_login(user)
     response = client.get(reverse("projects:dashboard"))
-    content = response.content.decode()
 
     assert response.status_code == 200
     assert response.context["incoming_request_count"] == 0
-    assert "No requests waiting" in content
-    assert "All 0 requests" not in content
+    # The list holds the task alone.
+    assert [i["kind"] for i in response.context["open_work"]] == ["task"]
+    assert 'id="dashboard-open-work-toggle"' not in response.content.decode()
 
 
 @pytest.mark.django_db
 def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_user):
-    """"Tasks only" drops the request rows and "Requests only" drops the
-    task rows, and the section's count follows what is left showing."""
+    """"Tasks" drops the request rows and "Requests" drops the task rows,
+    and each group's count follows what is left showing."""
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Filtered", "status": ProjectStatus.ACTIVE, "is_public": True},
@@ -1331,6 +1392,11 @@ def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_use
     assert tasks_only.context["active_tasks_match_count"] == 1
     assert tasks_only.context["incoming_request_match_count"] == 0
 
+    # A task status narrows the tasks and drops the requests the same way.
+    to_do = client.get(url, {"type": "todo"})
+    assert to_do.context["active_tasks_match_count"] == 1
+    assert to_do.context["incoming_request_match_count"] == 0
+
     requests_only = client.get(url, {"type": "requests"})
     content = requests_only.content.decode()
     assert other_user.name in content
@@ -1341,9 +1407,122 @@ def test_dashboard_type_filter_shows_one_group_at_a_time(client, user, other_use
 
 
 @pytest.mark.django_db
-def test_dashboard_sort_runs_tasks_by_deadline_in_both_directions(client, user):
-    """Both sorts key off the deadline the row shows; a task with no
-    deadline sorts last either way rather than leading the oldest list."""
+def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_user):
+    """Tasks and requests are one list, not two groups. Newest first and
+    Oldest first run every row by when it came in, deadlines aside."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.projects.models import JoinRequest
+
+    now = timezone.now()
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Mixed", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    from apps.tasks.models import Task
+
+    for name, deadline, age in (
+        ("Overdue task", now - timedelta(days=2), timedelta(days=4)),
+        ("Upcoming task", now + timedelta(days=2), timedelta(minutes=30)),
+        ("Undated task", None, timedelta(hours=3)),
+    ):
+        task = _task(project, member, name, deadline=deadline)
+        task.assigned_members.add(member)
+        Task.objects.filter(pk=task.pk).update(created_at=now - age)
+    old_request = create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    JoinRequest.objects.filter(pk=old_request.pk).update(created_at=now - timedelta(days=5))
+    newcomer = get_user_model().objects.create_user(
+        email="new@test.com", password="password123", name="Newcomer"
+    )
+    new_request = create_join_request(
+        project=project, user=newcomer, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    JoinRequest.objects.filter(pk=new_request.pk).update(created_at=now - timedelta(hours=1))
+
+    client.force_login(user)
+    url = reverse("projects:dashboard")
+
+    def order(**params):
+        items = client.get(url, params).context["open_work"]
+        return [
+            i["obj"].name if i["kind"] == "task" else i["obj"].user.name for i in items
+        ]
+
+    newest = ["Upcoming task", "Newcomer", "Undated task", "Overdue task", other_user.name]
+    # Newest first is the default.
+    assert order() == newest
+    assert order(sort="newest") == newest
+    assert order(sort="oldest") == newest[::-1]
+    # Due soon is gone: an old link to it gets Newest first.
+    assert order(sort="due") == newest
+
+    # One list in the page, too: a request row sits between task rows.
+    content = client.get(url).content.decode()
+    assert content.count("<ul aria-label=\"Active tasks and requests\"") == 1
+    assert content.index("Upcoming task") < content.index("Newcomer") < content.index("Undated task")
+
+
+@pytest.mark.django_db
+def test_dashboard_show_all_covers_tasks_and_requests_together(client, user, other_user):
+    """One Show all for the whole list, counting tasks and requests alike."""
+    from apps.projects.views import DashboardView
+
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Popular", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    tasks = DashboardView.ITEM_LIMIT // 2 + 1
+    requests = DashboardView.ITEM_LIMIT // 2 + 1
+    for i in range(tasks):
+        _task(project, member, f"Task {i}").assigned_members.add(member)
+    for i in range(requests):
+        asker = get_user_model().objects.create_user(
+            email=f"asker{i}@test.com", password="password123", name=f"Asker {i}"
+        )
+        create_join_request(
+            project=project, user=asker, requested_privilege=MemberPrivileges.CONTRIBUTOR
+        )
+
+    client.force_login(user)
+    url = reverse("projects:dashboard")
+
+    response = client.get(url)
+    content = response.content.decode()
+    # Every row is on the page; one Show all covers them all.
+    assert len(response.context["open_work"]) == tasks + requests
+    assert content.count('id="dashboard-open-work-toggle"') == 1
+    assert "is-collapsed" in content
+
+
+@pytest.mark.django_db
+def test_dashboard_short_list_has_no_show_all(client, user):
+    """A list that fits in ITEM_LIMIT rows has no toggle and nothing hidden."""
+    from apps.projects.views import DashboardView
+
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Short", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    for i in range(DashboardView.ITEM_LIMIT):
+        _task(project, member, f"Task {i}").assigned_members.add(member)
+
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    assert 'id="dashboard-open-work-toggle"' not in content
+    assert "is-collapsed" not in content
+
+
+@pytest.mark.django_db
+def test_dashboard_sorts_tasks_by_when_they_were_made(client, user):
+    """Newest first and Oldest first run tasks by when they were made, not
+    by deadline."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1354,21 +1533,29 @@ def test_dashboard_sort_runs_tasks_by_deadline_in_both_directions(client, user):
     )
     member = ProjectMember.objects.filter(project=project, users=user).first()
     now = timezone.now()
-    _task(project, member, "Soon", deadline=now + timedelta(days=1)).assigned_members.add(member)
-    _task(project, member, "Later", deadline=now + timedelta(days=9)).assigned_members.add(member)
-    _task(project, member, "Undated").assigned_members.add(member)
+    from apps.tasks.models import Task
+
+    # Made in this order: Undated, Later, Soon.
+    for name, deadline, age in (
+        ("Undated", None, 3),
+        ("Later", now + timedelta(days=9), 2),
+        ("Soon", now + timedelta(days=1), 1),
+    ):
+        task = _task(project, member, name, deadline=deadline)
+        task.assigned_members.add(member)
+        Task.objects.filter(pk=task.pk).update(created_at=now - timedelta(days=age))
 
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    # Oldest first is the default: soonest due leads, undated trails.
-    oldest = client.get(url)
-    assert [t.name for t in oldest.context["active_tasks"]] == ["Soon", "Later", "Undated"]
-    assert oldest.context["current_sort"] == "oldest"
+    def names(**params):
+        response = client.get(url, params)
+        return response.context["current_sort"], [t.name for t in response.context["active_tasks"]]
 
-    newest = client.get(url, {"sort": "newest"})
-    assert [t.name for t in newest.context["active_tasks"]] == ["Later", "Soon", "Undated"]
-    assert newest.context["current_sort"] == "newest"
+    # Newest first is the default.
+    assert names() == ("newest", ["Soon", "Later", "Undated"])
+    assert names(sort="oldest") == ("oldest", ["Undated", "Later", "Soon"])
+    assert names(sort="due") == ("newest", ["Soon", "Later", "Undated"])
 
 
 @pytest.mark.django_db
@@ -1392,15 +1579,66 @@ def test_dashboard_sort_runs_requests_by_age_in_both_directions(client, user, ot
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    oldest = client.get(url)
-    assert [
-        item["obj"].project.name for item in oldest.context["incoming_requests"]
-    ] == ["First Asked", "Second Asked"]
-
-    newest = client.get(url, {"sort": "newest"})
+    # Newest first is the default.
+    newest = client.get(url)
     assert [
         item["obj"].project.name for item in newest.context["incoming_requests"]
     ] == ["Second Asked", "First Asked"]
+
+    # Oldest first: the longest-waiting first.
+    response = client.get(url, {"sort": "oldest"})
+    assert [
+        item["obj"].project.name for item in response.context["incoming_requests"]
+    ] == ["First Asked", "Second Asked"]
+
+
+@pytest.mark.django_db
+def test_dashboard_sort_menu_offers_newest_and_oldest(client, user):
+    """The Sort menu's two options, in order, Newest first the default; the
+    button's accessible name gives the one in effect. There is no Due soon."""
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard"), {"sort": "oldest"}).content.decode()
+    start = content.index('aria-label="Sort: ')
+    form = content[start : content.index("</form>", start)]
+    assert re.findall(r"pick\('([^']*)'\)[^>]*>([^<]*)<", form) == [
+        ("newest", "Newest first"), ("oldest", "Oldest first"),
+    ]
+    assert form.startswith('aria-label="Sort: Oldest first"')
+    assert "Due soon" not in client.get(reverse("projects:dashboard")).content.decode()
+
+
+@pytest.mark.django_db
+def test_dashboard_type_menu_separates_tasks_from_requests(client, user):
+    """The Type menu has a divider under All and another between the task
+    options and the request options; the Sort menu has none."""
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    start = content.index('id="filter-form-open-work"')
+    form = content[start : content.index("</form>", start)]
+    # The two menus in order, a divider as "|", each option as its value.
+    items = [
+        "|" if separator else value
+        for separator, value in re.findall(
+            r"""(role="separator")|pick\('([^']*)'\)""", form
+        )
+    ]
+    sort_start = items.index("newest")
+    assert items[:sort_start] == [
+        "", "|", "tasks", "todo", "review", "verify", "close", "overdue",
+        "|", "requests", "join_requests", "invitations",
+    ]
+    assert "|" not in items[sort_start:]
+
+    # All, Tasks and Requests head their groups in bold; the finer options
+    # under Tasks and Requests are indented.
+    def option_class(value):
+        at = form.index(f"pick('{value}')")
+        return form[at : form.index('">', at)]
+
+    for head in ("", "tasks", "requests"):
+        assert "font-semibold" in option_class(head) and "pl-3" in option_class(head)
+    for sub in ("todo", "review", "verify", "close", "overdue", "join_requests", "invitations"):
+        assert "pl-6" in option_class(sub) and "font-normal" in option_class(sub)
 
 
 @pytest.mark.django_db
@@ -1421,7 +1659,7 @@ def test_dashboard_ignores_unknown_filter_and_sort_values(client, user):
 
     assert response.status_code == 200
     assert response.context["current_type"] == ""
-    assert response.context["current_sort"] == "oldest"
+    assert response.context["current_sort"] == "newest"
     assert "Still listed" in response.content.decode()
 
 
@@ -1455,14 +1693,28 @@ def test_dashboard_overdue_type_keeps_only_tasks_past_their_deadline(client, use
 
 
 @pytest.mark.django_db
-def test_dashboard_review_type_keeps_only_tasks_the_user_reviews(client, user):
+def test_dashboard_review_type_keeps_only_tasks_waiting_on_review(client, user):
+    """"To Review" keeps the tasks with a part waiting on the user's review
+    -- the rows that carry the To Review pill. A task they review where no
+    part is done yet has nothing waiting on them, so it is not listed at
+    all."""
+    from apps.tasks.models import TaskLog
+
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Reviewed", "status": ProjectStatus.ACTIVE, "is_public": True},
     )
     member = ProjectMember.objects.filter(project=project, users=user).first()
+    submitter = ProjectMember.objects.create(project=project)
+
     _task(project, member, "Mine to do").assigned_members.add(member)
-    _task(project, member, "Mine to review").reviewers.add(member)
+    waiting = _task(project, member, "Mine to review")
+    waiting.reviewers.add(member)
+    waiting.assigned_members.add(submitter)
+    TaskLog.objects.create(task=waiting, assigned_to=submitter, status=TaskStatus.COMPLETED)
+    not_yet = _task(project, member, "Nothing submitted")
+    not_yet.reviewers.add(member)
+    not_yet.assigned_members.add(submitter)
 
     client.force_login(user)
     response = client.get(reverse("projects:dashboard"), {"type": "review"})
@@ -1471,7 +1723,11 @@ def test_dashboard_review_type_keeps_only_tasks_the_user_reviews(client, user):
     assert response.status_code == 200
     assert "Mine to review" in content
     assert "Mine to do" not in content
+    assert "Nothing submitted" not in content
     assert response.context["active_tasks_match_count"] == 1
+
+    everything = client.get(reverse("projects:dashboard")).content.decode()
+    assert "Nothing submitted" not in everything
 
 
 @pytest.mark.django_db
@@ -1512,8 +1768,8 @@ def test_dashboard_splits_requests_into_join_requests_and_invitations(client, us
 
 @pytest.mark.django_db
 def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
-    """A filtered group says what it was filtered to, so "All N ..." never
-    promises a count of something the user is not looking at."""
+    """A filtered list holds every matching row, and its empty line says
+    what it was filtered to."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1526,7 +1782,7 @@ def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
     )
     member = ProjectMember.objects.filter(project=project, users=user).first()
     now = timezone.now()
-    overflow = DashboardView.ACTIVE_TASK_LIMIT + 1
+    overflow = DashboardView.ITEM_LIMIT + 1
     for i in range(overflow):
         _task(
             project, member, f"Late task {i}", deadline=now - timedelta(days=i + 1)
@@ -1535,16 +1791,17 @@ def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
     client.force_login(user)
     url = reverse("projects:dashboard")
 
-    overdue = client.get(url, {"type": "overdue"}).content.decode()
-    assert f"All {overflow} overdue tasks" in overdue
+    overdue = client.get(url, {"type": "overdue"})
+    assert overdue.context["active_tasks_match_count"] == overflow
+    assert len(overdue.context["open_work"]) == overflow
+    assert 'id="dashboard-open-work-toggle"' in overdue.content.decode()
 
-    # Nothing is overdue for a user whose only task is undated.
-    _task(project, member, "Someday").assigned_members.add(member)
+    # Nothing waits on the user's review.
     review = client.get(url, {"type": "review"}).content.decode()
     assert "No tasks to review right now" in review
 
     invitations = client.get(url, {"type": "invitations"}).content.decode()
-    assert "No invitations waiting on you right now" in invitations
+    assert "No invitations right now" in invitations
 
 
 @pytest.mark.django_db
@@ -1573,6 +1830,284 @@ def test_dashboard_request_rows_pill_lead_requests_only(client, user, other_user
     content = client.get(reverse("projects:dashboard")).content.decode()
     assert "Lead" in content
     assert "Member" not in content
+
+
+@pytest.mark.django_db
+def test_dashboard_request_rows_put_the_project_under_the_sentence(client, user, other_user):
+    """A request card's sentence no longer names the project ("... requested
+    to join your project." / "... invited you to join a project."); the
+    project's name is a line of its own under it, as on a task card."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Asked Into", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    invited_to = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Invited Into", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    create_invitation(
+        project=invited_to, email=user.email,
+        privilege=MemberPrivileges.CONTRIBUTOR, added_by=other_user,
+    )
+
+    client.force_login(user)
+    rows = _active_task_rows(client.get(reverse("projects:dashboard")).content.decode())
+
+    assert "requested to join your project.</span>" in rows
+    assert "invited you to join a project.</span>" in rows
+    for name in ("Asked Into", "Invited Into"):
+        assert f'<p class="text-xs text-brand-text/75 truncate">{name}</p>' in rows
+        assert f'font-semibold text-brand-navy">{name}' not in rows
+
+
+@pytest.mark.django_db
+def test_dashboard_request_rows_are_links_without_a_review_button(client, user, other_user):
+    """Each request row is one link, as a task row is to its task -- no
+    separate Review button -- and its type pill is the word alone, "Join
+    Request" or "Invitation"."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Managed", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    join_request = create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    invited_to = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Invited", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    invitation = create_invitation(
+        project=invited_to,
+        email=user.email,
+        privilege=MemberPrivileges.CONTRIBUTOR,
+        added_by=other_user,
+    )
+
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    start = content.index('<ul aria-label="Active tasks and requests"')
+    rows = content[start : content.index("</ul>", start)]
+
+    # A join request opens Contributors > Join requests with it on top, not
+    # the review page itself: the Lead reviews it from there.
+    list_url = reverse("projects:join_requests", kwargs={"pk": project.pk})
+    # An invitation opens the project's own page, not a confirmation page.
+    invite_url = reverse("projects:detail", kwargs={"pk": invited_to.pk})
+    assert f'<a href="{list_url}?request={join_request.pk}"' in rows
+    assert reverse(
+        "projects:accept_or_decline", kwargs={"code": invitation.invitation_code}
+    ) not in rows
+    assert reverse(
+        "projects:review_join_request",
+        kwargs={"pk": project.pk, "join_request_pk": join_request.pk},
+    ) not in rows
+    assert f'<a href="{invite_url}"' in rows
+    assert ">\n                Review\n" not in rows
+    assert "btn-primary" not in rows
+
+    pills = re.findall(r'<span class="[^"]*rounded-full[^"]*">([^<]*)</span>', rows)
+    assert "Join Request" in pills
+    assert "Invitation" in pills
+    # Text only: no icon inside either pill.
+    for label in ("Join Request", "Invitation"):
+        pill_start = rows.rindex("<span", 0, rows.index(f">{label}</span>"))
+        assert "<svg" not in rows[pill_start : rows.index(f">{label}</span>")]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("is_public", [True, False])
+def test_project_page_shows_the_viewers_invitation(client, user, other_user, is_public):
+    """An invitation opens on the invited project's page: who invited the
+    viewer, as what and when, with Accept / Decline posting to the
+    invitation, above the project's About and Contributors. A private
+    project opens for the person invited to it."""
+    project = create_project_with_owner(
+        user=other_user,
+        form_data={
+            "name": "Invited Project",
+            "abstract": "What the invited project is about.",
+            "status": ProjectStatus.ACTIVE,
+            "is_public": is_public,
+        },
+    )
+    invitation = create_invitation(
+        project=project, email=user.email,
+        privilege=MemberPrivileges.PROJECT_MANAGER, added_by=other_user.name,
+    )
+
+    client.force_login(user)
+    response = client.get(reverse("projects:detail", kwargs={"pk": project.pk}))
+    content = response.content.decode()
+
+    assert response.status_code == 200
+    assert response.context["pending_invitation"] == invitation
+    banner = content[content.index('id="project-invitation"') : content.index("</section>", content.index('id="project-invitation"'))]
+    assert "You&rsquo;re invited" in banner
+    assert other_user.name in banner
+    assert "invited you to join this project as <strong>Lead</strong>" in banner
+    accept_url = reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code})
+    assert f'action="{accept_url}"' in banner
+    assert 'value="accept"' in banner and 'value="decline"' in banner
+    # The project's information is on the same page, under the invitation.
+    assert content.index('id="project-invitation"') < content.index("What the invited project is about.")
+    assert ">Contributors</h2>" in content
+    # No Request to join beside an invitation.
+    assert "Request to join\n  </button>" not in content
+    assert reverse("projects:request_to_join", kwargs={"pk": project.pk}) not in content
+
+    # Accepting from the page joins the project.
+    response = client.post(accept_url, {"action": "accept"})
+    assert response.status_code == 302
+    assert ProjectPrivilege.objects.filter(user=user, project=project).exists()
+
+
+@pytest.mark.django_db
+def test_project_page_shows_a_pending_join_request_as_a_panel(client, user, other_user):
+    """A pending join request is a panel in the invitation's style: what the
+    viewer asked to join as, their message, when, and Cancel request --
+    which, over HTMX, swaps the panel for the Request to join button."""
+    project = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Asked", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    join_request = create_join_request(
+        project=project, user=user,
+        requested_privilege=MemberPrivileges.CONTRIBUTOR, message="I can help with data.",
+    )
+
+    client.force_login(user)
+    content = client.get(reverse("projects:detail", kwargs={"pk": project.pk})).content.decode()
+    start = content.index('id="project-join-request"')
+    panel = content[start : content.index("</section>", start)]
+
+    # The invitation panel's style: a card with the coral rule on its left.
+    assert "brand-card p-4 sm:p-5 border-l-4 border-l-brand-coral" in panel[: panel.index(">")]
+    assert ">Request pending</h2>" in panel
+    assert "You requested to join this project as <strong>Member</strong>." in panel
+    assert "I can help with data." in panel
+    assert "Requested " in panel
+    cancel_url = reverse("projects:cancel_join_request", kwargs={"join_request_pk": join_request.pk})
+    assert f'hx-post="{cancel_url}"' in panel and "Cancel request" in panel
+    assert "Request pending (Member)" not in content
+
+    response = client.post(cancel_url, HTTP_HX_REQUEST="true")
+    swapped = response.content.decode()
+    assert 'id="project-join-request"' not in swapped
+    assert reverse("projects:request_to_join", kwargs={"pk": project.pk}) in swapped
+
+
+@pytest.mark.django_db
+def test_private_project_page_stays_closed_to_the_uninvited(client, user, other_user):
+    project = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Closed", "status": ProjectStatus.ACTIVE, "is_public": False},
+    )
+    stranger = get_user_model().objects.create_user(
+        email="stranger@test.com", password="password123", name="Stranger"
+    )
+    create_invitation(
+        project=project, email=user.email,
+        privilege=MemberPrivileges.CONTRIBUTOR, added_by=other_user.name,
+    )
+    url = reverse("projects:detail", kwargs={"pk": project.pk})
+
+    client.force_login(stranger)
+    assert client.get(url).status_code == 403
+
+    # Once the invitation is declined, the private page closes again.
+    client.force_login(user)
+    assert client.get(url).status_code == 200
+    invitation = Invitation.objects.get(project=project)
+    client.post(
+        reverse("projects:accept_or_decline", kwargs={"code": invitation.invitation_code}),
+        {"action": "decline"},
+    )
+    assert client.get(url).status_code == 403
+
+
+@pytest.mark.django_db
+def test_join_requests_page_puts_the_requested_one_on_top(client, user, other_user):
+    """?request=<pk> -- where a dashboard join request leads -- brings that
+    request to the top of Contributors > Join requests and shades it, the
+    rest following oldest first. Its Review button opens the usual dialog."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.projects.models import JoinRequest
+
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Wanted", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    names = ["First Asker", "Second Asker", "Third Asker"]
+    requests = []
+    for days_ago, name in zip((3, 2, 1), names):
+        asker = get_user_model().objects.create_user(
+            email=f"{name.split()[0].lower()}@test.com", password="password123", name=name
+        )
+        jr = create_join_request(
+            project=project, user=asker, requested_privilege=MemberPrivileges.CONTRIBUTOR
+        )
+        JoinRequest.objects.filter(pk=jr.pk).update(
+            created_at=timezone.now() - timedelta(days=days_ago)
+        )
+        requests.append(jr)
+
+    client.force_login(user)
+    url = reverse("projects:join_requests", kwargs={"pk": project.pk})
+
+    plain = client.get(url)
+    assert [jr.user.name for jr in plain.context["join_requests"]] == names
+    assert plain.context["focused_join_request_pk"] is None
+    assert "data-focused-request" not in plain.content.decode()
+
+    focused = client.get(url, {"request": requests[1].pk})
+    assert [jr.user.name for jr in focused.context["join_requests"]] == [
+        "Second Asker", "First Asker", "Third Asker",
+    ]
+    content = focused.content.decode()
+    assert content.count("data-focused-request") == 1
+    row = content[content.index("data-focused-request") :]
+    row = row[: row.index("</tr>")]
+    assert "Second Asker" in row
+    assert reverse(
+        "projects:review_join_request",
+        kwargs={"pk": project.pk, "join_request_pk": requests[1].pk},
+    ) in row
+
+
+@pytest.mark.django_db
+def test_join_requests_page_ignores_a_request_it_cannot_focus(client, user, other_user):
+    """An answered request, another project's, or a garbled pk leaves the
+    list in its usual order, unmarked."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Mine", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    elsewhere = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Elsewhere", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    answered = create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    answered.status = JoinRequestStatus.APPROVED
+    answered.save(update_fields=["status"])
+    foreign = create_join_request(
+        project=elsewhere, user=user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+
+    client.force_login(user)
+    url = reverse("projects:join_requests", kwargs={"pk": project.pk})
+    for value in (answered.pk, foreign.pk, "abc", ""):
+        response = client.get(url, {"request": value})
+        assert response.status_code == 200
+        assert response.context["focused_join_request_pk"] is None
+        assert "data-focused-request" not in response.content.decode()
 
 
 # ---------------------------------------------------------------------------
@@ -2319,8 +2854,12 @@ def test_join_requests_review_button_looks_like_resend(client, user, other_user)
 @pytest.mark.django_db
 def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
     """The Review modal has the Contributors modals' plain shape: a navy
-    title, the request in a sentence, Cancel / Decline / Approve on the
-    right — no icon badge, pill or close cross."""
+    title with the submission date under it, the request in a sentence --
+    "Name (email) wants to join as **Member**." -- Cancel / Decline /
+    Approve on the right, and the app's close cross; no icon badge or
+    pill."""
+    from datetime import datetime, timezone as dt_timezone
+
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Bird Song", "status": ProjectStatus.ACTIVE, "is_public": True},
@@ -2328,6 +2867,9 @@ def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
     jr = JoinRequest.objects.create(
         project=project, user=other_user, message="Keen to help",
         requested_privilege=MemberPrivileges.CONTRIBUTOR,
+    )
+    JoinRequest.objects.filter(pk=jr.pk).update(
+        created_at=datetime(2026, 3, 4, 12, tzinfo=dt_timezone.utc)
     )
     client.force_login(user)
 
@@ -2338,11 +2880,61 @@ def test_review_join_request_modal_is_the_plain_modal(client, user, other_user):
         ),
         headers={"hx-request": "true"},
     ).content.decode()
-    assert '<h3 class="text-lg font-semibold text-brand-navy">Review join request</h3>' in html
-    assert "wants to join <strong>Bird Song</strong> as Member." in html
+    heading = '<h3 class="text-lg font-semibold text-brand-navy">Review join request</h3>'
+    assert heading in html
+    # The date sits right under the heading.
+    submitted = '<p class="mt-1 text-xs text-brand-text/60">Submitted 2026-03-04</p>'
+    assert html.index(heading) < html.index(submitted) < html.index("wants to join")
+    assert html.count("2026-03-04") == 1
+    # Name, linked to the requester's profile, then email in brackets; the
+    # privilege in bold. No project name: the dialog opens over the
+    # project's own page.
+    profile = reverse("public_profile", kwargs={"pk": other_user.pk})
+    assert (
+        f'<a href="{profile}"\n       class="font-semibold text-brand-navy hover:text-brand-coral">'
+        f"{other_user.name}</a> ({other_user.email})"
+    ) in html
+    assert "wants to join as <strong>Member</strong>." in html
+    assert "Bird Song" not in html
     assert "Keen to help" in html
     assert html.index(">Cancel<") < html.index(">Decline<") < html.index("Approve")
-    assert "rounded-full" not in html and "btn-circle" not in html
+    assert "rounded-full" not in html
+    # The app's close "x" in the corner, which closes the dialog itself.
+    assert (
+        '<form method="dialog">\n    <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close">&times;</button>'
+        in html
+    )
+
+
+@pytest.mark.django_db
+def test_review_join_request_modal_names_a_nameless_requester_once(client, user):
+    """A requester with no name is shown by email, once -- not "email
+    (email)" -- and a request to lead reads "as **Lead**"."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Bird Song", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    nameless = get_user_model().objects.create_user(
+        email="noname@test.com", password="password123", name=""
+    )
+    jr = JoinRequest.objects.create(
+        project=project, user=nameless,
+        requested_privilege=MemberPrivileges.PROJECT_MANAGER,
+    )
+    client.force_login(user)
+
+    html = client.get(
+        reverse(
+            "projects:review_join_request",
+            kwargs={"pk": project.pk, "join_request_pk": jr.pk},
+        ),
+        headers={"hx-request": "true"},
+    ).content.decode()
+    profile = reverse("public_profile", kwargs={"pk": nameless.pk})
+    assert f'<a href="{profile}"' in html
+    assert ">noname@test.com</a>" in html
+    assert html.count("noname@test.com") == 1
+    assert "wants to join as <strong>Lead</strong>." in html
 
 
 @pytest.mark.django_db
@@ -2564,3 +3156,340 @@ def test_pending_requests_tables_write_dates_as_tasks_do(client, user, other_use
     html = client.get(reverse("projects:project_invitations", kwargs={"pk": project.pk})).content.decode()
     assert '<td class="text-xs text-brand-text/70 whitespace-nowrap">Mar 4, 2026</td>' in html
     assert "2026-03-04" not in html
+
+
+# ---------------------------------------------------------------------------
+# Favorite projects
+# ---------------------------------------------------------------------------
+
+
+def _owned_project(user, name):
+    return create_project_with_owner(
+        user=user,
+        form_data={"name": name, "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+
+
+@pytest.mark.django_db
+def test_favorite_projects_lead_the_projects_page_in_the_sorts_order(client, user, other_user):
+    """A user's favorites come first on their Projects page, each group in
+    the chosen Sort's order; a favorite is the user's own, not shared."""
+    first = _owned_project(user, "Alpha")
+    second = _owned_project(user, "Bravo")
+    third = _owned_project(user, "Charlie")
+    third.favorited_by.add(user)
+    first.favorited_by.add(user)
+    # Another member's favorite does not move it on this user's page.
+    ProjectPrivilege.objects.create(
+        project=second, user=other_user, privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    second.favorited_by.add(other_user)
+
+    client.force_login(user)
+    url = reverse("projects:my_list")
+
+    def names(**params):
+        return [row["project"].name for row in client.get(url, params).context["project_rows"]]
+
+    assert names(sort="name_asc") == ["Alpha", "Charlie", "Bravo"]
+    assert names(sort="name_desc") == ["Charlie", "Alpha", "Bravo"]
+    # Newest first is the default: Charlie was made after Alpha.
+    assert names() == ["Charlie", "Alpha", "Bravo"]
+
+    content = client.get(url, {"sort": "name_asc"}).content.decode()
+    for project, pressed in ((first, "true"), (second, "false"), (third, "true")):
+        star = content[content.index(f'id="favorite-{project.pk}"') :]
+        assert star[: star.index(">")].count(f'aria-pressed="{pressed}"') == 1
+
+
+@pytest.mark.django_db
+def test_favorite_star_toggles_on_and_off(client, user):
+    """The star stars an unstarred project and unstars a starred one. Through
+    HTMX it answers 204 with the event that reloads the list; without
+    JavaScript it goes back to the page it came from."""
+    project = _owned_project(user, "Starred")
+    client.force_login(user)
+    url = reverse("projects:toggle_favorite", kwargs={"pk": project.pk})
+
+    response = client.post(url, HTTP_HX_REQUEST="true")
+    assert response.status_code == 204
+    assert response["HX-Trigger"] == "project-favorites-changed"
+    assert project.favorited_by.filter(pk=user.pk).exists()
+
+    back = reverse("projects:my_list") + "?sort=name_asc"
+    response = client.post(url, {"next": back})
+    assert response.status_code == 302 and response["Location"] == back
+    assert not project.favorited_by.filter(pk=user.pk).exists()
+
+    # Somewhere off the site is no place to go back to.
+    response = client.post(url, {"next": "https://evil.example/"})
+    assert response["Location"] == reverse("projects:my_list")
+
+
+@pytest.mark.django_db
+def test_only_members_can_favorite_a_project(client, user, other_user):
+    """A project the user is not a member of is not on their list: 404, and
+    the star takes a POST alone."""
+    project = _owned_project(other_user, "Someone else's")
+    client.force_login(user)
+    url = reverse("projects:toggle_favorite", kwargs={"pk": project.pk})
+
+    assert client.post(url).status_code == 404
+    assert not project.favorited_by.exists()
+
+    client.force_login(other_user)
+    assert client.get(url).status_code == 405
+
+
+@pytest.mark.django_db
+def test_projects_page_reloads_its_list_when_a_favorite_changes(client, user):
+    """The list listens for the star's event and reloads with the page's
+    search and filters, the card's title link still opening the project."""
+    project = _owned_project(user, "Linked")
+    client.force_login(user)
+    content = client.get(reverse("projects:my_list")).content.decode()
+
+    results = content[content.index('<div id="project-results"') :]
+    opening = results[: results.index(">")]
+    assert 'hx-trigger="project-favorites-changed from:body"' in opening
+    assert 'hx-include="#filter-form-my"' in opening
+    assert f'href="{reverse("projects:detail", kwargs={"pk": project.pk})}"' in results
+
+
+@pytest.mark.django_db
+def test_favorite_star_sits_bottom_right_and_hides_until_hovered(client, user):
+    """The star sits in the card's bottom-right corner. An unstarred one is
+    hidden until the card is hovered or the star has keyboard focus (and
+    shows on touch screens, which cannot hover); a starred one always
+    shows."""
+    starred = _owned_project(user, "Starred")
+    plain = _owned_project(user, "Plain")
+    starred.favorited_by.add(user)
+    client.force_login(user)
+    content = client.get(reverse("projects:my_list")).content.decode()
+
+    def star(project):
+        at = content.index(f'id="favorite-{project.pk}"')
+        form = content.rindex("<form", 0, at)
+        return content[form : content.index("</form>", at)]
+
+    for project in (starred, plain):
+        assert "absolute bottom-3 right-3" in star(project)
+    hidden = ("opacity-0", "group-hover:opacity-100", "focus-visible:opacity-100",
+              "[@media(hover:none)]:opacity-100")
+    assert all(cls in star(plain) for cls in hidden)
+    assert "opacity-0" not in star(starred)
+
+
+@pytest.mark.django_db
+def test_projects_page_pills_run_privilege_status_visibility(client, user):
+    """Each card's pills read: the user's privilege, the project's status,
+    its visibility -- e.g. Lead, Planning, Public."""
+    create_project_with_owner(
+        user=user,
+        form_data={"name": "Pill order", "status": ProjectStatus.PLANNING, "is_public": True},
+    )
+    client.force_login(user)
+    content = client.get(reverse("projects:my_list")).content.decode()
+    card = content[content.index("Pill order") :]
+    pills = card[: card.index("</form>")]
+    assert pills.index(">\n              Lead") < pills.index("Planning") < pills.index(">Public<")
+
+
+@pytest.mark.django_db
+def test_dashboard_contributions_card_counts_the_users_contributions(client, user, other_user):
+    """A Contributions card sits after Requests, shows every contribution
+    credited to the user across their projects -- not anyone else's -- and
+    opens the Contributions page."""
+    from django.utils import timezone
+
+    from apps.contributions.models import ContributionRecord
+
+    first = _owned_project(user, "First")
+    second = _owned_project(user, "Second")
+    for project in (first, first, second):
+        ContributionRecord.objects.create(user=user, project=project, closed_at=timezone.now())
+    ContributionRecord.objects.create(user=other_user, project=first, closed_at=timezone.now())
+
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+    assert response.context["contribution_total"] == 3
+
+    content = response.content.decode()
+    labels = re.findall(r'class="stat-label[^"]*">([^<]+)<', content)
+    assert labels == ["Projects", "Tasks", "Requests", "Contributions"]
+    card = content[content.index(f'href="{reverse("contributions:contributions")}"\n') :]
+    card = card[: card.index("</a>")]
+    assert ">Contributions<" in card and ">3</span>" in card
+
+
+@pytest.mark.django_db
+def test_sidebar_runs_in_the_agreed_order(client, user):
+    """Dashboard, Projects, Tasks, Requests, Contributions, Notifications,
+    Project discovery, People discovery."""
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    nav = content[content.index('aria-label="Primary"') :]
+    nav = nav[: nav.index("</nav>")]
+    hrefs = re.findall(r'<a href="([^"]+)" class="sidebar-link', nav)
+    assert hrefs == [
+        reverse("projects:dashboard"),
+        reverse("projects:my_list"),
+        reverse("tasks:my_list"),
+        reverse("projects:requests"),
+        reverse("contributions:contributions"),
+        reverse("notifications:list"),
+        reverse("projects:list"),
+        reverse("accounts:discover_people"),
+    ]
+
+
+@pytest.mark.django_db
+def test_task_cards_show_the_date_before_the_flag_and_assignees_above_both(client, user):
+    """On the Dashboard and the Tasks page a task card reads its due date,
+    then the High priority flag. The Tasks page puts the assignees on a row
+    of their own above them; the Dashboard leaves the assignees out."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    project = _owned_project(user, "Ordered")
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    # Noon UTC, so the date reads the same in any zone the task may show in.
+    deadline = (timezone.now() + timedelta(days=3)).replace(hour=12, minute=0, second=0, microsecond=0)
+    task = _task(project, member, "Dated urgent task", is_priority=True, deadline=deadline)
+    task.assigned_members.add(member)
+    client.force_login(user)
+    due = f"{deadline:%b} {deadline.day}, {deadline.year}"
+
+    def card(content):
+        start = content.index("Dated urgent task")
+        return content[start : content.index("</a>", start)]
+
+    dashboard = card(client.get(reverse("projects:dashboard")).content.decode())
+    assert dashboard.index(due) < dashboard.index("High priority")
+    assert user.name not in dashboard
+
+    tasks = card(client.get(reverse("tasks:my_list")).content.decode())
+    assert tasks.index(user.name) < tasks.index(due) < tasks.index("High priority")
+    # The assignees row closes before the date's row opens.
+    assignees_row_end = tasks.index("</div>", tasks.index(user.name))
+    assert assignees_row_end < tasks.index(due)
+
+
+# ---------------------------------------------------------------------------
+# New items on the Dashboard
+# ---------------------------------------------------------------------------
+
+
+def _dashboard_row(content, text):
+    """The <a> card of the Dashboard row that mentions ``text``."""
+    at = content.index(text)
+    start = content.rindex("<a ", 0, at)
+    return content[start : content.index(">", start)]
+
+
+@pytest.mark.django_db
+def test_dashboard_newest_first_runs_on_when_the_task_came_to_need_the_user(
+    client, user, other_user
+):
+    """Newest first puts first the task that most recently came to need the
+    user -- put on it, or a part done that now waits on their review or
+    verification -- not the most recently created. Oldest first reverses
+    it. Opening a task does not move it."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.core.enums import TaskStatus
+    from apps.tasks.models import Task, TaskLog
+
+    now = timezone.now()
+    project = _owned_project(user, "Ordering")
+    lead = ProjectMember.objects.filter(project=project, users=user).first()
+    ProjectPrivilege.objects.create(
+        project=project, user=other_user, privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    helper = ProjectMember.objects.create(project=project)
+    helper.users.add(other_user)
+
+    def make(name, created_ago, assigned_ago=None, done_ago=None, review=False):
+        task = _task(project, lead, name)
+        Task.objects.filter(pk=task.pk).update(created_at=now - created_ago)
+        if assigned_ago is not None:  # the user's own part, to do
+            task.assigned_members.add(lead)
+            log = TaskLog.objects.create(task=task, assigned_to=lead)
+            TaskLog.objects.filter(pk=log.pk).update(created_at=now - assigned_ago)
+        if done_ago is not None:  # the helper's part, done
+            task.assigned_members.add(helper)
+            if review:
+                task.reviewers.add(lead)
+            log = TaskLog.objects.create(
+                task=task, assigned_to=helper, status=TaskStatus.COMPLETED,
+                completed_at=now - done_ago,
+            )
+            TaskLog.objects.filter(pk=log.pk).update(created_at=now - created_ago)
+
+    days, hours = timedelta(days=1), timedelta(hours=1)
+    make("Ten days old", 10 * days, assigned_ago=10 * days)
+    make("Five days old", 5 * days, assigned_ago=5 * days)
+    make("Old task newly assigned", 30 * days, assigned_ago=2 * hours)
+    make("Old task just done, to verify", 20 * days, done_ago=1 * hours)
+    make("Old task just done, to review", 25 * days, done_ago=0.5 * hours, review=True)
+    expected = [
+        "Old task just done, to review",
+        "Old task just done, to verify",
+        "Old task newly assigned",
+        "Five days old",
+        "Ten days old",
+    ]
+
+    def order(sort):
+        content = client.get(reverse("projects:dashboard"), {"sort": sort}).content.decode()
+        return sorted(expected, key=content.index)
+
+    client.force_login(user)
+    assert order("newest") == expected
+    assert order("oldest") == expected[::-1]
+
+    # Opening a task leaves it where it was.
+    opened = Task.objects.get(name="Old task just done, to review")
+    client.get(reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": opened.pk}))
+    assert order("newest") == expected
+
+    # Back from the task, the browser fetches the list again.
+    response = client.get(reverse("projects:dashboard"))
+    assert "no-store" in response["Cache-Control"]
+
+
+@pytest.mark.django_db
+def test_dashboard_marks_nothing_new(client, user, other_user):
+    """The Dashboard has no "New" marks for now: a task just put on the
+    user's list, a join request and an invitation just sent all look like
+    any other row, and there is no "N new" beside the heading."""
+    from apps.tasks.models import TaskLog
+
+    project = _owned_project(user, "Fresh work")
+    lead = ProjectMember.objects.filter(project=project, users=user).first()
+    task = _task(project, lead, "Fresh task")
+    task.assigned_members.add(lead)
+    TaskLog.objects.create(task=task, assigned_to=lead)
+    create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    elsewhere = _owned_project(other_user, "Inviting project")
+    create_invitation(
+        project=elsewhere, email=user.email,
+        privilege=MemberPrivileges.CONTRIBUTOR, added_by=other_user.name,
+    )
+
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    for text in ("Fresh task", "requested to join your project.", "invited you to join a project."):
+        card = _dashboard_row(content, text)
+        assert "data-new" not in card and "border-l-brand-navy" not in card
+    rows = content[content.index('id="dashboard-open-work-list"'):]
+    rows = rows[: rows.index("</ul>")]
+    assert ">New</span>" not in rows
+    assert "New: " not in rows
+    assert 'id="dashboard-open-work-new-count"' not in content

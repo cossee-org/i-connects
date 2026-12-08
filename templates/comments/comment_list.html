@@ -7,6 +7,6 @@
   {% for comment in task_log.comments.all %}
     {% include "comments/comment_item.html" with comment=comment task=task task_log=task_log %}
   {% empty %}
-    <p class="text-sm text-brand-text/60 italic">No comments yet.</p>
+    <p class="hidden only:block text-sm text-brand-text/60 italic" data-no-comments>No comments yet.</p>
   {% endfor %}
 </div>

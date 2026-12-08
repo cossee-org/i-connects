@@ -1,4 +1,9 @@
-"""Development-only guards that turn confusing failures into clear ones."""
+"""Project middleware.
+
+``UnappliedMigrationsMiddleware`` is a development-only guard that turns a
+confusing failure into a clear one; ``HtmxMessagesMiddleware`` shows the
+messages an HTMX action leaves without waiting for the next page.
+"""
 
 from __future__ import annotations
 
@@ -103,3 +108,65 @@ class UnappliedMigrationsMiddleware:
 </body></html>""",
             status=503,
         )
+
+
+class HtmxMessagesMiddleware:
+    """Put the messages an HTMX request leaves into the page it came from.
+
+    A view that answers an HTMX request swaps a fragment into the page, and
+    the flash messages live in ``base.html``, which a fragment does not
+    render. So a message such a view adds -- "Your request to join ... was
+    sent" -- would sit in storage until the next full page and turn up
+    there, out of context.
+
+    Instead, when an HTMX response is an HTML fragment and messages are
+    still waiting, render them with ``_components/flash_messages.html`` and
+    append them as an out-of-band swap into ``#flash-messages`` (always on
+    the page, see ``base.html``). Rendering them marks them used, so they
+    are not shown a second time.
+
+    Left alone: responses that send the browser elsewhere (``HX-Redirect``,
+    ``HX-Location``, ``HX-Refresh``) -- the next page shows the messages --
+    anything but a 200 ``text/html`` answer, responses that rendered the
+    messages themselves (a full page, or a boosted request), and responses
+    a view marks with ``keep_messages_for_next_page = True`` because the
+    page reloads itself on the event the response triggers.
+
+    Sits after ``MessageMiddleware``, so on the way out it runs first and
+    the messages it uses are gone before that middleware stores what is
+    left.
+    """
+
+    SKIP_HEADERS = ("HX-Redirect", "HX-Location", "HX-Refresh")
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if request.headers.get("HX-Request") != "true":
+            return response
+        if (
+            response.status_code != 200
+            or response.streaming
+            or not response.get("Content-Type", "").startswith("text/html")
+            or any(header in response for header in self.SKIP_HEADERS)
+            or getattr(response, "keep_messages_for_next_page", False)
+        ):
+            return response
+
+        from django.contrib.messages import get_messages
+        from django.template.loader import render_to_string
+
+        storage = get_messages(request)
+        if storage.used or not len(storage):
+            return response
+        # No request: the cards need only the messages, not the context
+        # processors (some of which query the database for the sidebar).
+        cards = render_to_string("_components/flash_messages.html", {"messages": storage})
+        response.content += (
+            '<div id="flash-messages" hx-swap-oob="innerHTML">' + cards + "</div>"
+        ).encode(response.charset)
+        if response.has_header("Content-Length"):
+            response["Content-Length"] = str(len(response.content))
+        return response

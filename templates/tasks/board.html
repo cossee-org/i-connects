@@ -455,6 +455,34 @@
       badge.textContent = count + ' task' + (count === 1 ? '' : 's');
     }
 
+    // A move the server refuses or loses puts the card back where it was,
+    // so the board never shows a position that was not saved.
+    var pendingMoves = {};
+    function postMove(evt, refreshCount) {
+      var path = '/tasks/' + evt.item.dataset.taskId + '/move/';
+      pendingMoves[path] = {
+        item: evt.item, from: evt.from, to: evt.to,
+        oldIndex: evt.oldIndex, refresh: refreshCount
+      };
+      htmx.ajax('POST', path, {
+        values: { container_id: evt.to.dataset.columnId || evt.to.dataset.listColumnId, order: evt.newIndex },
+        headers: { 'X-CSRFToken': csrfToken },
+        swap: 'none'
+      });
+    }
+    document.addEventListener('htmx:afterRequest', function (e) {
+      var path = (e.detail.pathInfo && e.detail.pathInfo.requestPath) ||
+        (e.detail.requestConfig && e.detail.requestConfig.path);
+      var move = path && pendingMoves[path];
+      if (!move) return;
+      delete pendingMoves[path];
+      if (e.detail.successful) return;
+      move.item.remove();
+      move.from.insertBefore(move.item, move.from.children[move.oldIndex] || null);
+      move.refresh(move.from);
+      move.refresh(move.to);
+    });
+
     function initListSortable() {
       document.querySelectorAll('.task-list-tbody').forEach(function (el) {
         if (el._sortableInit) return;
@@ -469,17 +497,11 @@
           },
           onEnd: function (evt) {
             document.dispatchEvent(new CustomEvent('kanban-drag-end'));
-            var taskId = evt.item.dataset.taskId;
             var sourceColumnId = evt.from.dataset.listColumnId;
             var newColumnId = evt.to.dataset.listColumnId;
-            var newIndex = evt.newIndex;
             refreshListColumnCount(sourceColumnId);
             refreshListColumnCount(newColumnId);
-            htmx.ajax('POST', '/tasks/' + taskId + '/move/', {
-              values: { container_id: newColumnId, order: newIndex },
-              headers: { 'X-CSRFToken': csrfToken },
-              swap: 'none'
-            });
+            postMove(evt, function (list) { refreshListColumnCount(list.dataset.listColumnId); });
           }
         });
       });
@@ -503,19 +525,11 @@
           },
           onEnd: function (evt) {
             document.dispatchEvent(new CustomEvent('kanban-drag-end'));
-
-            var taskId = evt.item.dataset.taskId;
             var sourceColumnId = evt.from.dataset.columnId;
             var newColumnId = evt.to.dataset.columnId;
-            var newIndex = evt.newIndex;
             refreshColumnCount(sourceColumnId);
             refreshColumnCount(newColumnId);
-
-            htmx.ajax('POST', '/tasks/' + taskId + '/move/', {
-              values: { container_id: newColumnId, order: newIndex },
-              headers: { 'X-CSRFToken': csrfToken },
-              swap: 'none'
-            });
+            postMove(evt, function (list) { refreshColumnCount(list.dataset.columnId); });
           }
         });
       });

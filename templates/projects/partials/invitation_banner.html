@@ -1,0 +1,46 @@
+{% comment %}
+The invitation, on the page of the project it invites the viewer to
+(projects/detail.html), given ``pending_invitation`` -- an outstanding
+invitation addressed to them. Clicking an invitation (the dashboard's card)
+opens this page rather than a separate confirmation page, so the person can
+read the project's About and Contributors under it before they answer.
+
+Who invited them, as what (Member or Lead) and when, with any roles they
+will receive, then Decline / Accept. Both post to the invitation's own
+URL (AcceptOrDeclineInviteView), which still serves the link in the
+invitation email. A pending join request is a panel in the same style
+(join_action.html); keep the two in step.
+{% endcomment %}
+<section id="project-invitation" aria-labelledby="project-invitation-heading"
+         class="brand-card p-4 sm:p-5 border-l-4 border-l-brand-coral flex flex-col sm:flex-row sm:items-center gap-4">
+  <div class="flex-1 min-w-0 flex flex-col gap-1">
+    <h2 id="project-invitation-heading" class="text-xs uppercase tracking-wider text-brand-coral font-semibold">You&rsquo;re invited</h2>
+    <p class="text-sm text-brand-text [overflow-wrap:anywhere]">
+      <span class="font-semibold text-brand-navy">{{ pending_invitation.added_by }}</span>
+      invited you to join this project as <strong>{{ pending_invitation.get_privilege_display }}</strong>.
+    </p>
+    {% with roles=pending_invitation.roles.all %}
+      {% if roles %}
+        <div class="flex flex-wrap items-center gap-1 mt-1">
+          <span class="text-xs text-brand-text/60 mr-1">Roles you&rsquo;ll receive:</span>
+          {% for r in roles %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-brand-lighter text-brand-navy">{{ r.name }}</span>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    <p class="text-xs text-brand-text/60">Invited {{ pending_invitation.created_at|date:"M j, Y" }}</p>
+  </div>
+
+  <form method="post" class="flex flex-wrap gap-2 shrink-0"
+        action="{% url 'projects:accept_or_decline' code=pending_invitation.invitation_code %}">
+    {% csrf_token %}
+    <button type="submit" name="action" value="decline" class="btn btn-sm btn-ghost">
+      Decline
+    </button>
+    <button type="submit" name="action" value="accept"
+            class="btn btn-sm bg-brand-coral hover:bg-brand-coral/90 text-white border-0">
+      Accept invitation
+    </button>
+  </form>
+</section>

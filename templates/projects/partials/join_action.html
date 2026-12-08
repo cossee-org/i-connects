@@ -1,34 +1,43 @@
-{% if pending_invitation %}
-  <form method="post"
-        action="{% url 'projects:accept_or_decline' code=pending_invitation.invitation_code %}">
-    {% csrf_token %}
-    <button type="submit" name="action" value="decline" class="btn btn-sm btn-ghost">
-      Decline invitation
-    </button>
-    <button type="submit" name="action" value="accept"
-            class="btn btn-sm bg-brand-coral hover:bg-brand-coral/90 text-white border-0">
-      Accept invitation
-    </button>
-  </form>
-{% elif pending_join_request %}
-  <span class="inline-flex items-center px-3 py-1.5 rounded-md text-sm font-medium bg-brand-light/60 text-brand-text">
-    Request pending ({{ pending_join_request.get_requested_privilege_display }})
-  </span>
-  <form method="post"
-        action="{% url 'projects:cancel_join_request' join_request_pk=pending_join_request.pk %}"
-        hx-post="{% url 'projects:cancel_join_request' join_request_pk=pending_join_request.pk %}"
-        hx-target="#join-action"
-        hx-swap="innerHTML">
-    {% csrf_token %}
-    <button type="submit" class="btn btn-sm btn-ghost">Cancel request</button>
-  </form>
+{% if pending_join_request %}
+  {% comment %}
+  The viewer's pending request, as a panel in the invitation's style
+  (invitation_banner.html; keep the two in step): what they asked to join
+  as, their message, when, and Cancel request. Cancel swaps #join-action
+  for the Request to join button (CancelJoinRequestView renders this
+  partial again).
+  {% endcomment %}
+  <section id="project-join-request" aria-labelledby="project-join-request-heading"
+           class="brand-card p-4 sm:p-5 border-l-4 border-l-brand-coral flex flex-col sm:flex-row sm:items-center gap-4">
+    <div class="flex-1 min-w-0 flex flex-col gap-1">
+      <h2 id="project-join-request-heading" class="text-xs uppercase tracking-wider text-brand-coral font-semibold">Request pending</h2>
+      <p class="text-sm text-brand-text">
+        You requested to join this project as <strong>{{ pending_join_request.get_requested_privilege_display }}</strong>.
+        The project&rsquo;s Leads will review it.
+      </p>
+      {% if pending_join_request.message %}
+        <p class="text-sm text-brand-text/80 italic whitespace-pre-line [overflow-wrap:anywhere]">&ldquo;{{ pending_join_request.message }}&rdquo;</p>
+      {% endif %}
+      <p class="text-xs text-brand-text/60">Requested {{ pending_join_request.created_at|date:"M j, Y" }}</p>
+    </div>
+
+    <form method="post" class="flex flex-wrap gap-2 shrink-0"
+          action="{% url 'projects:cancel_join_request' join_request_pk=pending_join_request.pk %}"
+          hx-post="{% url 'projects:cancel_join_request' join_request_pk=pending_join_request.pk %}"
+          hx-target="#join-action"
+          hx-swap="innerHTML">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm btn-ghost">Cancel request</button>
+    </form>
+  </section>
 {% else %}
-  <button type="button"
-          class="btn btn-sm bg-brand-coral hover:bg-brand-coral/90 text-white border-0"
-          hx-get="{% url 'projects:request_to_join' pk=project.pk %}"
-          hx-target="#join-request-modal-body"
-          hx-swap="innerHTML"
-          onclick="document.getElementById('join-request-modal').showModal()">
-    Request to join
-  </button>
+  <div class="flex flex-wrap gap-2 justify-end">
+    <button type="button"
+            class="btn btn-sm bg-brand-coral hover:bg-brand-coral/90 text-white border-0"
+            hx-get="{% url 'projects:request_to_join' pk=project.pk %}"
+            hx-target="#join-request-modal-body"
+            hx-swap="innerHTML"
+            onclick="document.getElementById('join-request-modal').showModal()">
+      Request to join
+    </button>
+  </div>
 {% endif %}

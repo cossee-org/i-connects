@@ -1,0 +1,45 @@
+{% comment %}
+  The task's Next step box -- on the full page between the way back and
+  the action row, in the side pane between its top bar and the task card:
+  what is waiting on the viewer now (views._next_step) -- their part to
+  finish, parts to review or verify, the task to close -- or, with nothing,
+  what the task is waiting on. In the style of the project page's Request
+  pending panel (projects/partials/join_action.html): a white card with a
+  coral edge and a small coral heading.
+
+  A Lead also gets a line under the steps counting where every part
+  stands (next_step.summary), and Close Task / Re-open Task on the right
+  (task_completion_button.html). Every completion action swaps the
+  Completion block, which sends this box back out of band (oob=True), so
+  it follows each mark, review, verification and close.
+
+  On the full task page and in the side pane. Pass layout="pane" for the
+  pane: the button beside the text, as on the page, until the pane is too
+  narrow to leave the text 14rem (a phone), when it wraps under it.
+
+  Expects task, is_project_manager and next_step.
+{% endcomment %}
+<section id="task-next-step"{% if oob %} hx-swap-oob="true"{% endif %}
+         aria-labelledby="task-next-step-heading"
+         data-layout="{{ layout|default:'page' }}"
+         class="brand-card border-l-4 border-l-brand-coral flex {% if layout == 'pane' %}flex-row flex-wrap items-center p-4 gap-3{% else %}flex-col p-4 sm:p-5 sm:flex-row sm:items-center gap-4{% endif %}">
+  <div class="flex-1 {% if layout == 'pane' %}min-w-[14rem]{% else %}min-w-0{% endif %} flex flex-col gap-1">
+    <h2 id="task-next-step-heading" class="text-xs uppercase tracking-wider text-brand-coral font-semibold">{{ next_step.heading }}</h2>
+    {% if next_step.steps|length == 1 %}
+      <p class="text-sm text-brand-text">{{ next_step.steps.0 }}</p>
+    {% else %}
+      <ol class="text-sm text-brand-text list-decimal pl-5 flex flex-col gap-0.5">
+        {% for step in next_step.steps %}<li>{{ step }}</li>{% endfor %}
+      </ol>
+    {% endif %}
+    {% if next_step.summary %}
+      {# A Lead's view of every part, beside Close Task. #}
+      <p class="text-xs text-brand-text/75" data-next-step-summary>{{ next_step.summary }}</p>
+    {% endif %}
+  </div>
+  {% if is_project_manager %}
+    <div class="flex flex-wrap gap-2 shrink-0">
+      {% include "tasks/partials/task_completion_button.html" with task=task is_project_manager=is_project_manager size="sm" oob=False %}
+    </div>
+  {% endif %}
+</section>

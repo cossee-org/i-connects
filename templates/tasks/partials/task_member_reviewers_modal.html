@@ -30,7 +30,7 @@
       <h3 id="member-reviewers-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
         Reviewers for <span x-text="name"></span>'s part
       </h3>
-      {% infobox "About a part's reviewers" %}Pick which of the task's reviewers review this person's part. Only the reviewers you pick, and Leads, can review it then. With none picked, any of the task's reviewers can review it. A review already given stays whoever gave it, and the reviewer who gave it can still withdraw it.{% endinfobox %}
+      {% infobox "About a part's reviewers" %}Pick which of the task's reviewers review this person's part. Only the reviewers you pick, and Leads, can review it then. With none picked, any of the task's reviewers can review it. Nobody reviews their own part, so its assignee is not offered. A review already given stays whoever gave it, and the reviewer who gave it can still withdraw it.{% endinfobox %}
     </div>
     <form method="post"
           action="{% url 'tasks:member_reviewers' pk=task.pk %}"
@@ -45,7 +45,9 @@
       <fieldset class="flex flex-col gap-2">
         <legend class="text-sm font-medium text-brand-navy mb-1">The task's reviewers</legend>
         {% for r in choices %}
-          <label class="flex items-center gap-2 text-sm cursor-pointer">
+          {# Nobody reviews their own part, so the assignee is not offered for theirs. #}
+          <label class="flex items-center gap-2 text-sm cursor-pointer"
+                 x-show="String(member) !== '{{ r.pk }}'">
             <input type="checkbox" name="reviewers" value="{{ r.pk }}"
                    class="checkbox checkbox-sm"
                    x-model="selected"

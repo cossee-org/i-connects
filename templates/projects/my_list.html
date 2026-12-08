@@ -243,7 +243,14 @@
   </noscript>
 </form>
 
-<div id="project-results">
+{# Starring a project reloads the list (same search and filters) in its new #}
+{# order -- favorites first -- and puts focus back on that project's star. #}
+<div id="project-results"
+     hx-get="{% url 'projects:my_list' %}"
+     hx-trigger="project-favorites-changed from:body"
+     hx-include="#filter-form-my"
+     hx-swap="innerHTML"
+     hx-on::after-settle="if (event.target === this && window.__refocusFavorite) { const star = document.getElementById(window.__refocusFavorite); if (star) star.focus(); window.__refocusFavorite = null; }">
   {% include "projects/partials/my_list_results.html" %}
 </div>
 

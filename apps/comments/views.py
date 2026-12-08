@@ -1,7 +1,7 @@
 """Comment views: add comment, edit comment, mark read, delete.
 
-Only a task's participants — its creator, assignees and reviewers — may post
-on it, edit what they posted, and so tag people (``services.can_comment``).
+Only a task's participants — its creator, assignees and reviewers, and the
+project's Leads — may post on it, open or closed, edit what they posted, and so tag people (``services.can_comment``).
 Everyone in the project can still read the thread and mark comments read; an
 author can always delete their own comment, and a Lead anyone's.
 """
@@ -238,4 +238,7 @@ class CommentDeleteView(LoginRequiredMixin, View):
         if not (is_author or is_pm):
             return HttpResponse(status=403)
         comment.delete()
-        return HttpResponse(status=204)
+        # An empty 200, not a 204: htmx swaps nothing on a 204, which left the
+        # deleted comment on the page. Swapped outerHTML with nothing, it goes,
+        # and the thread's "No comments yet." shows again once it is alone.
+        return HttpResponse("")

@@ -20,7 +20,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
-from apps.core.enums import MemberPrivileges
+from apps.core.enums import MemberPrivileges, TaskStatus
 from apps.projects.models import Project, ProjectMember, ProjectPrivilege
 from apps.tasks.models import Task
 
@@ -339,6 +339,15 @@ def task_fill(request: HttpRequest, task_pk: int) -> HttpResponse:
     # the ``tags`` JSONField to store submissions without migrating the tasks
     # app. Submissions live under the 'form_data' key.
     existing = (task.tags or {}).get("form_data", {}) if isinstance(task.tags, dict) else {}
+
+    # A closed task takes no changes, its survey response included: a Lead
+    # re-opens it first (``apps.tasks.views.CompletedTaskLockMixin``).
+    if request.method == "POST" and task.status == TaskStatus.COMPLETED:
+        messages.error(
+            request,
+            "This task is closed. A Lead has to re-open it before it can be changed.",
+        )
+        return redirect("forms_builder:task_fill", task_pk=task.pk)
 
     if request.method == "POST":
         dyn = DynamicForm(request.POST)
