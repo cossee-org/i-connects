@@ -2143,6 +2143,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
             is_project_manager=is_project_manager,
             needs_review=needs_review,
             reviewers=task_reviewers,
+            project_member=project_member,
         ),
     }
 
@@ -2156,7 +2157,10 @@ def _name_list(states):
     return f"{names[0]}, {names[1]} and {rest} other{pluralize(rest)}"
 
 
-def _next_step(task, *, assignee_states, my_state, is_project_manager, needs_review, reviewers):
+def _next_step(
+    task, *, assignee_states, my_state, is_project_manager, needs_review, reviewers,
+    project_member,
+):
     """What the task page's Next step box says to the viewer.
 
     ``{"heading", "steps", "waiting"}``: ``steps`` lists what is waiting on
@@ -2184,9 +2188,18 @@ def _next_step(task, *, assignee_states, my_state, is_project_manager, needs_rev
             if my_state["overdue"]
             else "Finish your part, then tick Done in Completion below."
         )
+    # To review: only for a reviewer assigned to the task -- and, on a part
+    # a Lead gave its own reviewers, one of those -- as on the Dashboard and
+    # the Tasks page (TaskQuerySet.with_waiting_on). A Lead may review any
+    # part, but is not asked to unless they are assigned.
+    assigned_reviewer = bool(project_member and task.is_reviewer(project_member))
     to_review = [
         s for s in assignee_states
-        if needs_review and s["awaiting_review"] and s["can_review"]
+        if needs_review
+        and assigned_reviewer
+        and s["awaiting_review"]
+        and s["can_review"]
+        and (not s["part_reviewer_ids"] or project_member.pk in s["part_reviewer_ids"])
     ]
     if to_review:
         steps.append(f"Review the part{pluralize(len(to_review))} marked done by {_name_list(to_review)}.")

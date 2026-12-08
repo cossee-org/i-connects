@@ -6609,3 +6609,50 @@ def test_next_step_box_comes_back_with_each_completion_swap(client, user, other_
     pane = client.post(reopen, {"pane_mode": "1", "surface": "pane"}, HTTP_HX_REQUEST="true").content.decode()
     assert 'id="task-next-step"' not in pane
     assert '<span id="task-completion-button" hx-swap-oob="true"' in pane
+
+
+@pytest.mark.django_db
+def test_to_review_is_only_for_assigned_reviewers_on_every_surface(
+    client, user, other_user, django_user_model
+):
+    """A Lead may review any part but is not asked to: To Review -- on the
+    Dashboard, the Tasks page and the task's Next step box -- is for the
+    task's assigned reviewers only. Assigned, the Lead gets it everywhere."""
+    from apps.tasks.services import mark_own_done
+
+    project, task, lead, contrib = _two_assignee_task(user, other_user)
+    task.assigned_members.remove(lead)
+    third = django_user_model.objects.create_user(email="rev@example.com", password="x")
+    ProjectPrivilege.objects.create(
+        project=project, user=third, privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    reviewer = ProjectMember.objects.create(project=project)
+    reviewer.users.add(third)
+    task.reviewers.add(reviewer)
+    mark_own_done(task=task, member=contrib)
+
+    def surfaces():
+        dashboard = client.get(reverse("projects:dashboard")).content.decode()
+        review_tab = client.get(reverse("tasks:my_list"), {"type": "review"}).content.decode()
+        _page, box = _next_step_box(client, project, task)
+        return dashboard, review_tab, box
+
+    client.force_login(user)  # the Lead, not a reviewer
+    dashboard, review_tab, box = surfaces()
+    assert ">To Review</span>" not in dashboard
+    assert "Moded" not in review_tab
+    assert "Review the part" not in box
+    assert "Nothing is waiting on you. Waiting for the reviewers." in box
+
+    client.force_login(third)  # the assigned reviewer
+    dashboard, review_tab, box = surfaces()
+    assert ">To Review</span>" in dashboard
+    assert "Moded" in review_tab
+    assert f"Review the part marked done by {contrib.display_name}." in box
+
+    task.reviewers.add(lead)  # the Lead, now assigned to review
+    client.force_login(user)
+    dashboard, review_tab, box = surfaces()
+    assert ">To Review</span>" in dashboard
+    assert "Moded" in review_tab
+    assert f"Review the part marked done by {contrib.display_name}." in box
