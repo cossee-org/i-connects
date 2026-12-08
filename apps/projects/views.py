@@ -141,10 +141,12 @@ class DashboardView(LoginRequiredMixin, TemplateView):
     template_name = "dashboard.html"
 
     # Tasks and requests share one list, interleaved by date, and the
-    # dashboard shows its first ITEM_LIMIT rows with a "Show all" that lists
-    # the rest in place (all=1). It does not send the user off to the Tasks
-    # or Requests page: the stat cards above the list already do that.
-    ITEM_LIMIT = 10
+    # dashboard shows its first ITEM_LIMIT rows. Each "Show more" lists
+    # ITEM_LIMIT more in place (shown=N, the rows on show), so a long list
+    # takes several presses and is never laid out all at once; "Show less"
+    # goes back to the first ITEM_LIMIT. It does not send the user off to
+    # the Tasks or Requests page: the stat cards above the list do that.
+    ITEM_LIMIT = 5
 
     # A row is "new" -- a navy edge and a "New" pill, and counted in the
     # "N new" beside the list's heading -- from the moment it arrives for
@@ -228,6 +230,16 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         value = self.request.GET.get(param, default)
         return value if value in allowed else default
 
+    def _shown(self) -> int:
+        """How many rows of the list are on show (``?shown=``): ITEM_LIMIT
+        to begin with, and ITEM_LIMIT more for each Show more. Anything
+        missing, unreadable or below ITEM_LIMIT is ITEM_LIMIT."""
+        try:
+            shown = int(self.request.GET.get("shown", ""))
+        except ValueError:
+            return self.ITEM_LIMIT
+        return max(shown, self.ITEM_LIMIT)
+
     def _url_with(self, **changes):
         """This page's URL with ``changes`` applied to its query string --
         a value of None drops the parameter -- keeping every other control
@@ -256,13 +268,13 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         # --- "Active tasks and requests" controls --------------------------
         current_type = self._choice("type", self._TYPES)
         current_sort = self._choice("sort", self._SORTS, "newest")
-        show_all = self.request.GET.get("all") == "1"
+        shown = self._shown()
         shows_tasks = current_type in self._TASK_TYPE_LABELS
         shows_requests = current_type in self._REQUEST_TYPE_LABELS
         context.update(
             current_type=current_type,
             current_sort=current_sort,
-            show_all=show_all,
+            shown=shown,
             type_options=self.TYPE_OPTIONS,
             type_separators_before=self.TYPE_SEPARATORS_BEFORE,
             type_group_heads=self.TYPE_GROUP_HEADS,
@@ -274,10 +286,10 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             ),
             current_sort_short=next(s for v, _l, s in self.SORT_OPTIONS if v == current_sort),
             open_work_label=self._TYPE_NOUNS[current_type],
-            # The list's Show all / Show less, each keeping every other
+            # The list's Show more / Show less, each keeping every other
             # control as it is.
-            show_all_url=self._url_with(all="1"),
-            show_fewer_url=self._url_with(all=None),
+            show_more_url=self._url_with(shown=str(shown + self.ITEM_LIMIT)),
+            show_fewer_url=self._url_with(shown=None),
         )
 
         # --- Privilege map -------------------------------------------------
@@ -437,7 +449,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         if current_type in type_filters:
             matching_tasks_qs = matching_tasks_qs.filter(type_filters[current_type])
 
-        # In the merged list's order, so the first ITEM_LIMIT are the ones
+        # In the merged list's order, so the first ``shown`` are the ones
         # it can need. nulls_last keeps undated tasks after the dated ones
         # (SQLite orders NULLs before everything by default, Postgres after).
         # New rows lead in every sort (see the merged list below), so the
@@ -464,10 +476,9 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 .prefetch_related("assigned_members")
                 .order_by(*task_order)
             )
-            # The first ITEM_LIMIT tasks are all the merged list can need
-            # until Show all: it shows ITEM_LIMIT rows in all.
-            if not show_all:
-                matching_tasks_qs = matching_tasks_qs[: self.ITEM_LIMIT]
+            # The first ``shown`` tasks are all the merged list can need:
+            # it shows ``shown`` rows in all.
+            matching_tasks_qs = matching_tasks_qs[:shown]
             context["active_tasks"] = list(matching_tasks_qs)
 
         # --- Pending approvals (PM only) -----------------------------------
@@ -588,13 +599,14 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             context["active_tasks_match_count"] + context["incoming_request_match_count"]
         )
         context["open_work_match_count"] = match_count
-        # Every new row the list holds, Show all or not.
+        # Every new row the list holds, on show or not.
         context["open_work_new_count"] = new_task_count + sum(
             1 for item in matching_requests if item["is_new"]
         )
-        context["has_more_items"] = match_count > self.ITEM_LIMIT
-        if not show_all:
-            open_work = open_work[: self.ITEM_LIMIT]
+        context["has_more_items"] = match_count > shown
+        # Show less is on offer once Show more has added rows.
+        context["has_fewer_items"] = shown > self.ITEM_LIMIT
+        open_work = open_work[:shown]
         context["open_work"] = open_work
         # The rows of each kind that made it into the list, in list order.
         context["active_tasks"] = [i["obj"] for i in open_work if i["kind"] == "task"]

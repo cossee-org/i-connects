@@ -1113,8 +1113,8 @@ def _active_task_rows(content):
 @pytest.mark.django_db
 def test_dashboard_list_orders_by_deadline_and_caps(client, user):
     """Due soon orders the list by deadline (undated last) and shows
-    its first ITEM_LIMIT rows, then a "Show all" that lists the rest right
-    on the dashboard -- not a link out to the Tasks page."""
+    its first ITEM_LIMIT rows, then a "Show more" that lists more right on
+    the dashboard -- not a link out to the Tasks page."""
     from datetime import timedelta
 
     from django.utils import timezone
@@ -1149,15 +1149,21 @@ def test_dashboard_list_orders_by_deadline_and_caps(client, user):
     assert f"Dated task {overflow - 1}" not in content
     assert "Undated task" not in content
     assert response.context["active_tasks_total"] == overflow + 1
-    # Show all stays on the dashboard, keeping the sort it was on.
-    show_all = reverse("projects:dashboard") + "?sort=due&amp;all=1"
-    assert f'href="{show_all}"' in content
+    # Show more stays on the dashboard, keeping the sort it was on.
+    more = reverse("projects:dashboard") + f"?sort=due&amp;shown={2 * DashboardView.ITEM_LIMIT}"
+    assert f'href="{more}"' in content
+    assert "Show less" not in content
     assert reverse("tasks:my_list") + '"' not in content.split('id="dashboard-open-work-list"')[1]
 
-    expanded = client.get(reverse("projects:dashboard"), {"sort": "due", "all": "1"})
+    expanded = client.get(
+        reverse("projects:dashboard"), {"sort": "due", "shown": 2 * DashboardView.ITEM_LIMIT}
+    )
     names = [t.name for t in expanded.context["active_tasks"]]
     assert names == [f"Dated task {i}" for i in range(overflow)] + ["Undated task"]
-    assert "Show less" in expanded.content.decode()
+    content = expanded.content.decode()
+    assert "Show less" in content
+    # Everything is on show, so there is no more to show.
+    assert "Show more" not in content
 
 
 @pytest.mark.django_db
@@ -1364,7 +1370,7 @@ def test_dashboard_request_list_ignores_requests_the_user_cannot_act_on(client, 
     assert response.context["incoming_request_count"] == 0
     # The list holds the task alone.
     assert [i["kind"] for i in response.context["open_work"]] == ["task"]
-    assert "Show all" not in response.content.decode()
+    assert "Show more" not in response.content.decode()
 
 
 @pytest.mark.django_db
@@ -1476,17 +1482,21 @@ def test_dashboard_interleaves_tasks_and_requests_by_date(client, user, other_us
 
 
 @pytest.mark.django_db
-def test_dashboard_show_all_covers_tasks_and_requests_together(client, user, other_user):
-    """One Show all for the whole list, counting tasks and requests alike."""
+def test_dashboard_show_more_covers_tasks_and_requests_together(client, user, other_user):
+    """One Show more for the whole list, counting tasks and requests alike.
+    Each press lists ITEM_LIMIT more rows, never the whole list at once, so
+    a long list takes several presses; Show less goes back to the start."""
     from apps.projects.views import DashboardView
 
+    limit = DashboardView.ITEM_LIMIT
     project = create_project_with_owner(
         user=user,
         form_data={"name": "Popular", "status": ProjectStatus.ACTIVE, "is_public": True},
     )
     member = ProjectMember.objects.filter(project=project, users=user).first()
-    tasks = DashboardView.ITEM_LIMIT // 2 + 1
-    requests = DashboardView.ITEM_LIMIT // 2 + 1
+    # Enough rows for two presses of Show more and part of a third page.
+    tasks = limit + 2
+    requests = limit + 1
     for i in range(tasks):
         _task(project, member, f"Task {i}").assigned_members.add(member)
     for i in range(requests):
@@ -1496,22 +1506,57 @@ def test_dashboard_show_all_covers_tasks_and_requests_together(client, user, oth
         create_join_request(
             project=project, user=asker, requested_privilege=MemberPrivileges.CONTRIBUTOR
         )
+    total = tasks + requests
+    assert 2 * limit < total < 3 * limit
 
     client.force_login(user)
     url = reverse("projects:dashboard")
 
     capped = client.get(url)
     content = capped.content.decode()
-    assert len(capped.context["open_work"]) == DashboardView.ITEM_LIMIT
-    assert content.count("Show all") == 1
-    assert f'href="{url}?all=1"' in content
+    assert len(capped.context["open_work"]) == limit
+    assert content.count("Show more") == 1
+    assert "Show all" not in content
+    assert "Show less" not in content
+    assert f'href="{url}?shown={2 * limit}"' in content
 
-    expanded = client.get(url, {"all": "1"})
-    assert len(expanded.context["open_work"]) == tasks + requests
-    content = expanded.content.decode()
+    # The first press lists ITEM_LIMIT more, not the rest, and offers more.
+    once = client.get(url, {"shown": 2 * limit})
+    content = once.content.decode()
+    assert len(once.context["open_work"]) == 2 * limit
+    assert f'href="{url}?shown={3 * limit}"' in content
     assert "Show less" in content
     # Show less goes back to the capped list.
     assert f'href="{url}"' in content
+    # Focus lands on the first row the press revealed.
+    assert f"li:nth-child({2 * limit + 1})" in content
+
+    # The second press reaches the end: the rest, and no Show more.
+    twice = client.get(url, {"shown": 3 * limit})
+    content = twice.content.decode()
+    assert len(twice.context["open_work"]) == total
+    assert "Show more" not in content
+    assert "Show less" in content
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("shown", ["", "abc", "-4", "1"])
+def test_dashboard_shown_below_the_cap_means_the_cap(client, user, shown):
+    """An unreadable or too small ``shown`` shows the first ITEM_LIMIT."""
+    from apps.projects.views import DashboardView
+
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Odd", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    for i in range(DashboardView.ITEM_LIMIT + 3):
+        _task(project, member, f"Task {i}").assigned_members.add(member)
+
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"), {"shown": shown})
+    assert len(response.context["open_work"]) == DashboardView.ITEM_LIMIT
+    assert "Show less" not in response.content.decode()
 
 
 @pytest.mark.django_db
@@ -1764,7 +1809,7 @@ def test_dashboard_splits_requests_into_join_requests_and_invitations(client, us
 
 @pytest.mark.django_db
 def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
-    """A filtered list's Show all keeps the filter, and its empty line says
+    """A filtered list's Show more keeps the filter, and its empty line says
     what it was filtered to."""
     from datetime import timedelta
 
@@ -1788,8 +1833,9 @@ def test_dashboard_link_and_empty_line_name_the_narrowed_set(client, user):
     url = reverse("projects:dashboard")
 
     overdue = client.get(url, {"type": "overdue"}).content.decode()
-    assert f'href="{url}?type=overdue&amp;all=1"' in overdue
-    expanded = client.get(url, {"type": "overdue", "all": "1"})
+    more = 2 * DashboardView.ITEM_LIMIT
+    assert f'href="{url}?type=overdue&amp;shown={more}"' in overdue
+    expanded = client.get(url, {"type": "overdue", "shown": more})
     assert expanded.context["active_tasks_match_count"] == overflow
     assert len(expanded.context["open_work"]) == overflow
 
