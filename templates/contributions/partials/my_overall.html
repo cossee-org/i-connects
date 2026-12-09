@@ -69,9 +69,11 @@
 
   {# ── The calendar ── #}
   <h3 class="sr-only">By day</h3>
-  {# Narrower than the year, it opens on the latest weeks, as GitHub does.
-     Relative, so the squares' screen-reader labels (absolutely placed by
-     sr-only) stay inside the scroll box rather than widening the page. #}
+  {% comment %}
+    Narrower than the year, it opens on the latest weeks, as GitHub does.
+    Relative, so the squares' screen-reader labels (absolutely placed by
+    sr-only) stay inside the scroll box rather than widening the page.
+  {% endcomment %}
   <div class="relative overflow-x-auto pb-1" x-init="$nextTick(() => { $el.scrollLeft = $el.scrollWidth })">
     <table class="border-separate border-spacing-[3px] text-xs text-brand-text/60">
       <caption class="sr-only">
