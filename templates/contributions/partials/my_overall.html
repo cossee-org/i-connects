@@ -104,14 +104,7 @@
     </table>
   </div>
 
-  <div class="flex flex-wrap items-center justify-between gap-3 mt-3 text-xs text-brand-text/60">
-    <p>
-      {% if calendar.active_days %}
-        {{ calendar.active_days }} day{{ calendar.active_days|pluralize }} with credit{% if calendar.busiest > 1 %}; the busiest had {{ calendar.busiest }}{% endif %}.
-      {% else %}
-        No credit {% if calendar.year %}in {{ calendar.year }}{% else %}in the past year{% endif %}.
-      {% endif %}
-    </p>
+  <div class="flex flex-wrap items-center justify-end gap-3 mt-3 text-xs text-brand-text/60">
     <div class="flex items-center gap-1" aria-hidden="true">
       <span class="mr-1">Less</span>
       {% for level in calendar.levels %}
