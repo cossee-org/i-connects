@@ -38,6 +38,7 @@ from .services import (
     get_project_contributions,
     get_project_contributions_matrix,
     get_contribution_tiles,
+    get_user_contribution_calendar,
     get_user_contributions,
     get_user_contributions_matrix,
     get_user_credit_projects,
@@ -77,7 +78,22 @@ class ContributionsView(LoginRequiredMixin, TemplateView):
         tiles = get_contribution_tiles(user, project=selected)
         context["contribution_tiles"] = tiles
         context["contribution_total"] = sum(count for _label, count in tiles)
+        # The two views the page switches between, both in the first render
+        # so the switch is instant: the matrix (projects x CRediT roles, or
+        # the calendar beside it) and the list above. The matrix is the same
+        # grid the "Matrix (CSV)" download writes, so it takes every role.
+        context["matrix"] = get_user_contributions_matrix(
+            user, project=selected, all_types=True
+        )
+        context["calendar"] = get_user_contribution_calendar(
+            user, project=selected, year=self._selected_year()
+        )
         return context
+
+    def _selected_year(self):
+        """``?year=`` for the calendar; anything else means the past year."""
+        raw = self.request.GET.get("year") or ""
+        return int(raw) if raw.isdigit() else None
 
     def _selected_project(self, projects):
         raw = self.request.GET.get("project") or ""

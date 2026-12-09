@@ -1,0 +1,133 @@
+{% comment %}
+  Contributions → Matrix → Calendar: a square per day, GitHub-style, shaded
+  by how many contributions the person was credited with that day (the day
+  a lead verified the part, in the site's time zone). Columns are weeks,
+  Sunday to Saturday; the past year by default, or one calendar year picked
+  from the links beside the heading (?year=, carrying the project filter).
+
+  Shade is never the only signal: every square names its day and count to
+  a screen reader (and in a tooltip), and a shaded day is a button that
+  lists that day's contributions under the calendar.
+
+  Needs calendar (from get_user_contribution_calendar), current_project.
+{% endcomment %}
+{% load contribution_tags %}
+{% url 'contributions:contributions' as module_url %}
+<div class="brand-card p-5"
+     x-data="{ selected: '', toggle(day) { this.selected = this.selected === day ? '' : day } }">
+  <div class="flex flex-wrap items-baseline justify-between gap-3 mb-4">
+    <h2 class="text-base font-semibold text-brand-navy">
+      {{ calendar.total }} contribution{{ calendar.total|pluralize }}
+      {% if calendar.year %}in {{ calendar.year }}{% else %}in the past year{% endif %}
+    </h2>
+    <nav aria-label="Calendar year" class="flex flex-wrap gap-1">
+      <a href="{{ module_url }}?{% if current_project %}project={{ current_project }}&amp;{% endif %}year="
+         class="btn btn-ghost btn-xs{% if not calendar.year %} bg-brand-navy/10 text-brand-navy{% endif %}"
+         {% if not calendar.year %}aria-current="page"{% endif %}>Past year</a>
+      {% for year in calendar.years %}
+        <a href="{{ module_url }}?{% if current_project %}project={{ current_project }}&amp;{% endif %}year={{ year }}"
+           class="btn btn-ghost btn-xs{% if calendar.year == year %} bg-brand-navy/10 text-brand-navy{% endif %}"
+           {% if calendar.year == year %}aria-current="page"{% endif %}>{{ year }}</a>
+      {% endfor %}
+    </nav>
+  </div>
+
+  <div class="overflow-x-auto pb-1">
+    <table class="border-separate border-spacing-[3px] text-xs text-brand-text/60">
+      <caption class="sr-only">
+        Contributions per day, {{ calendar.start|date:"F j, Y" }} to {{ calendar.end|date:"F j, Y" }}. Shaded days are buttons that list that day's contributions.
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col" class="font-normal"><span class="sr-only">Day of the week</span></th>
+          {% for month in calendar.months %}
+            <th scope="colgroup" colspan="{{ month.span }}" class="font-normal text-left whitespace-nowrap">{{ month.label }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in calendar.rows %}
+          <tr>
+            <th scope="row" class="font-normal text-left pr-1 leading-none">
+              {# Mon, Wed and Fri only on screen, as there is no room for all seven. #}
+              <span aria-hidden="true">{% if not forloop.counter0|divisibleby:2 %}{{ row.label }}{% endif %}</span>
+              <span class="sr-only">{{ row.name }}</span>
+            </th>
+            {% for cell in row.cells %}
+              <td class="p-0 leading-none">
+                {% if cell %}
+                  {% with day=cell.date|date:"Y-m-d" label=cell.date|date:"l, F j, Y" %}
+                    {% if cell.count %}
+                      <button type="button"
+                              class="block w-3 h-3 rounded-sm {{ cell.level|calendar_level_class }} hover:ring-2 hover:ring-brand-coral/60 focus-visible:ring-2 focus-visible:ring-brand-coral"
+                              :class="selected === '{{ day }}' && 'ring-2 ring-brand-coral'"
+                              :aria-pressed="selected === '{{ day }}' ? 'true' : 'false'"
+                              aria-pressed="false"
+                              @click="toggle('{{ day }}')"
+                              title="{{ cell.count }} contribution{{ cell.count|pluralize }} on {{ cell.date|date:'M j, Y' }}"
+                              aria-label="{{ cell.count }} contribution{{ cell.count|pluralize }} on {{ label }}"></button>
+                    {% else %}
+                      <span class="block w-3 h-3 rounded-sm {{ 0|calendar_level_class }}"
+                            title="No contributions on {{ cell.date|date:'M j, Y' }}"><span class="sr-only">No contributions on {{ label }}</span></span>
+                    {% endif %}
+                  {% endwith %}
+                {% endif %}
+              </td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="flex flex-wrap items-center justify-between gap-3 mt-3 text-xs text-brand-text/60">
+    <p>
+      {% if calendar.active_days %}
+        {{ calendar.active_days }} day{{ calendar.active_days|pluralize }} with credit{% if calendar.busiest > 1 %}; the busiest had {{ calendar.busiest }}{% endif %}.
+      {% else %}
+        No credit {% if calendar.year %}in {{ calendar.year }}{% else %}in the past year{% endif %}.
+      {% endif %}
+    </p>
+    <div class="flex items-center gap-1" aria-hidden="true">
+      <span class="mr-1">Less</span>
+      {% for level in calendar.levels %}
+        <span class="block w-3 h-3 rounded-sm {{ level|calendar_level_class }}"></span>
+      {% endfor %}
+      <span class="ml-1">More</span>
+    </div>
+  </div>
+
+  {# ── The picked day's contributions ── #}
+  {% if calendar.days %}
+    <div class="mt-4 border-t border-brand-light/60 pt-4" aria-live="polite">
+      <p x-show="!selected" class="text-sm text-brand-text/60">Pick a shaded day to see what you were credited for.</p>
+      {% for entry in calendar.days %}
+        <div x-show="selected === '{{ entry.date|date:'Y-m-d' }}'" x-cloak>
+          <h3 class="text-sm font-semibold text-brand-navy mb-2">
+            {{ entry.date|date:"l, F j, Y" }}
+            <span class="font-normal text-brand-text/60">&middot; {{ entry.records|length }} contribution{{ entry.records|length|pluralize }}</span>
+          </h3>
+          <ul class="divide-y divide-brand-light/50 text-sm">
+            {% for record in entry.records %}
+              <li class="py-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span class="font-medium text-brand-text">{{ record.get_contribution_type_display }}</span>
+                <span class="text-brand-text/40" aria-hidden="true">&middot;</span>
+                {% if record.task %}
+                  <a href="{% url 'tasks:detail' project_pk=record.project_id pk=record.task_id %}"
+                     class="text-brand-navy hover:text-brand-coral">{{ record.task.name }}</a>
+                {% else %}
+                  <span class="text-brand-text/50 italic">No task</span>
+                {% endif %}
+                <span class="text-brand-text/60">in
+                  <a href="{% url 'projects:contribution_tracking' pk=record.project_id %}"
+                     class="text-brand-navy hover:text-brand-coral">{{ record.project.name }}</a></span>
+                {% if record.added_by_hand %}<span class="font-bold text-xs">Added manually</span>{% endif %}
+                {% if record.is_review_credit %}<span class="font-bold text-xs">Reviewer credit</span>{% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>

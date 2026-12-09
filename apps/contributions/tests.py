@@ -2510,3 +2510,167 @@ def test_reviewer_credit_is_marked_on_the_pages_and_in_the_list_csv(
     lines = _csv_lines(client.get("/my/contributions.csv"))
     assert lines[0].endswith(",verified_by,credited_as")
     assert lines[1].endswith(",Reviewer")
+
+
+# ---------------------------------------------------------------------------
+# The Contributions module's Matrix and List views, and its calendar
+# ---------------------------------------------------------------------------
+
+
+def _set_closed_at(task, when):
+    """Move a task's credit to the day ``when`` falls on."""
+    from datetime import datetime, time
+
+    from django.utils import timezone as dj_timezone
+
+    at = dj_timezone.make_aware(datetime.combine(when, time(12, 0)))
+    ContributionRecord.objects.filter(task=task).update(closed_at=at)
+
+
+@pytest.mark.django_db
+def test_module_ships_the_matrix_and_the_list(client, user):
+    project_a, col_a, pm_a = _make_project(user, name="Alpha")
+    project_b, col_b, pm_b = _make_project(user, name="Beta")
+    _credit(project_a, col_a, pm_a, pm_a, ContributionType.SOFTWARE)
+    _credit(project_a, col_a, pm_a, pm_a, ContributionType.SOFTWARE)
+    _credit(project_b, col_b, pm_b, pm_b, ContributionType.METHODOLOGY)
+
+    client.force_login(user)
+    resp = client.get(reverse("contributions:contributions"))
+    body = resp.content.decode()
+
+    matrix = resp.context["matrix"]
+    assert matrix["totals"]["grand_total"] == 3
+    # Every role across the top, as the matrix CSV writes it.
+    assert {v for v, _ in matrix["types"]} >= set(CREDIT_ROLES)
+    rows = {row["project"].name: row for row in matrix["rows"]}
+    assert rows["Alpha"]["counts"][ContributionType.SOFTWARE] == 2
+    assert rows["Beta"]["counts"][ContributionType.METHODOLOGY] == 1
+
+    assert 'id="my-contribution-matrix"' in body
+    assert 'id="my-contribution-calendar"' in body
+    assert 'id="my-contribution-list"' in body
+    assert "By role" in body
+    assert "Calendar" in body
+    assert resp.context["calendar"]["total"] == 3
+
+
+@pytest.mark.django_db
+def test_module_matrix_follows_the_project_filter(client, user):
+    project_a, col_a, pm_a = _make_project(user, name="Alpha")
+    project_b, col_b, pm_b = _make_project(user, name="Beta")
+    _credit(project_a, col_a, pm_a, pm_a, ContributionType.SOFTWARE)
+    _credit(project_b, col_b, pm_b, pm_b, ContributionType.METHODOLOGY)
+
+    client.force_login(user)
+    resp = client.get(
+        reverse("contributions:contributions"), {"project": project_b.pk}
+    )
+    assert [row["project"] for row in resp.context["matrix"]["rows"]] == [project_b]
+    assert resp.context["calendar"]["total"] == 1
+
+
+@pytest.mark.django_db
+def test_calendar_counts_each_day_and_shades_by_the_busiest(user):
+    from datetime import date
+
+    from apps.contributions.services import get_user_contribution_calendar
+
+    project, col, pm = _make_project(user)
+    today = date(2026, 12, 9)  # a Wednesday
+    busy = date(2026, 6, 3)
+    for _ in range(4):
+        _set_closed_at(_credit(project, col, pm, pm, ContributionType.SOFTWARE), busy)
+    _set_closed_at(_credit(project, col, pm, pm, ContributionType.SOFTWARE), today)
+    # Too old for the past year, so left out of it.
+    _set_closed_at(
+        _credit(project, col, pm, pm, ContributionType.SOFTWARE), date(2025, 1, 2)
+    )
+
+    cal = get_user_contribution_calendar(user, today=today)
+    assert cal["start"] == date(2025, 12, 10)
+    assert cal["end"] == today
+    assert cal["total"] == 5
+    assert cal["busiest"] == 4
+    assert cal["active_days"] == 2
+    assert cal["years"] == [2026, 2025]
+
+    cells = {c["date"]: c for week in cal["weeks"] for c in week if c}
+    assert len(cells) == 365
+    assert cells[busy]["count"] == 4 and cells[busy]["level"] == 4
+    assert cells[today]["count"] == 1 and cells[today]["level"] == 1
+    assert cells[date(2026, 6, 4)]["level"] == 0
+
+    # Weeks run Sunday to Saturday; days outside the range are padding.
+    assert all(len(week) == 7 for week in cal["weeks"])
+    assert cal["weeks"][0][0] is None  # Sun Dec 7, 2025: before the start
+    assert cal["weeks"][0][3]["date"] == date(2025, 12, 10)
+    assert cal["weeks"][-1][3]["date"] == today
+    assert cal["weeks"][-1][4] is None
+    assert [r["label"] for r in cal["rows"]][:2] == ["Sun", "Mon"]
+    assert sum(m["span"] for m in cal["months"]) == len(cal["weeks"])
+
+    assert [d["date"] for d in cal["days"]] == [today, busy]
+    assert len(cal["days"][1]["records"]) == 4
+
+
+@pytest.mark.django_db
+def test_calendar_shows_one_calendar_year(user):
+    from datetime import date
+
+    from apps.contributions.services import get_user_contribution_calendar
+
+    project, col, pm = _make_project(user)
+    _set_closed_at(
+        _credit(project, col, pm, pm, ContributionType.SOFTWARE), date(2025, 1, 2)
+    )
+    _set_closed_at(
+        _credit(project, col, pm, pm, ContributionType.SOFTWARE), date(2026, 3, 1)
+    )
+
+    cal = get_user_contribution_calendar(user, year=2025, today=date(2026, 12, 9))
+    assert (cal["start"], cal["end"]) == (date(2025, 1, 1), date(2025, 12, 31))
+    assert cal["total"] == 1
+    assert cal["year"] == 2025
+
+    # The current year stops at today; a year in the future is ignored.
+    cal = get_user_contribution_calendar(user, year=2026, today=date(2026, 12, 9))
+    assert cal["end"] == date(2026, 12, 9)
+    cal = get_user_contribution_calendar(user, year=2999, today=date(2026, 12, 9))
+    assert cal["year"] is None
+
+
+@pytest.mark.django_db
+def test_calendar_year_comes_from_the_address(client, user):
+    from django.utils import timezone as dj_timezone
+
+    project, col, pm = _make_project(user)
+    _credit(project, col, pm, pm, ContributionType.SOFTWARE)
+    this_year = dj_timezone.localdate().year
+
+    client.force_login(user)
+    resp = client.get(reverse("contributions:contributions"), {"year": this_year})
+    assert resp.context["calendar"]["year"] == this_year
+    body = resp.content.decode()
+    assert f"in {this_year}" in body
+    # A shaded day is a button naming its count.
+    assert 'aria-label="1 contribution on ' in body
+
+    resp = client.get(reverse("contributions:contributions"), {"year": "soon"})
+    assert resp.context["calendar"]["year"] is None
+
+
+def test_calendar_level_steps():
+    from apps.contributions.services import calendar_level
+    from apps.contributions.templatetags.contribution_tags import (
+        calendar_level_class,
+    )
+
+    assert calendar_level(0, 8) == 0
+    assert calendar_level(1, 8) == 1
+    assert calendar_level(3, 8) == 2
+    assert calendar_level(8, 8) == 4
+    assert calendar_level(1, 1) == 4
+    assert calendar_level_class(0) == "bg-brand-lighter"
+    assert calendar_level_class(4) == "bg-brand-navy"
+    assert calendar_level_class(99) == "bg-brand-navy"
