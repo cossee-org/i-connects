@@ -70,74 +70,80 @@
   {# ── The calendar ── #}
   <h3 class="sr-only">By day</h3>
   {% comment %}
-    Narrower than the year, it opens on the latest weeks, as GitHub does.
-    Relative, so the squares' screen-reader labels (absolutely placed by
-    sr-only) stay inside the scroll box rather than widening the page.
+    Centred in the card, with the hint and the legend in one row under it,
+    as wide as the calendar. Wider than the card (All, or a phone), it
+    scrolls, opening on the latest weeks, as GitHub does. The scroll box is
+    relative, so the squares' screen-reader labels (absolutely placed by
+    sr-only) stay inside it rather than widening the page.
   {% endcomment %}
-  <div class="relative overflow-x-auto pb-1" x-init="$nextTick(() => { $el.scrollLeft = $el.scrollWidth })">
-    <table class="border-separate border-spacing-[3px] text-xs text-brand-text/60">
-      <caption class="sr-only">
-        Contributions per day, {{ calendar.start|date:"F j, Y" }} to {{ calendar.end|date:"F j, Y" }}. Shaded days are buttons that list that day's contributions.
-      </caption>
-      <thead>
-        <tr>
-          <th scope="col" class="font-normal"><span class="sr-only">Day of the week</span></th>
-          {% for month in calendar.months %}
-            <th scope="colgroup" colspan="{{ month.span }}" class="font-normal text-left whitespace-nowrap">{{ month.label }}</th>
-          {% endfor %}
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in calendar.rows %}
+  <div class="mx-auto w-fit max-w-full">
+    <div class="relative overflow-x-auto pb-1" x-init="$nextTick(() => { $el.scrollLeft = $el.scrollWidth })">
+      <table class="border-separate border-spacing-[3px] text-xs text-brand-text/60">
+        <caption class="sr-only">
+          Contributions per day, {{ calendar.start|date:"F j, Y" }} to {{ calendar.end|date:"F j, Y" }}. Shaded days are buttons that list that day's contributions.
+        </caption>
+        <thead>
           <tr>
-            <th scope="row" class="font-normal text-left pr-1 leading-none">
-              {# Mon, Wed and Fri only on screen, as there is no room for all seven. #}
-              <span aria-hidden="true">{% if not forloop.counter0|divisibleby:2 %}{{ row.label }}{% endif %}</span>
-              <span class="sr-only">{{ row.name }}</span>
-            </th>
-            {% for cell in row.cells %}
-              <td class="p-0 leading-none">
-                {% if cell %}
-                  {% with day=cell.date|date:"Y-m-d" label=cell.date|date:"l, F j, Y" %}
-                    {% if cell.count %}
-                      <button type="button"
-                              class="block w-3 h-3 rounded-sm {{ cell.level|calendar_level_class }} hover:ring-2 hover:ring-brand-coral/60 focus-visible:ring-2 focus-visible:ring-brand-coral"
-                              :class="selected === '{{ day }}' && 'ring-2 ring-brand-coral'"
-                              :aria-pressed="selected === '{{ day }}' ? 'true' : 'false'"
-                              aria-pressed="false"
-                              @click="toggle('{{ day }}')"
-                              title="{{ cell.count }} contribution{{ cell.count|pluralize }} on {{ cell.date|date:'M j, Y' }}"
-                              aria-label="{{ cell.count }} contribution{{ cell.count|pluralize }} on {{ label }}"></button>
-                    {% else %}
-                      <span class="block w-3 h-3 rounded-sm {{ 0|calendar_level_class }}"
-                            title="No contributions on {{ cell.date|date:'M j, Y' }}"><span class="sr-only">No contributions on {{ label }}</span></span>
-                    {% endif %}
-                  {% endwith %}
-                {% endif %}
-              </td>
+            <th scope="col" class="font-normal"><span class="sr-only">Day of the week</span></th>
+            {% for month in calendar.months %}
+              <th scope="colgroup" colspan="{{ month.span }}" class="font-normal text-left whitespace-nowrap">{{ month.label }}</th>
             {% endfor %}
           </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+        </thead>
+        <tbody>
+          {% for row in calendar.rows %}
+            <tr>
+              <th scope="row" class="font-normal text-left pr-1 leading-none">
+                {# Mon, Wed and Fri only on screen, as there is no room for all seven. #}
+                <span aria-hidden="true">{% if not forloop.counter0|divisibleby:2 %}{{ row.label }}{% endif %}</span>
+                <span class="sr-only">{{ row.name }}</span>
+              </th>
+              {% for cell in row.cells %}
+                <td class="p-0 leading-none">
+                  {% if cell %}
+                    {% with day=cell.date|date:"Y-m-d" label=cell.date|date:"l, F j, Y" %}
+                      {% if cell.count %}
+                        <button type="button"
+                                class="block w-3 h-3 rounded-sm {{ cell.level|calendar_level_class }} hover:ring-2 hover:ring-brand-coral/60 focus-visible:ring-2 focus-visible:ring-brand-coral"
+                                :class="selected === '{{ day }}' && 'ring-2 ring-brand-coral'"
+                                :aria-pressed="selected === '{{ day }}' ? 'true' : 'false'"
+                                aria-pressed="false"
+                                @click="toggle('{{ day }}')"
+                                title="{{ cell.count }} contribution{{ cell.count|pluralize }} on {{ cell.date|date:'M j, Y' }}"
+                                aria-label="{{ cell.count }} contribution{{ cell.count|pluralize }} on {{ label }}"></button>
+                      {% else %}
+                        <span class="block w-3 h-3 rounded-sm {{ 0|calendar_level_class }}"
+                              title="No contributions on {{ cell.date|date:'M j, Y' }}"><span class="sr-only">No contributions on {{ label }}</span></span>
+                      {% endif %}
+                    {% endwith %}
+                  {% endif %}
+                </td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
 
-  <div class="flex flex-wrap items-center justify-end gap-3 mt-3 text-xs text-brand-text/60">
-    <div class="flex items-center gap-1" aria-hidden="true">
-      <span class="mr-1">Less</span>
-      {% for level in calendar.levels %}
-        <span class="block w-3 h-3 rounded-sm {{ level|calendar_level_class }}"></span>
-      {% endfor %}
-      <span class="ml-1">More</span>
+    <div class="flex flex-wrap items-center gap-3 mt-3 text-xs text-brand-text/60">
+      {% if calendar.days %}
+        <p x-show="!selected">Pick a shaded day to see what you were credited for.</p>
+      {% endif %}
+      <div class="flex items-center gap-1 ml-auto" aria-hidden="true">
+        <span class="mr-1">Less</span>
+        {% for level in calendar.levels %}
+          <span class="block w-3 h-3 rounded-sm {{ level|calendar_level_class }}"></span>
+        {% endfor %}
+        <span class="ml-1">More</span>
+      </div>
     </div>
   </div>
 
   {# ── The picked day's contributions ── #}
   {% if calendar.days %}
-    <div class="mt-4 border-t border-brand-light/60 pt-4" aria-live="polite">
-      <p x-show="!selected" class="text-sm text-brand-text/60">Pick a shaded day to see what you were credited for.</p>
+    <div aria-live="polite">
       {% for entry in calendar.days %}
-        <div x-show="selected === '{{ entry.date|date:'Y-m-d' }}'" x-cloak>
+        <div x-show="selected === '{{ entry.date|date:'Y-m-d' }}'" x-cloak class="mt-4">
           <h4 class="text-sm font-semibold text-brand-navy mb-2">
             {{ entry.date|date:"l, F j, Y" }}
             <span class="font-normal text-brand-text/60">&middot; {{ entry.records|length }} contribution{{ entry.records|length|pluralize }}</span>
