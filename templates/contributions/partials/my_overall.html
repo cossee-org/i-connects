@@ -1,6 +1,6 @@
 {% comment %}
-  Contributions → Overall: one card holding the contribution calendar and,
-  under it, the totals by role.
+  Contributions → Overall: one card holding the totals by role and, under
+  them, the contribution calendar.
 
   The calendar is a square per day, GitHub-style, shaded
   by how many contributions the person was credited with that day (the day
@@ -24,6 +24,20 @@
 {% url 'contributions:contributions' as module_url %}
 <div class="brand-card p-5"
      x-data="{ selected: '', toggle(day) { this.selected = this.selected === day ? '' : day } }">
+  {# ── Totals by role, over every contribution under the filter ── #}
+  <div class="mb-5 border-b border-brand-light/60 pb-5">
+    <h2 class="sr-only">Contributions by role</h2>
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      {% for label, count in contribution_tiles %}
+        <div class="bg-brand-lighter rounded-md p-3 text-center flex flex-col justify-center">
+          <div class="text-2xl font-semibold text-brand-navy">{{ count }}</div>
+          <div class="text-xs text-brand-text/70 mt-1">{{ label }}</div>
+        </div>
+      {% endfor %}
+    </div>
+    <div class="mt-4 text-sm text-brand-text/80">Total: {{ contribution_total }}</div>
+  </div>
+
   <div class="flex flex-wrap items-baseline justify-between gap-3 mb-4">
     <h2 class="text-base font-semibold text-brand-navy">
       {{ calendar.total }} contribution{{ calendar.total|pluralize }}
@@ -140,18 +154,4 @@
       {% endfor %}
     </div>
   {% endif %}
-
-  {# ── Totals by role, over every contribution under the filter ── #}
-  <div class="mt-5 border-t border-brand-light/60 pt-5">
-    <h3 class="sr-only">Contributions by role</h3>
-    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-      {% for label, count in contribution_tiles %}
-        <div class="bg-brand-lighter rounded-md p-3 text-center flex flex-col justify-center">
-          <div class="text-2xl font-semibold text-brand-navy">{{ count }}</div>
-          <div class="text-xs text-brand-text/70 mt-1">{{ label }}</div>
-        </div>
-      {% endfor %}
-    </div>
-    <div class="mt-4 text-sm text-brand-text/80">Total: {{ contribution_total }}</div>
-  </div>
 </div>
