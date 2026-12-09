@@ -497,13 +497,16 @@ def get_user_contribution_calendar(
     *,
     project: Optional[Project] = None,
     year: Optional[int] = None,
+    all_time: bool = False,
     today: Optional[date] = None,
 ) -> dict:
     """A GitHub-style calendar of one user's credit, a square per day.
 
     Each contribution falls on the day it was verified (``closed_at``, in
     the site's time zone). With no ``year`` it covers the past year, ending
-    today; with one, that calendar year, up to today. Columns are weeks,
+    today; with one, that calendar year, up to today. ``all_time`` covers
+    every year there is credit in, from the first one's January to today
+    (``year`` is then ignored). Columns are weeks,
     Sunday to Saturday, so the first and last weeks are padded with
     ``None`` for days outside the range.
 
@@ -518,15 +521,25 @@ def get_user_contribution_calendar(
       so neighbouring names never overlap;
     - ``days``: ``{"date", "records"}`` for each day with credit, newest
       first, for the list under the calendar;
-    - ``total``, ``busiest``, ``active_days``, ``start``, ``end``, ``year``
-      and ``years`` (the years there is credit in, for the year picker).
+    - ``total``, ``busiest``, ``active_days``, ``start``, ``end``, ``year``,
+      ``all_time`` and ``years`` (the years there is credit in, for the
+      year picker).
+
+    Under ``all_time``, a January column is labelled with its year rather
+    than "Jan", so the header says where each year begins.
     """
     today = today or timezone.localdate()
     years = get_user_contribution_years(user, project=project)
+    if all_time:
+        year = None
     if year is not None and not (1 <= year <= today.year):
         year = None
 
-    if year is None:
+    if all_time:
+        first_year = min([*years, today.year])
+        start = min(date(first_year, 1, 1), today - timedelta(days=364))
+        end = today
+    elif year is None:
         end = today
         start = today - timedelta(days=364)
     else:
@@ -582,9 +595,10 @@ def get_user_contribution_calendar(
         if months and months[-1]["key"] == key:
             months[-1]["span"] += 1
         else:
-            months.append(
-                {"key": key, "label": first_day.strftime("%b"), "span": 1}
-            )
+            label = first_day.strftime("%b")
+            if all_time and first_day.month == 1:
+                label = str(first_day.year)
+            months.append({"key": key, "label": label, "span": 1})
     for month in months:
         if month["span"] < 2:
             month["label"] = ""
@@ -604,6 +618,7 @@ def get_user_contribution_calendar(
         "start": start,
         "end": end,
         "year": year,
+        "all_time": all_time,
         "years": years,
         "levels": list(range(CALENDAR_LEVELS + 1)),
     }

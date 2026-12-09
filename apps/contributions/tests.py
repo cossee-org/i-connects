@@ -2547,21 +2547,26 @@ def test_module_ships_its_three_views(client, user):
     assert rows["Alpha"]["counts"][ContributionType.SOFTWARE] == 2
     assert rows["Beta"]["counts"][ContributionType.METHODOLOGY] == 1
 
-    # Three views: Overall (one card, the totals by role over the
-    # calendar), Projects (the matrix) and List.
+    # Three views: Overall (one card: its summary, then the totals by role
+    # over the calendar), Projects (the matrix) and List.
     for view in ("overall", "projects", "list"):
         assert f"setView('{view}')" in body
     assert 'id="my-contribution-overall"' in body
     assert 'id="my-contribution-matrix"' in body
     assert 'id="my-contribution-list"' in body
     overall = body.index('id="my-contribution-overall"')
-    calendar = body.index("in the past year")
-    tiles = body.index("Total: 3")
-    assert overall < tiles < calendar < body.index('id="my-contribution-matrix"')
-    # One card: the shared card's own "Contributions" heading isn't drawn.
     overall_html = body[overall : body.index('id="my-contribution-matrix"')]
+    # One card, headed by its summary: the total, then the calendar's span.
     assert overall_html.count('class="brand-card') == 1
+    heading = re.search(r"<h2[^>]*>(.*?)</h2>", overall_html, re.S).group(1)
+    assert " ".join(heading.split()) == (
+        "3 contributions in total, 3 in the past year"
+    )
+    # The shared card's own heading and "Total:" line aren't drawn; the
+    # tiles come before the calendar.
     assert ">Contributions</h2>" not in overall_html
+    assert "Total:" not in overall_html
+    assert overall_html.index("Software") < overall_html.index("<table")
     assert resp.context["calendar"]["total"] == 3
 
 
@@ -2684,3 +2689,48 @@ def test_calendar_level_steps():
     assert calendar_level_class(0) == "bg-brand-lighter"
     assert calendar_level_class(4) == "bg-brand-navy"
     assert calendar_level_class(99) == "bg-brand-navy"
+
+
+@pytest.mark.django_db
+def test_calendar_all_covers_every_year_with_credit(user):
+    from datetime import date
+
+    from apps.contributions.services import get_user_contribution_calendar
+
+    project, col, pm = _make_project(user)
+    for when in (date(2024, 5, 6), date(2026, 3, 1)):
+        _set_closed_at(_credit(project, col, pm, pm, ContributionType.SOFTWARE), when)
+
+    today = date(2026, 12, 9)
+    cal = get_user_contribution_calendar(
+        user, year=2025, all_time=True, today=today
+    )
+    assert cal["all_time"] is True and cal["year"] is None
+    assert (cal["start"], cal["end"]) == (date(2024, 1, 1), today)
+    assert cal["total"] == 2
+    # Each January column is named for its year.
+    labels = [m["label"] for m in cal["months"]]
+    assert "2025" in labels and "2026" in labels and "Jan" not in labels
+
+    # With no credit at all, All still shows a whole past year.
+    cal = get_user_contribution_calendar(
+        user, project=_make_project(user, name="Q")[0], all_time=True, today=today
+    )
+    assert cal["start"] == date(2025, 12, 10)
+
+
+@pytest.mark.django_db
+def test_calendar_all_from_the_address(client, user):
+    project, col, pm = _make_project(user)
+    _credit(project, col, pm, pm, ContributionType.SOFTWARE)
+
+    client.force_login(user)
+    resp = client.get(reverse("contributions:contributions"), {"year": "all"})
+    assert resp.context["calendar"]["all_time"] is True
+    body = resp.content.decode()
+    heading = re.search(
+        r"<h2 class=\"text-base[^>]*>(.*?)</h2>", body, re.S
+    ).group(1)
+    # Under All the summary is the one number.
+    assert " ".join(heading.split()) == "1 contribution in total"
+    assert 'aria-current="page">All</a>' in body

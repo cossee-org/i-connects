@@ -48,6 +48,11 @@ from .services import (
 )
 
 
+#: ``?year=`` for the calendar's whole history. A year in digits picks that
+#: year; anything else means the past year.
+CALENDAR_ALL_TIME = "all"
+
+
 class ContributionsView(LoginRequiredMixin, TemplateView):
     """The Contributions module: a person's own credit, across every project.
 
@@ -85,15 +90,14 @@ class ContributionsView(LoginRequiredMixin, TemplateView):
         context["matrix"] = get_user_contributions_matrix(
             user, project=selected, all_types=True
         )
+        raw_year = (self.request.GET.get("year") or "").lower()
         context["calendar"] = get_user_contribution_calendar(
-            user, project=selected, year=self._selected_year()
+            user,
+            project=selected,
+            year=int(raw_year) if raw_year.isdigit() else None,
+            all_time=raw_year == CALENDAR_ALL_TIME,
         )
         return context
-
-    def _selected_year(self):
-        """``?year=`` for the calendar; anything else means the past year."""
-        raw = self.request.GET.get("year") or ""
-        return int(raw) if raw.isdigit() else None
 
     def _selected_project(self, projects):
         raw = self.request.GET.get("project") or ""

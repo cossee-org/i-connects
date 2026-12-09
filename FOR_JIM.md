@@ -102,11 +102,12 @@ Two pages show it:
   member.
 - **Contributions** in the sidebar (`/contributions/`) — your own credit
   across every project, filterable by project, in three views picked like
-  the Tasks views: **Overall** — one card with your totals by role on top
+  the Tasks views: **Overall** — one card headed by its summary ("142
+  contributions in total, 129 in the past year"), with your totals by role
   and, under them, a GitHub-style **calendar**, a square per day shaded by
-  how much credit was verified that day (the past year, or one calendar
-  year picked beside its heading, `?year=`; click a shaded day to list its
-  contributions); **Projects** — your projects down the side, every CRediT role
+  how much credit was verified that day (All — every year you have credit
+  in, `?year=all` — the past year, or one calendar year, picked beside the
+  heading; click a shaded day to list its contributions); **Projects** — your projects down the side, every CRediT role
   across the top; and **List** — one row per contribution.
 
 ### 3. Audit log

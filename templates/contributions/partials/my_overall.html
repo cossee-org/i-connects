@@ -1,12 +1,14 @@
 {% comment %}
-  Contributions → Overall: one card holding the totals by role and, under
-  them, the contribution calendar.
+  Contributions → Overall: one card, headed by its summary — every
+  contribution in total, and how many fall in the calendar's span — over
+  the totals by role and, under them, the contribution calendar.
 
   The calendar is a square per day, GitHub-style, shaded
   by how many contributions the person was credited with that day (the day
   a lead verified the part, in the site's time zone). Columns are weeks,
   Sunday to Saturday; the past year by default, or one calendar year picked
-  from the links beside the heading (?year=, carrying the project filter).
+  from the links beside the card's heading (?year=, carrying the project
+  filter).
 
   Shade is never the only signal: every square names its day and count to
   a screen reader (and in a tooltip), and a shaded day is a button that
@@ -14,8 +16,9 @@
 
   The totals are the tiles of _components/contribution_card.html (the
   researcher profile's card, left as it is there), drawn here without
-  that card's own box and "Contributions" heading. They count every
-  contribution under the project filter, not only the calendar's year.
+  that card's own box, "Contributions" heading and "Total:" line (the
+  total is in this card's heading). They count every contribution under
+  the project filter, not only the calendar's year.
 
   Needs calendar (from get_user_contribution_calendar), current_project,
   contribution_tiles and contribution_total.
@@ -24,29 +27,25 @@
 {% url 'contributions:contributions' as module_url %}
 <div class="brand-card p-5"
      x-data="{ selected: '', toggle(day) { this.selected = this.selected === day ? '' : day } }">
-  {# ── Totals by role, over every contribution under the filter ── #}
-  <div class="mb-5 border-b border-brand-light/60 pb-5">
-    <h2 class="sr-only">Contributions by role</h2>
-    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-      {% for label, count in contribution_tiles %}
-        <div class="bg-brand-lighter rounded-md p-3 text-center flex flex-col justify-center">
-          <div class="text-2xl font-semibold text-brand-navy">{{ count }}</div>
-          <div class="text-xs text-brand-text/70 mt-1">{{ label }}</div>
-        </div>
-      {% endfor %}
-    </div>
-    <div class="mt-4 text-sm text-brand-text/80">Total: {{ contribution_total }}</div>
-  </div>
-
+  {% comment %}
+    The card's one heading is its summary: every contribution under the
+    project filter, then how many of them fall in the calendar's span (left
+    off under All, where the two are one number). The links beside it pick
+    that span: All (?year=all, every year there is credit in), the past
+    year, or one calendar year.
+  {% endcomment %}
   <div class="flex flex-wrap items-baseline justify-between gap-3 mb-4">
     <h2 class="text-base font-semibold text-brand-navy">
-      {{ calendar.total }} contribution{{ calendar.total|pluralize }}
-      {% if calendar.year %}in {{ calendar.year }}{% else %}in the past year{% endif %}
+      {{ contribution_total }} contribution{{ contribution_total|pluralize }} in total{% if not calendar.all_time %},
+      {{ calendar.total }} {% if calendar.year %}in {{ calendar.year }}{% else %}in the past year{% endif %}{% endif %}
     </h2>
     <nav aria-label="Calendar year" class="flex flex-wrap gap-1">
+      <a href="{{ module_url }}?{% if current_project %}project={{ current_project }}&amp;{% endif %}year=all"
+         class="btn btn-ghost btn-xs{% if calendar.all_time %} bg-brand-navy/10 text-brand-navy{% endif %}"
+         {% if calendar.all_time %}aria-current="page"{% endif %}>All</a>
       <a href="{{ module_url }}?{% if current_project %}project={{ current_project }}&amp;{% endif %}year="
-         class="btn btn-ghost btn-xs{% if not calendar.year %} bg-brand-navy/10 text-brand-navy{% endif %}"
-         {% if not calendar.year %}aria-current="page"{% endif %}>Past year</a>
+         class="btn btn-ghost btn-xs{% if not calendar.year and not calendar.all_time %} bg-brand-navy/10 text-brand-navy{% endif %}"
+         {% if not calendar.year and not calendar.all_time %}aria-current="page"{% endif %}>Past year</a>
       {% for year in calendar.years %}
         <a href="{{ module_url }}?{% if current_project %}project={{ current_project }}&amp;{% endif %}year={{ year }}"
            class="btn btn-ghost btn-xs{% if calendar.year == year %} bg-brand-navy/10 text-brand-navy{% endif %}"
@@ -55,8 +54,25 @@
     </nav>
   </div>
 
-  {# Narrower than the year, it opens on the latest weeks, as GitHub does. #}
-  <div class="overflow-x-auto pb-1" x-init="$nextTick(() => { $el.scrollLeft = $el.scrollWidth })">
+  {# ── Totals by role, over every contribution under the filter ── #}
+  <div class="mb-5 border-b border-brand-light/60 pb-5">
+    <h3 class="sr-only">By role</h3>
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      {% for label, count in contribution_tiles %}
+        <div class="bg-brand-lighter rounded-md p-3 text-center flex flex-col justify-center">
+          <div class="text-2xl font-semibold text-brand-navy">{{ count }}</div>
+          <div class="text-xs text-brand-text/70 mt-1">{{ label }}</div>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  {# ── The calendar ── #}
+  <h3 class="sr-only">By day</h3>
+  {# Narrower than the year, it opens on the latest weeks, as GitHub does.
+     Relative, so the squares' screen-reader labels (absolutely placed by
+     sr-only) stay inside the scroll box rather than widening the page. #}
+  <div class="relative overflow-x-auto pb-1" x-init="$nextTick(() => { $el.scrollLeft = $el.scrollWidth })">
     <table class="border-separate border-spacing-[3px] text-xs text-brand-text/60">
       <caption class="sr-only">
         Contributions per day, {{ calendar.start|date:"F j, Y" }} to {{ calendar.end|date:"F j, Y" }}. Shaded days are buttons that list that day's contributions.
@@ -120,10 +136,10 @@
       <p x-show="!selected" class="text-sm text-brand-text/60">Pick a shaded day to see what you were credited for.</p>
       {% for entry in calendar.days %}
         <div x-show="selected === '{{ entry.date|date:'Y-m-d' }}'" x-cloak>
-          <h3 class="text-sm font-semibold text-brand-navy mb-2">
+          <h4 class="text-sm font-semibold text-brand-navy mb-2">
             {{ entry.date|date:"l, F j, Y" }}
             <span class="font-normal text-brand-text/60">&middot; {{ entry.records|length }} contribution{{ entry.records|length|pluralize }}</span>
-          </h3>
+          </h4>
           <ul class="divide-y divide-brand-light/50 text-sm">
             {% for record in entry.records %}
               <li class="py-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
