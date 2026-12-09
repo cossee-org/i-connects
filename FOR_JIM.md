@@ -105,9 +105,9 @@ Two pages show it:
   the Tasks views: **Overall** — a GitHub-style **calendar**, a square per
   day shaded by how much credit was verified that day (the past year, or one
   calendar year picked beside its heading, `?year=`; click a shaded day to
-  list its contributions), over the totals-by-role card; **Projects** — your
-  projects down the side, every CRediT role across the top; and **List** —
-  one row per contribution.
+  list its contributions), with the totals by role under it in the same
+  card; **Projects** — your projects down the side, every CRediT role
+  across the top; and **List** — one row per contribution.
 
 ### 3. Audit log
 Every governance-relevant action is recorded in an append-only

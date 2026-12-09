@@ -2547,17 +2547,21 @@ def test_module_ships_its_three_views(client, user):
     assert rows["Alpha"]["counts"][ContributionType.SOFTWARE] == 2
     assert rows["Beta"]["counts"][ContributionType.METHODOLOGY] == 1
 
-    # Three views: Overall (the calendar over the totals card), Projects
-    # (the matrix) and List.
+    # Three views: Overall (one card, the calendar over the totals by
+    # role), Projects (the matrix) and List.
     for view in ("overall", "projects", "list"):
         assert f"setView('{view}')" in body
     assert 'id="my-contribution-overall"' in body
     assert 'id="my-contribution-matrix"' in body
     assert 'id="my-contribution-list"' in body
     overall = body.index('id="my-contribution-overall"')
-    calendar = body.index('id="my-contribution-calendar"')
-    card = body.index("Total: 3")
-    assert overall < calendar < card < body.index('id="my-contribution-matrix"')
+    calendar = body.index("in the past year")
+    tiles = body.index("Total: 3")
+    assert overall < calendar < tiles < body.index('id="my-contribution-matrix"')
+    # One card: the shared card's own "Contributions" heading isn't drawn.
+    overall_html = body[overall : body.index('id="my-contribution-matrix"')]
+    assert overall_html.count('class="brand-card') == 1
+    assert ">Contributions</h2>" not in overall_html
     assert resp.context["calendar"]["total"] == 3
 
 

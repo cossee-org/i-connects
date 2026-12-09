@@ -40,8 +40,8 @@
 
   {% comment %}
     Three views, picked the way the Tasks page picks Kanban, List and
-    Calendar: Overall (the calendar — a square per day, GitHub-style —
-    with the totals by role under it), Projects (your projects x CRediT
+    Calendar: Overall (one card: the calendar — a square per day,
+    GitHub-style — over the totals by role), Projects (your projects x CRediT
     roles, the grid "Matrix (CSV)" writes) and List (one row per
     contribution, which "List (CSV)" writes). All three ship in the first
     render, so the switch is instant; the choice is remembered in
@@ -155,12 +155,9 @@
         {% include "_components/empty_state.html" with title="No contributions yet" body="Credit appears here when a lead verifies a part you have marked done." %}
       {% endif %}
     {% else %}
-      {# ── Overall: the calendar, and the totals by role under it ── #}
-      <div x-show="view === 'overall'" id="my-contribution-overall" class="space-y-6">
-        <div id="my-contribution-calendar">
-          {% include "contributions/partials/my_calendar.html" %}
-        </div>
-        {% include "_components/contribution_card.html" with tiles=contribution_tiles total=contribution_total %}
+      {# ── Overall: one card, the calendar over the totals by role ── #}
+      <div x-show="view === 'overall'" id="my-contribution-overall">
+        {% include "contributions/partials/my_overall.html" %}
       </div>
 
       {# ── Projects: your projects x CRediT roles ── #}

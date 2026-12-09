@@ -1,5 +1,8 @@
 {% comment %}
-  Contributions → Overall, above the totals card: a square per day, GitHub-style, shaded
+  Contributions → Overall: one card holding the contribution calendar and,
+  under it, the totals by role.
+
+  The calendar is a square per day, GitHub-style, shaded
   by how many contributions the person was credited with that day (the day
   a lead verified the part, in the site's time zone). Columns are weeks,
   Sunday to Saturday; the past year by default, or one calendar year picked
@@ -9,7 +12,13 @@
   a screen reader (and in a tooltip), and a shaded day is a button that
   lists that day's contributions under the calendar.
 
-  Needs calendar (from get_user_contribution_calendar), current_project.
+  The totals are the tiles of _components/contribution_card.html (the
+  researcher profile's card, left as it is there), drawn here without
+  that card's own box and "Contributions" heading. They count every
+  contribution under the project filter, not only the calendar's year.
+
+  Needs calendar (from get_user_contribution_calendar), current_project,
+  contribution_tiles and contribution_total.
 {% endcomment %}
 {% load contribution_tags %}
 {% url 'contributions:contributions' as module_url %}
@@ -131,4 +140,18 @@
       {% endfor %}
     </div>
   {% endif %}
+
+  {# ── Totals by role, over every contribution under the filter ── #}
+  <div class="mt-5 border-t border-brand-light/60 pt-5">
+    <h3 class="sr-only">Contributions by role</h3>
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      {% for label, count in contribution_tiles %}
+        <div class="bg-brand-lighter rounded-md p-3 text-center flex flex-col justify-center">
+          <div class="text-2xl font-semibold text-brand-navy">{{ count }}</div>
+          <div class="text-xs text-brand-text/70 mt-1">{{ label }}</div>
+        </div>
+      {% endfor %}
+    </div>
+    <div class="mt-4 text-sm text-brand-text/80">Total: {{ contribution_total }}</div>
+  </div>
 </div>
