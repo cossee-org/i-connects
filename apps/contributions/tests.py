@@ -2513,7 +2513,7 @@ def test_reviewer_credit_is_marked_on_the_pages_and_in_the_list_csv(
 
 
 # ---------------------------------------------------------------------------
-# The Contributions module's Matrix and List views, and its calendar
+# The Contributions module's three views: Overall, Projects and List
 # ---------------------------------------------------------------------------
 
 
@@ -2528,7 +2528,7 @@ def _set_closed_at(task, when):
 
 
 @pytest.mark.django_db
-def test_module_ships_the_matrix_and_the_list(client, user):
+def test_module_ships_its_three_views(client, user):
     project_a, col_a, pm_a = _make_project(user, name="Alpha")
     project_b, col_b, pm_b = _make_project(user, name="Beta")
     _credit(project_a, col_a, pm_a, pm_a, ContributionType.SOFTWARE)
@@ -2547,11 +2547,17 @@ def test_module_ships_the_matrix_and_the_list(client, user):
     assert rows["Alpha"]["counts"][ContributionType.SOFTWARE] == 2
     assert rows["Beta"]["counts"][ContributionType.METHODOLOGY] == 1
 
+    # Three views: Overall (the calendar over the totals card), Projects
+    # (the matrix) and List.
+    for view in ("overall", "projects", "list"):
+        assert f"setView('{view}')" in body
+    assert 'id="my-contribution-overall"' in body
     assert 'id="my-contribution-matrix"' in body
-    assert 'id="my-contribution-calendar"' in body
     assert 'id="my-contribution-list"' in body
-    assert "By role" in body
-    assert "Calendar" in body
+    overall = body.index('id="my-contribution-overall"')
+    calendar = body.index('id="my-contribution-calendar"')
+    card = body.index("Total: 3")
+    assert overall < calendar < card < body.index('id="my-contribution-matrix"')
     assert resp.context["calendar"]["total"] == 3
 
 

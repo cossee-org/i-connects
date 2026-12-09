@@ -1,5 +1,5 @@
 {% comment %}
-  Contributions → Matrix → Calendar: a square per day, GitHub-style, shaded
+  Contributions → Overall, above the totals card: a square per day, GitHub-style, shaded
   by how many contributions the person was credited with that day (the day
   a lead verified the part, in the site's time zone). Columns are weeks,
   Sunday to Saturday; the past year by default, or one calendar year picked
@@ -32,7 +32,8 @@
     </nav>
   </div>
 
-  <div class="overflow-x-auto pb-1">
+  {# Narrower than the year, it opens on the latest weeks, as GitHub does. #}
+  <div class="overflow-x-auto pb-1" x-init="$nextTick(() => { $el.scrollLeft = $el.scrollWidth })">
     <table class="border-separate border-spacing-[3px] text-xs text-brand-text/60">
       <caption class="sr-only">
         Contributions per day, {{ calendar.start|date:"F j, Y" }} to {{ calendar.end|date:"F j, Y" }}. Shaded days are buttons that list that day's contributions.

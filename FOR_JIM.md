@@ -101,13 +101,13 @@ Two pages show it:
   naming its task and the lead who verified it). Visible to every project
   member.
 - **Contributions** in the sidebar (`/contributions/`) — your own credit
-  across every project, filterable by project, in two views: the
-  **Matrix** and the **List** (one row per contribution). The Matrix has
-  two views of its own: **By role** (your projects down the side, every
-  CRediT role across the top) and **Calendar**, a GitHub-style square per
-  day shaded by how much credit was verified that day — the past year, or
-  one calendar year picked beside its heading (`?year=`). Clicking a shaded
-  day lists that day's contributions under the calendar.
+  across every project, filterable by project, in three views picked like
+  the Tasks views: **Overall** — a GitHub-style **calendar**, a square per
+  day shaded by how much credit was verified that day (the past year, or one
+  calendar year picked beside its heading, `?year=`; click a shaded day to
+  list its contributions), over the totals-by-role card; **Projects** — your
+  projects down the side, every CRediT role across the top; and **List** —
+  one row per contribution.
 
 ### 3. Audit log
 Every governance-relevant action is recorded in an append-only
@@ -402,8 +402,8 @@ section and use **Assign reviewers** (**Change reviewers** once set) beside
    - Download "Matrix (CSV)" and "List (CSV)" from the same page.
    - Open **Contributions** in the sidebar — the same credit from your side,
      filterable by project, with both downloads carrying the filter.
-     Switch between **Matrix** and **List**; under Matrix, switch to
-     **Calendar**, pick a year, and click a shaded day to see what it holds.
+     Switch between **Overall**, **Projects** and **List**; on Overall, pick
+     a calendar year and click a shaded day to see what it holds.
 4. **Audit log**
    - Open `/my/activity/` — see your login, signup, project-created, task-created, task-completed, task-approved.
    - As the PM, open `/projects/<id>/activity/` — project-scoped view.
