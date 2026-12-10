@@ -191,7 +191,7 @@
                   {% if s.reminders and not s.is_duplicate or s.remindable and not s.is_duplicate %}
                     <dt class="text-brand-text/60 font-medium">Reminders</dt>
                     <dd data-member-reminders="{{ s.member.pk }}">
-                      {% if s.reminders %}{% include "tasks/partials/task_reminder_history.html" with summary=s.reminders inline=True %}{% else %}<span class="text-brand-text/60">None sent</span>{% endif %}
+                      {% if s.reminders %}{% include "tasks/partials/task_reminder_history.html" with summary=s.reminders inline=True %}{% endif %}
                       {% if s.remindable %}
                         <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
                                 @click="$dispatch('open-remind', { audience: 'assignees', scope: 'individual', member: '{{ s.member.pk }}' })"

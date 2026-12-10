@@ -45,7 +45,12 @@
     {% else %}
       <dt class="text-brand-text/60 font-medium">Duplicates</dt>
       <dd data-duplicates="{{ s.member.pk }}">
-        <span{% if s.part_count == 1 %} class="text-brand-text/60"{% endif %}>{% if s.part_count > 1 %}{{ s.part_count|add:"-1" }} duplicate{{ s.part_count|add:"-1"|pluralize }}: each is marked done, reviewed and verified on its own, and earns its own contribution{% else %}None{% endif %}</span>
+        {# Like the other fields: with none yet, just the way to add one, if any. #}
+        {% if s.part_count > 1 %}
+          <span>{{ s.part_count|add:"-1" }} duplicate{{ s.part_count|add:"-1"|pluralize }}: each is marked done, reviewed and verified on its own, and earns its own contribution</span>
+        {% elif not s.pending_duplicate and not s.can_duplicate and not s.is_viewer or not s.pending_duplicate and not s.can_duplicate and not can_request_duplicate %}
+          <span class="text-brand-text/60" data-no-duplicates>None</span>
+        {% endif %}
         {% with r=s.pending_duplicate %}
           {% if r %}
             <span class="flex flex-col gap-0.5 rounded-md bg-warning/10 px-2 py-1.5" data-duplicate-request="{{ r.pk }}">

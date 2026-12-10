@@ -644,6 +644,18 @@ def test_status_block_offers_duplication_only_on_credit_projects(client, pm_user
     content = _block(client, task)
     assert 'data-duplicate-part="%d"' % alice.pk in content
     assert "data-part-duplicate-modal" in content
+    # With none yet, the Lead gets just the way to add one, as on the other
+    # fields: no "None" beside Duplicate part, no "None sent" beside Send
+    # reminder.
+    assert "data-no-duplicates" not in content
+    assert "None sent" not in content
+
+    # Once the task is closed nobody can add one, so the Lead is told there
+    # are none.
+    close_task(task=task, closed_by=_lead)
+    content = _block(client, task)
+    assert "data-duplicate-part=" not in content
+    assert "data-no-duplicates" in content
 
 
 @pytest.mark.django_db
