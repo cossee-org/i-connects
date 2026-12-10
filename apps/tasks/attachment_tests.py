@@ -875,3 +875,63 @@ def test_ticking_your_own_done_opens_the_attachments_dialog(client, setup):
     modal = _modal(_pane(client, s))
     assert "data-attachments-optional" not in modal
     assert "Save attachments" in modal
+
+
+def _lead_marks(client, s, member, **data):
+    return client.post(
+        reverse("tasks:member_done", kwargs={"pk": s["task"].pk, "member_pk": member.pk}),
+        {"done": "1", "pane_mode": "1", **data},
+        headers={"hx-request": "true"},
+    )
+
+
+@pytest.mark.django_db
+def test_a_lead_ticking_someone_elses_done_opens_the_attachments_dialog(client, setup):
+    """A Lead ticking Done for an assignee gets the Attachments dialog too,
+    titled with that member's name, posting to their member_done."""
+    s = setup
+    client.force_login(s["users"]["alice"])
+    pane = _pane(client, s)
+    row = _row_for(pane, s["bob"])
+    tick = row[row.rindex("<input", 0, row.index("data-mark-done-for")) : row.index("data-mark-done-for")]
+    assert "$dispatch('mark-done-for'" in tick and "hx-post" not in tick
+    url = reverse("tasks:member_done", kwargs={"pk": s["task"].pk, "member_pk": s["bob"].pk})
+    assert url in tick
+
+    modal = _modal(pane)
+    assert "data-attachments-other-form" in modal
+    assert "mode === 'other'" in modal and "data-attachments-optional" in modal
+    # Not for anyone who is not a Lead.
+    client.force_login(s["users"]["carol"])
+    assert "data-attachments-other-form" not in _modal(_pane(client, s))
+
+
+@pytest.mark.django_db
+def test_a_lead_marks_someone_done_with_or_without_attachments(client, setup):
+    s = setup
+    client.force_login(s["users"]["alice"])
+    # Nothing added: done, no attachments.
+    assert _lead_marks(client, s, s["bob"], **_form([""], "")).status_code == 200
+    log = _log(s["task"], s["bob"])
+    assert log.status == TaskStatus.COMPLETED and log.completed_by == s["lead"]
+    assert _evidence(s["task"], s["bob"]) == ([], "")
+    # With some: saved on the assignee's part, and they can see them.
+    assert _lead_marks(client, s, s["dave"], **_form([URL], NOTE)).status_code == 200
+    assert _evidence(s["task"], s["dave"]) == ([URL], NOTE)
+    # A bad link is refused, and nothing is marked.
+    reopen_own(task=s["task"], member=s["bob"])
+    response = _lead_marks(client, s, s["bob"], **_form(["ftp://x"], ""))
+    assert response.status_code == 400 and "Link 1" in response.content.decode()
+    assert _log(s["task"], s["bob"]).status != TaskStatus.COMPLETED
+
+
+@pytest.mark.django_db
+def test_a_leads_dialog_starts_from_what_the_part_kept(client, setup):
+    """Attachments kept from an undone mark pre-fill the Lead's dialog, so
+    marking done again does not wipe them."""
+    s = setup
+    mark_own_done(task=s["task"], member=s["bob"], attachments=EV)
+    reopen_own(task=s["task"], member=s["bob"])
+    client.force_login(s["users"]["alice"])
+    row = _row_for(_pane(client, s), s["bob"])
+    assert URL in row[: row.index("data-mark-done-for")]

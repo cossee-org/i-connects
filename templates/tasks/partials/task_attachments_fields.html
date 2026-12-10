@@ -1,0 +1,56 @@
+{% comment %}
+  The attachments dialog's form fields (task_attachments_modal.html): the
+  links as a table of link fields with Remove on each row and Add another
+  link under it, then the note, then the refusal text. Shared by the
+  dialog's two forms, the viewer's own part and a Lead marking someone
+  else's part done; both edit the dialog's one ``draft``.
+{% endcomment %}
+{# Links first, then the note — the order the read view shows them in. #}
+<h3 class="text-sm font-medium text-brand-navy">Links <span class="font-normal text-brand-text/60">(optional)</span></h3>
+<div class="mt-2 rounded-lg border border-brand-light/60 overflow-hidden" x-show="draft.rows.length">
+  <table class="table table-sm" data-attachments-edit-table>
+    <thead class="bg-brand-lighter text-brand-navy">
+      <tr>
+        <th scope="col" class="w-10">#</th>
+        <th scope="col">Link</th>
+        <th scope="col" class="w-20"><span class="sr-only">Remove</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      <template x-for="(r, i) in draft.rows" :key="r.key">
+        <tr data-attachments-row>
+          <td class="text-brand-text/60" x-text="i + 1"></td>
+          <td>
+            <input type="url" name="attachment_url" maxlength="500"
+                   class="input input-bordered input-sm w-full"
+                   placeholder="https://"
+                   :aria-label="'Link ' + (i + 1)"
+                   x-model="r.url"
+                   data-attachments-url>
+          </td>
+          <td class="text-right">
+            <button type="button" class="btn btn-ghost btn-xs text-error"
+                    @click="draft.rows.splice(i, 1)"
+                    data-attachments-remove>Remove<span class="sr-only" x-text="' link ' + (i + 1)"></span></button>
+          </td>
+        </tr>
+      </template>
+    </tbody>
+  </table>
+</div>
+<p x-show="!draft.rows.length" class="mt-2 text-sm text-brand-text/60" data-attachments-rows-empty>No links.</p>
+<div class="mt-2 flex items-center gap-2">
+  <button type="button" class="btn btn-ghost btn-sm text-brand-navy"
+          @click="add()" :disabled="draft.rows.length >= limit"
+          data-attachments-add>+ Add another link</button>
+  <span class="text-xs text-brand-text/60" x-text="draft.rows.length + ' of ' + limit"></span>
+</div>
+
+<label class="mt-5 flex flex-col gap-1 text-sm">
+  <span class="font-medium text-brand-navy">Note <span class="font-normal text-brand-text/60">(optional)</span></span>
+  <textarea name="attachment_note" maxlength="1000" rows="3"
+            class="textarea textarea-bordered w-full"
+            x-model="draft.note"
+            data-attachments-note-input></textarea>
+</label>
+<p class="mt-3 text-sm text-error" role="alert" x-show="error" x-text="error" x-cloak data-attachments-error></p>
