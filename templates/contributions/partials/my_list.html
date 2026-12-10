@@ -1,8 +1,11 @@
 {% comment %}
   Contributions → List: every contribution the signed-in person holds,
-  newest first, one row each.
+  newest first, one row each, 20 to a page (?page=). The page controls
+  under the table keep the project filter, and a page link opens the
+  module on this view (see contributions.html).
 
-  Needs records.
+  Needs records (the page's rows), page_obj, is_paginated and
+  current_project.
 {% endcomment %}
 {% load contribution_tags %}
 <div class="brand-card overflow-x-auto">
@@ -57,3 +60,21 @@
     </tbody>
   </table>
 </div>
+
+{% if is_paginated %}
+  <nav class="join mt-6 flex justify-center" aria-label="Contribution list pages">
+    {% if page_obj.has_previous %}
+      <a class="join-item btn btn-sm"
+         href="?{% if current_project %}project={{ current_project }}&amp;{% endif %}page={{ page_obj.previous_page_number }}"
+         aria-label="Previous page">&laquo;</a>
+    {% endif %}
+    <span class="join-item btn btn-sm btn-active" aria-current="page">
+      Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}
+    </span>
+    {% if page_obj.has_next %}
+      <a class="join-item btn btn-sm"
+         href="?{% if current_project %}project={{ current_project }}&amp;{% endif %}page={{ page_obj.next_page_number }}"
+         aria-label="Next page">&raquo;</a>
+    {% endif %}
+  </nav>
+{% endif %}

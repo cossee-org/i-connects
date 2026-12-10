@@ -2570,3 +2570,77 @@ def test_module_matrix_follows_the_project_filter(client, user):
     )
     assert [row["project"] for row in resp.context["matrix"]["rows"]] == [project_b]
     assert resp.context["contribution_total"] == 1
+
+
+def _hand_credit(user, project, n, ctype=ContributionType.SOFTWARE):
+    for _ in range(n):
+        add_contribution(user=user, project=project, contribution_type=ctype, actor=user)
+
+
+@pytest.mark.django_db
+def test_module_list_is_paginated_twenty_to_a_page(client, user):
+    project, _col, _pm = _make_project(user, name="Alpha")
+    _hand_credit(user, project, 25)
+    newest_first = list(
+        ContributionRecord.objects.filter(user=user).order_by("-closed_at", "-id")
+    )
+
+    client.force_login(user)
+    resp = client.get(reverse("contributions:contributions"))
+    assert resp.context["is_paginated"] is True
+    assert list(resp.context["records"]) == newest_first[:20]
+    body = resp.content.decode()
+    assert "Page 1 of 2" in body
+    assert 'aria-label="Next page"' in body
+    assert 'aria-label="Previous page"' not in body
+
+    resp = client.get(reverse("contributions:contributions"), {"page": 2})
+    assert list(resp.context["records"]) == newest_first[20:]
+    body = resp.content.decode()
+    assert "Page 2 of 2" in body
+    assert 'aria-label="Previous page"' in body
+    assert 'aria-label="Next page"' not in body
+
+    # Everything else still counts every record.
+    assert resp.context["contribution_total"] == 25
+    assert resp.context["matrix"]["totals"]["grand_total"] == 25
+    lines = _csv_lines(client.get("/my/contributions.csv"))
+    assert len(lines) == 1 + 25
+
+
+@pytest.mark.django_db
+def test_module_list_pages_keep_the_project_filter(client, user):
+    project_a, _c, _p = _make_project(user, name="Alpha")
+    project_b, _c, _p = _make_project(user, name="Beta")
+    _hand_credit(user, project_a, 21)
+    _hand_credit(user, project_b, 3)
+
+    client.force_login(user)
+    resp = client.get(
+        reverse("contributions:contributions"), {"project": project_a.pk}
+    )
+    assert resp.context["page_obj"].paginator.count == 21
+    assert f"?project={project_a.pk}&amp;page=2" in resp.content.decode()
+
+
+@pytest.mark.django_db
+def test_module_list_page_falls_back_rather_than_404(client, user):
+    project, _col, _pm = _make_project(user)
+    _hand_credit(user, project, 21)
+
+    client.force_login(user)
+    for page, expected in (("99", 2), ("nope", 1), ("0", 2)):
+        resp = client.get(reverse("contributions:contributions"), {"page": page})
+        assert resp.status_code == 200
+        assert resp.context["page_obj"].number == expected
+
+
+@pytest.mark.django_db
+def test_module_list_of_one_page_shows_no_page_controls(client, user):
+    project, _col, _pm = _make_project(user)
+    _hand_credit(user, project, 20)
+
+    client.force_login(user)
+    resp = client.get(reverse("contributions:contributions"))
+    assert resp.context["is_paginated"] is False
+    assert "Contribution list pages" not in resp.content.decode()

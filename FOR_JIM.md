@@ -105,7 +105,7 @@ Two pages show it:
   the Tasks views: **Overall** — one card headed by your total ("142
   contributions in total") over your totals by role;
   **Projects** — your projects down the side, every CRediT role
-  across the top; and **List** — one row per contribution.
+  across the top; and **List** — one row per contribution, 20 to a page.
 
 ### 3. Audit log
 Every governance-relevant action is recorded in an append-only
