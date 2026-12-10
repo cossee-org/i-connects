@@ -687,6 +687,31 @@
   </script>
 
   {% comment %}
+    Ticking Done, Reviewed or Verified swaps the whole Completion block
+    (#task-status-block). For a moment the new block has every open part
+    and details row hidden (x-cloak) until Alpine shows them again from the
+    state kept around it, so the page grew shorter and the browser pulled
+    the scroll position up: the page jumped. Hold the block's place at its
+    height until the swap has settled, then let it go, so only a real
+    change in the table's height moves anything.
+  {% endcomment %}
+  <script>
+    document.addEventListener("htmx:beforeSwap", function (event) {
+      var target = event.detail && event.detail.target;
+      if (!target || target.id !== "task-status-block" || !event.detail.shouldSwap) return;
+      var holder = target.parentElement;
+      if (!holder) return;
+      holder.style.minHeight = holder.offsetHeight + "px";
+      document.addEventListener("htmx:afterSettle", function () {
+        // Two frames: Alpine has shown the rows again by then.
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () { holder.style.minHeight = ""; });
+        });
+      }, { once: true });
+    });
+  </script>
+
+  {% comment %}
     Comment box @ list (comments/mention_list.html). The form carries
     x-data="mentionBox()" and holds a JSON script of {candidates, selected}.
     Typing @ at the start of a word opens the project's contributors whose
