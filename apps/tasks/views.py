@@ -3389,11 +3389,15 @@ class TaskLogVerifyView(
                 return HttpResponseBadRequest(
                     "That member is no longer assigned to this task."
                 )
-            # Only the member's current entry carries their state; an older
-            # one is history, and crediting it would skip what came after.
+            # Only the part's current entry carries its state; an older one
+            # is history, and crediting it would skip what came after. Each
+            # of a member's parts -- the original and every duplicate -- has
+            # its own current entry.
             current = (
-                self.task.task_logs.filter(assigned_to_id=log.assigned_to_id)
-                .order_by("-created_at")
+                self.task.task_logs.filter(
+                    assigned_to_id=log.assigned_to_id, copy_no=log.copy_no
+                )
+                .order_by("-created_at", "-pk")
                 .first()
             )
             if current is None or current.pk != log.pk:

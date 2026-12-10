@@ -1035,3 +1035,28 @@ def test_moving_the_tasks_deadline_carries_a_duplicates_own_one(pm_user, user):
     entry = AssigneeDeadline.objects.get(task=task, member=alice, copy_no=2)
     assert entry.deadline == _at(15)
     assert not AssigneeDeadline.objects.filter(task=task, member=alice, copy_no=1).exists()
+
+
+@pytest.mark.django_db
+def test_every_done_part_can_be_verified_from_its_tick(client, pm_user, user):
+    """The Verified tick works on each part, not only the newest: the
+    original and an earlier duplicate are verified though a later duplicate
+    was created after them."""
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    duplicate_part(task=task, member=alice, lead=lead, copies=2)
+    for copy_no in (1, 2, 3):
+        mark_own_done(task=task, member=alice, copy_no=copy_no)
+    client.force_login(pm_user)
+    for copy_no in (1, 2, 3):
+        log = TaskLog.objects.filter(
+            task=task, assigned_to=alice, copy_no=copy_no
+        ).latest("created_at", "pk")
+        response = client.post(
+            reverse("tasks:verify_log", kwargs={"pk": task.pk, "log_pk": log.pk}),
+            {"verified": "1", "pane_mode": "1"},
+            HTTP_HX_REQUEST="true",
+        )
+        assert response.status_code == 200, (copy_no, response.content)
+        log.refresh_from_db()
+        assert log.is_verified
+    assert _credit(user, task=task).count() == 3
