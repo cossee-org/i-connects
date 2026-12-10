@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load project_tags %}
+{% load project_tags task_tags %}
 
 {% block title %}{{ project.name }} &mdash; i&bull;CONNECTS{% endblock %}
 
@@ -102,11 +102,11 @@
     <h2 id="proj-about-heading" class="text-lg font-semibold text-brand-navy mb-3">About</h2>
       {% if project.abstract %}
         <h3 class="text-sm font-semibold text-brand-navy/80 mt-2">Abstract</h3>
-        <p class="whitespace-pre-line text-sm text-brand-text mt-1">{{ project.abstract }}</p>
+        <p class="whitespace-pre-line text-sm text-brand-text mt-1">{{ project.abstract|link_urls }}</p>
       {% endif %}
       {% if project.description %}
         <div class="mt-4" id="proj-desc-wrapper">
-          <p class="whitespace-pre-line text-sm text-brand-text line-clamp-3" id="proj-desc-text">{{ project.description }}</p>
+          <p class="whitespace-pre-line text-sm text-brand-text line-clamp-3" id="proj-desc-text">{{ project.description|link_urls }}</p>
           <button type="button"
                   id="proj-desc-toggle"
                   class="text-brand-text/50 hover:text-brand-text hover:underline text-sm mt-1 hidden"
@@ -142,7 +142,7 @@
       {% endif %}
       {% if project.keywords %}
         <h3 class="text-sm font-semibold text-brand-navy/80 mt-4">Keywords</h3>
-        <p class="text-sm text-brand-text/80 mt-1">{{ project.keywords }}</p>
+        <p class="text-sm text-brand-text/80 mt-1">{{ project.keywords|link_urls }}</p>
       {% endif %}
       {% if not project.abstract and not project.description and not project.keywords %}
         <p class="text-sm text-brand-text/60">No description yet.</p>
@@ -284,16 +284,16 @@
     <h2 class="text-lg font-semibold text-brand-navy mb-3">About</h2>
     {% if project.abstract %}
       <h3 class="text-sm font-semibold text-brand-navy/80 mt-2">Abstract</h3>
-      <p class="whitespace-pre-line text-sm text-brand-text mt-1">{{ project.abstract }}</p>
+      <p class="whitespace-pre-line text-sm text-brand-text mt-1">{{ project.abstract|link_urls }}</p>
     {% endif %}
     {% if project.description %}
       <div class="mt-4">
-        <p class="whitespace-pre-line text-sm text-brand-text">{{ project.description }}</p>
+        <p class="whitespace-pre-line text-sm text-brand-text">{{ project.description|link_urls }}</p>
       </div>
     {% endif %}
     {% if project.keywords %}
       <h3 class="text-sm font-semibold text-brand-navy/80 mt-4">Keywords</h3>
-      <p class="text-sm text-brand-text/80 mt-1">{{ project.keywords }}</p>
+      <p class="text-sm text-brand-text/80 mt-1">{{ project.keywords|link_urls }}</p>
     {% endif %}
     {% if not project.abstract and not project.description and not project.keywords %}
       <p class="text-sm text-brand-text/60">No description yet.</p>
