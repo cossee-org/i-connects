@@ -647,6 +647,43 @@ def test_status_block_offers_duplication_only_on_credit_projects(client, pm_user
 
 
 @pytest.mark.django_db
+def test_a_person_with_duplicates_is_one_row_that_opens_to_their_parts(
+    client, pm_user, user
+):
+    """A member with duplicates shows once, under their name, summing their
+    parts; each part is listed under them (shown on Expand), still with its
+    own ticks and details. A member with one part keeps their one row."""
+    bob_user = _new_user("bob@example.com")
+    _p, task, lead, [alice, bob] = _setup(pm_user, user, bob_user)
+    duplicate_part(task=task, member=alice, lead=lead, copies=2)
+    mark_own_done(task=task, member=alice, copy_no=2)
+    client.force_login(pm_user)
+    content = _block(client, task)
+
+    # One person row for Alice, with her count at each stage.
+    assert content.count('data-assignee-person="%d"' % alice.pk) == 1
+    alice_row = content[content.index('data-assignee-person="%d"' % alice.pk):]
+    alice_row = alice_row[: alice_row.index("</tbody>")]
+    assert 'data-part-count="3"' in alice_row
+    assert 'data-done-tally="1"' in alice_row
+    assert "1 of 3" in alice_row
+    assert 'data-parts-toggle="%d"' % alice.pk in alice_row
+    # Her parts follow, each a table body of its own, hidden until opened.
+    for key in ("%d" % alice.pk, "%d-2" % alice.pk, "%d-3" % alice.pk):
+        assert 'data-assignee-part="%s"' % key in content
+        assert 'data-assignee-row="%s"' % key in content
+        assert 'data-member-details="%s"' % key in content
+    assert content.count('data-part-of="%d"' % alice.pk) == 3
+    assert "x-show=\"openDetails['g%d']\"" % alice.pk in content
+    assert "data-part-original" in content
+
+    # Bob, with one part, is the one row he always was.
+    assert 'data-assignee-summary="%d"' % bob.pk not in content
+    assert 'data-part-of="%d"' % bob.pk not in content
+    assert 'data-assignee-row="%d"' % bob.pk in content
+
+
+@pytest.mark.django_db
 def test_the_csv_names_each_parts_credit(client, pm_user, user):
     project, task, lead, [alice] = _setup(pm_user, user)
     duplicate_part(task=task, member=alice, lead=lead)

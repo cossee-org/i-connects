@@ -1,0 +1,114 @@
+{% comment %}
+  A person with duplicated parts in the Completion table
+  (task_status_block.html), shown as one: a summary row under their name —
+  how many of their parts are done, reviewed and verified
+  (task_part_tally.html), their own start and due dates, reviewers and
+  Remind — whose Expand lists each part under it, Original first, then
+  Duplicate 2, 3, …. Each part has its own ticks and its own Expand for its
+  details (task_part_rows.html with ``nested``), so it is still marked,
+  reviewed and verified on its own.
+
+  The parts are table bodies of their own, after the person's, so each
+  becomes a card of its own on a narrow screen. They carry ``data-part-of``,
+  which the table's sort uses to keep them under their person, and are shown
+  while ``openDetails['g<member pk>']`` is set — kept outside the swap target
+  with the rest of the table's state.
+
+  ``g`` is one of views._member_groups; ``order`` is its place in the
+  server's order.
+{% endcomment %}
+{% load task_tags %}
+{% with s=g.original %}
+<tbody class="completion-person completion-group completion-has-parts" data-assignee-person="{{ g.key }}" data-group="{{ g.key }}" data-part-count="{{ g.part_count }}"
+       data-order="{{ order }}"
+       data-sort-name="{{ g.member.display_name|lower }}"
+       data-sort-done="{{ g.sort_done }}"
+       data-sort-reviewed="{{ g.sort_reviewed }}"
+       data-sort-verified="{{ g.sort_verified }}">
+  {% if s.start_differs or s.deadline_differs or show_review and s.part_reviewers or s.remindable %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
+  <tr data-assignee-summary="{{ g.key }}"{% if has_sub %} class="completion-has-sub"{% endif %}>
+    <td class="cc-name">
+      <div class="flex items-start gap-2 min-w-0">
+        <span class="w-6 h-6 rounded-full bg-brand-navy/80 text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0" aria-hidden="true">{{ g.member.display_name|slice:":1"|upper }}</span>
+        {% if s.profile_url %}<a href="{{ s.profile_url }}" class="text-sm font-medium text-brand-navy hover:text-brand-coral break-words min-w-0 pt-0.5" data-assignee-name>{{ g.member.display_name }}</a>{% else %}<span class="text-sm font-medium text-brand-navy break-words min-w-0 pt-0.5" data-assignee-name>{{ g.member.display_name }}</span>{% endif %}
+        {% if s.is_viewer %}<span class="text-xs text-brand-text/60 shrink-0 pt-1">(you)</span>{% endif %}
+        <span class="shrink-0 mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-brand-lighter text-brand-text/70 text-[10px] font-semibold leading-none" title="{{ g.part_count }} parts: the original and {{ g.part_count|add:'-1' }} duplicate{{ g.part_count|add:'-1'|pluralize }}" data-part-count="{{ g.part_count }}">{{ g.part_count }} parts</span>
+        {% if s.pending_duplicate %}<span class="shrink-0 mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-warning/10 text-brand-navy text-[10px] font-semibold leading-none" data-duplicate-pending>Duplicate requested</span>{% endif %}
+      </div>
+    </td>
+    <td class="cc-stage cc-done" data-label="Done" data-done-tally="{{ g.done_count }}">
+      {% include "tasks/partials/task_part_tally.html" with count=g.done_count total=g.part_count kind="done" word="parts done" %}
+    </td>
+    {% if show_review %}
+      <td class="cc-stage cc-review" data-label="Reviewed" data-review-tally="{{ g.reviewed_count }}">
+        {% if g.reviewed_count or g.done_count %}
+          {% include "tasks/partials/task_part_tally.html" with count=g.reviewed_count total=g.part_count kind="review" word="reviewed" %}
+        {% else %}
+          {% include "tasks/partials/task_part_tally.html" with count=0 total=g.part_count kind="review" dash=True %}
+        {% endif %}
+      </td>
+    {% endif %}
+    <td class="cc-stage cc-verify" data-label="Verified" data-verify-tally="{{ g.verified_count }}">
+      {% if g.verified_count or g.done_count %}
+        {% include "tasks/partials/task_part_tally.html" with count=g.verified_count total=g.part_count kind="verify" word="verified" %}
+      {% else %}
+        {% include "tasks/partials/task_part_tally.html" with count=0 total=g.part_count kind="verify" dash=True %}
+      {% endif %}
+    </td>
+    <td class="cc-toggle px-1 text-right">
+      <button type="button" style="margin-top: -2px"
+              class="inline-flex items-center gap-0.5 h-7 px-1.5 rounded-md text-xs font-medium text-brand-text/70 hover:text-brand-navy hover:bg-brand-navy/10 transition-colors whitespace-nowrap"
+              @click="toggleDetails('g{{ g.key }}')"
+              :aria-expanded="openDetails['g{{ g.key }}'] ? 'true' : 'false'"
+              aria-expanded="false"
+              data-parts-toggle="{{ g.key }}">
+        <span class="completion-toggle-word" x-text="openDetails['g{{ g.key }}'] ? 'Collapse' : 'Expand'">Expand</span><span class="sr-only"> {{ g.part_count }} parts for {{ g.member.display_name }}</span>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 transition-transform" aria-hidden="true"
+             :class="{ 'rotate-180': openDetails['g{{ g.key }}'] }">
+          <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
+        </svg>
+      </button>
+    </td>
+  </tr>
+  {% if has_sub %}
+    {# What belongs to the person rather than a part: their dates and reviewers, and Remind. #}
+    <tr class="completion-sub" data-assignee-sub="{{ g.key }}">
+      <td class="cc-under">
+        {% if s.start_differs or s.deadline_differs or show_review and s.part_reviewers %}
+          <div class="completion-under text-brand-text/70">
+            {% if s.start_differs %}<span class="whitespace-nowrap" data-member-start-line>Starts {{ s.own_start|in_zone:s.start_tz|date:"M j" }}</span>{% endif %}
+            {% if s.deadline_differs %}
+              {% if s.start_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
+              <span class="whitespace-nowrap" data-member-dates><span class="{% if s.overdue %}text-error font-medium{% endif %}">Due {{ s.own_deadline|in_zone:s.deadline_tz|date:"M j" }}</span>{% if s.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
+            {% endif %}
+            {% if show_review and s.part_reviewers %}
+              {% if s.start_differs or s.deadline_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
+              <span class="break-words" data-part-reviewers-line>Reviewer{{ s.part_reviewers|length|pluralize }}: {% for r in s.part_reviewers %}{{ r.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
+            {% endif %}
+          </div>
+        {% endif %}
+      </td>
+      <td class="cc-sub cc-done-sub">
+        {% if s.remindable %}
+          <div class="completion-sub-done">
+            <button type="button"
+                    class="font-medium text-left text-brand-navy no-underline hover:text-brand-coral"
+                    @click="$dispatch('open-remind', { audience: 'assignees', scope: 'individual', member: '{{ g.member.pk }}' })"
+                    aria-haspopup="dialog"
+                    data-remind-member="{{ g.member.pk }}">Remind<span class="sr-only"> {{ g.member.display_name }}</span></button>
+          </div>
+        {% endif %}
+      </td>
+      {% if show_review %}<td class="cc-sub cc-review-sub"></td>{% endif %}
+      <td class="cc-sub cc-verify-sub"></td>
+      <td class="cc-empty"></td>
+    </tr>
+  {% endif %}
+</tbody>
+{% endwith %}
+{% for p in g.parts %}
+  <tbody class="completion-person completion-part{% if p.is_duplicate %} completion-copy{% endif %}" data-assignee-part="{{ p.key }}" data-part-of="{{ g.key }}"{% if p.is_duplicate %} data-copy="{{ p.copy_no }}"{% endif %}
+         x-show="openDetails['g{{ g.key }}']" x-cloak>
+    {% include "tasks/partials/task_part_rows.html" with s=p nested=True %}
+  </tbody>
+{% endfor %}

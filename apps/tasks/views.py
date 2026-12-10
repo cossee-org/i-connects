@@ -1756,6 +1756,54 @@ def _withdraw_prompts(
     }
 
 
+def _stage_sort_key(parts, stage, *, waiting=None):
+    """How the Completion table sorts a person at one stage (``done``,
+    ``reviewed`` or ``verified``): once every part is there, by the latest of
+    them (epoch seconds, 0 for an older record with no time on it); after
+    every timestamp, those partly there; then those waiting on it (a part
+    done, for review and verification); then the rest."""
+    if all(p[stage] for p in parts):
+        times = [p[f"{stage}_at"] for p in parts if p[f"{stage}_at"]]
+        return int(max(times).timestamp()) if times else 0
+    if any(p[stage] for p in parts):
+        return 50000000000
+    if waiting is None:
+        return 100000000000
+    return 100000000000 if any(p[waiting] for p in parts) else 200000000000
+
+
+def _member_groups(assignee_states):
+    """The Completion table's people: each member once, with their parts
+    (the original first, then each duplicate) and how many are done,
+    reviewed and verified. A member with duplicates shows as one row that
+    sums their parts and opens to them; a member with one part shows that
+    part as before."""
+    groups = {}
+    for s in assignee_states:
+        group = groups.get(s["member"].pk)
+        if group is None:
+            group = groups[s["member"].pk] = {
+                "member": s["member"],
+                "key": str(s["member"].pk),
+                "original": s,
+                "parts": [],
+            }
+        group["parts"].append(s)
+    for group in groups.values():
+        parts = group["parts"]
+        group.update(
+            part_count=len(parts),
+            has_parts=len(parts) > 1,
+            done_count=sum(1 for p in parts if p["done"]),
+            reviewed_count=sum(1 for p in parts if p["reviewed"]),
+            verified_count=sum(1 for p in parts if p["verified"]),
+            sort_done=_stage_sort_key(parts, "done"),
+            sort_reviewed=_stage_sort_key(parts, "reviewed", waiting="done"),
+            sort_verified=_stage_sort_key(parts, "verified", waiting="done"),
+        )
+    return list(groups.values())
+
+
 def _task_status_context(task, *, project_member, is_project_manager, viewer=None):
     """Context for the completion status block (per-assignee done state).
 
@@ -2338,6 +2386,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     # One state per member (their original's), for what is about people
     # rather than parts: reminders and the Lead's dates for those not done.
     member_states = [s for s in assignee_states if not s["is_duplicate"]]
+    member_groups = _member_groups(assignee_states)
     # The viewer asks for their part to be duplicated ("Request to
     # duplicate") on a CRediT project while the task is open, one request at
     # a time and while they have room for more parts.
@@ -2393,6 +2442,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         "is_project_manager": is_project_manager,
         "assignee_states": assignee_states,
         "member_states": member_states,
+        "member_groups": member_groups,
         # Duplicating parts (``apps.tasks.duplicates``): the requests waiting
         # on a Lead, the viewer's own, and the choices the dialogs offer.
         "duplicate_requests": (

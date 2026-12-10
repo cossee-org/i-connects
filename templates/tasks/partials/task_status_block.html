@@ -20,6 +20,9 @@
   done_count, reviewed_count, verified_count, verify_done_count,
   verify_reviewed_count, has_completion_actions, assignee_count, is_assignee, my_done, my_state,
   marks_locked, needs_review, show_review, reviewers.
+  member_groups (views._member_groups): the table's people, each with their
+  parts; one with duplicates is a summary row that opens to them
+  (task_part_group.html), the rest one row each (task_part_rows.html).
   Reminders (views._reminder_context): can_remind, remind_assignee_count,
   remind_reviewer_count, reviewer_states, reminder_cooldown_minutes,
   reminder_note_limit, and on each assignee state remindable, remind_cooling
@@ -303,7 +306,9 @@
            dates under the name, View attachments under Done). */
         .completion-table th { vertical-align: middle; }
         .completion-table td { vertical-align: top; }
-        .completion-table:not(.rows-expanded) tbody:nth-of-type(n+4) { display: none; }
+        /* Past the third person, and the parts listed under them. */
+        .completion-table:not(.rows-expanded) tbody.completion-group:nth-child(n+4 of .completion-group),
+        .completion-table:not(.rows-expanded) tbody.completion-group:nth-child(n+4 of .completion-group) ~ tbody { display: none; }
         .completion-table col.completion-name-col { width: 28%; }
         .completion-table.no-review col.completion-name-col { width: 34%; }
         .completion-table col.completion-chevron-col { width: 6.25rem; }
@@ -342,6 +347,20 @@
         .completion-details dl { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 0.4rem 0.9rem; font-size: 0.8125rem; margin: 0; }
         .completion-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem; }
         tbody.completion-person + tbody.completion-person > tr:first-child > td { border-top: 1px solid rgb(189 203 232 / 0.6); }
+        /* A person with duplicates (task_part_group.html): their count at
+           each stage, a round box filled as far as their parts are along,
+           and their parts listed under them on a lighter ground. */
+        .completion-tally { width: 22px; height: 22px; border-radius: 999px; border: 2px solid #9aa3c7; background: #fff; position: relative; flex-shrink: 0; }
+        .completion-tally-done { --tally: #2563eb; }
+        .completion-tally-review { --tally: #7c3aed; }
+        .completion-tally-verify { --tally: #16a34a; }
+        .completion-tally.is-some { border-color: var(--tally); box-shadow: inset 0 0 0 2px #fff; background: conic-gradient(var(--tally) calc(var(--p) * 1%), #fff 0); }
+        .completion-tally.is-all { border-color: var(--tally); background: var(--tally); }
+        .completion-tally.is-all::after { content: ""; position: absolute; left: 6px; top: 2px; width: 6px; height: 11px; border: solid #fff; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+        .completion-table tbody.completion-part > tr:not(.completion-details) > td { background: #f8fafd; }
+        tbody.completion-person + tbody.completion-part > tr:first-child > td { border-top-color: rgb(189 203 232 / 0.35); }
+        .completion-part-dot { width: 6px; height: 6px; border-radius: 999px; background: #9aa3c7; }
+        .completion-part-name { padding-top: 2px; }
 
         /* The table measures its own width, not the screen's: the side pane
            is narrow even on a wide monitor. */
@@ -396,6 +415,10 @@
           .cs-long { display: inline; }
           /* A card has room for the word beside its arrow again. */
           .completion-toggle-word { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+          /* A person's parts: cards set in under theirs. */
+          .completion-table tbody.completion-part { margin-left: 1rem; border-left: 2px solid rgb(189 203 232 / 0.6); }
+          .completion-table tbody.completion-part .completion-under { padding-left: 0; }
+          .completion-tally-note .completion-by::before { content: " "; }
         }
       </style>
       <div class="brand-card overflow-x-auto mt-3 completion-wrap">
@@ -412,7 +435,9 @@
                  const table = this.$root
                  const field = { name: 'sortName', done: 'sortDone', reviewed: 'sortReviewed', verified: 'sortVerified' }[sortKey]
                  const dir = sortDesc ? -1 : 1
-                 const people = [...table.tBodies].sort((a, b) => {
+                 // People only; each person's parts (task_part_group.html)
+                 // follow them, in their own order.
+                 const people = [...table.tBodies].filter(b => b.dataset.group).sort((a, b) => {
                    if (field) {
                      const x = a.dataset[field], y = b.dataset[field]
                      const c = field === 'sortName' ? x.localeCompare(y) : Number(x) - Number(y)
@@ -420,7 +445,10 @@
                    }
                    return Number(a.dataset.order) - Number(b.dataset.order)
                  })
-                 people.forEach(p => table.appendChild(p))
+                 people.forEach(p => {
+                   table.appendChild(p)
+                   table.querySelectorAll(`tbody[data-part-of='${p.dataset.group}']`).forEach(part => table.appendChild(part))
+                 })
                },
                ariaSort(key) { return sortKey === key ? (sortDesc ? 'descending' : 'ascending') : null },
                toggleDetails(pk) { openDetails = { ...openDetails, [pk]: !openDetails[pk] } },
@@ -476,284 +504,27 @@
             <th scope="col"><span class="sr-only">Details</span></th>
           </tr>
         </thead>
-        {% for s in assignee_states %}
-          {% comment %}
-            The sort keys: a done or reviewed part sorts by when (epoch
-            seconds, 0 for an older record with no time on it); the rest
-            sort after every timestamp, awaiting review before not done.
-          {% endcomment %}
-          <tbody class="completion-person{% if s.is_duplicate %} completion-copy{% endif %}" data-assignee-person="{{ s.key }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}
-                 data-order="{{ forloop.counter0 }}"
-                 data-sort-name="{{ s.member.display_name|lower }}"
-                 data-sort-done="{% if s.done %}{% if s.done_at %}{{ s.done_at|date:'U' }}{% else %}0{% endif %}{% else %}100000000000{% endif %}"
-                 data-sort-reviewed="{% if s.reviewed %}{% if s.reviewed_at %}{{ s.reviewed_at|date:'U' }}{% else %}0{% endif %}{% elif s.done %}100000000000{% else %}200000000000{% endif %}"
-                 data-sort-verified="{% if s.verified %}{% if s.verified_at %}{{ s.verified_at|date:'U' }}{% else %}0{% endif %}{% elif s.done %}100000000000{% else %}200000000000{% endif %}">
-            {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers or s.shows_attachments_link or s.review_view or s.verify_view or s.review_add or s.verify_add or s.remindable and not s.is_duplicate %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
-            <tr data-assignee-row="{{ s.key }}"{% if has_sub %} class="completion-has-sub"{% endif %}>
-              <td class="cc-name">
-                {# The name wraps beside the avatar, never below it. #}
-                <div class="flex items-start gap-2 min-w-0">
-                  <span class="w-6 h-6 rounded-full bg-brand-navy/80 text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0" aria-hidden="true">{{ s.member.display_name|slice:":1"|upper }}</span>
-                  {# The name opens the person's public profile. #}
-                  {% if s.profile_url %}<a href="{{ s.profile_url }}" class="text-sm font-medium text-brand-navy hover:text-brand-coral break-words min-w-0 pt-0.5" data-assignee-name>{{ s.member.display_name }}</a>{% else %}<span class="text-sm font-medium text-brand-navy break-words min-w-0 pt-0.5" data-assignee-name>{{ s.member.display_name }}</span>{% endif %}
-                  {% if s.is_viewer %}<span class="text-xs text-brand-text/60 shrink-0 pt-1">(you)</span>{% endif %}
-                  {% if s.is_duplicate %}<span class="shrink-0 mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-brand-navy/10 text-brand-navy text-[10px] font-semibold leading-none" data-part-label>{{ s.part_label }}</span>{% elif s.part_count > 1 %}<span class="shrink-0 mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-brand-lighter text-brand-text/70 text-[10px] font-semibold leading-none" title="{{ s.part_count }} parts: the original and {{ s.part_count|add:'-1' }} duplicate{{ s.part_count|add:'-1'|pluralize }}" data-part-count="{{ s.part_count }}">{{ s.part_count }} parts</span>{% endif %}
-                  {% if s.pending_duplicate %}<span class="shrink-0 mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-warning/10 text-brand-navy text-[10px] font-semibold leading-none" data-duplicate-pending>Duplicate requested</span>{% endif %}
-                </div>
-              </td>
-              <td class="cc-stage cc-done" data-label="Done" data-done-cell data-mark="{% if s.done %}yes{% else %}no{% endif %}">
-                <div class="completion-mark">
-                  {% include "tasks/partials/task_done_tick.html" with s=s task=task %}
-                  {% if s.done %}
-                    {% firstof s.member.display_name as self_name %}
-                    <span class="completion-mark-note text-brand-text/80" data-done-line>{% if s.done_at %}{{ s.done_at|date:"M j" }}{% endif %}<span class="completion-by{% if not s.done_at %} completion-by-first{% endif %}" title="by {% if s.done_by_self %}{{ self_name }}{% elif s.done_by %}{{ s.done_by.display_name }}{% else %}a former member{% endif %}">by {% if s.done_by_self %}{{ self_name }}{% elif s.done_by %}{{ s.done_by.display_name }}{% else %}a former member{% endif %}</span></span>
-                  {% else %}
-                    <span class="completion-mark-note text-brand-text/60"><span class="cs-short">Not yet</span><span class="cs-long">Not done yet</span></span>
-                  {% endif %}
-                </div>
-              </td>
-              {% if show_review %}
-                <td class="cc-stage cc-review" data-label="Reviewed" data-review-cell data-mark="{% if s.reviewed %}yes{% elif s.done %}pending{% else %}none{% endif %}">
-                  <div class="completion-mark">
-                    {% include "tasks/partials/task_review_tick.html" with s=s task=task %}
-                    {% if s.reviewed %}
-                      <span class="completion-mark-note text-brand-text/80" data-review-line>{% if s.reviewed_at %}{{ s.reviewed_at|date:"M j" }}{% endif %}<span class="completion-by{% if not s.reviewed_at %} completion-by-first{% endif %}" title="by {% if s.reviewed_by %}{{ s.reviewed_by.display_name }}{% else %}a former member{% endif %}">by {% if s.reviewed_by %}{{ s.reviewed_by.display_name }}{% else %}a former member{% endif %}</span></span>
-                    {% elif s.review_closed %}
-                      <span class="completion-mark-note text-brand-text/60">Not reviewed</span>
-                    {% elif s.done %}
-                      <span class="completion-mark-note text-brand-text/60"><span class="cs-short">Awaiting</span><span class="cs-long">Awaiting review</span></span>
-                    {% else %}
-                      <span class="completion-mark-note text-brand-text/60" aria-hidden="true">&mdash;</span>
-                    {% endif %}
-                  </div>
-                </td>
-              {% endif %}
-              <td class="cc-stage cc-verify" data-label="Verified" data-verify-cell data-mark="{% if s.verified %}yes{% elif s.done %}pending{% else %}none{% endif %}">
-                <div class="completion-mark">
-                  {% include "tasks/partials/task_verify_tick.html" with s=s task=task %}
-                  {% if s.verified %}
-                    <span class="completion-mark-note text-brand-text/80" data-verify-line>{% if s.verified_at %}{{ s.verified_at|date:"M j" }}{% endif %}<span class="completion-by{% if not s.verified_at %} completion-by-first{% endif %}" title="by {% if s.verified_by %}{{ s.verified_by.display_name }}{% else %}a former member{% endif %}">by {% if s.verified_by %}{{ s.verified_by.display_name }}{% else %}a former member{% endif %}</span></span>
-                  {% elif s.done %}
-                    <span class="completion-mark-note text-brand-text/60"><span class="cs-short">Awaiting</span><span class="cs-long">Awaiting verification</span></span>
-                  {% else %}
-                    <span class="completion-mark-note text-brand-text/60" aria-hidden="true">&mdash;</span>
-                  {% endif %}
-                </div>
-              </td>
-              <td class="cc-toggle px-1 text-right">
-                <button type="button" style="margin-top: -2px"
-                        class="inline-flex items-center gap-0.5 h-7 px-1.5 rounded-md text-xs font-medium text-brand-text/70 hover:text-brand-navy hover:bg-brand-navy/10 transition-colors whitespace-nowrap"
-                        @click="toggleDetails('{{ s.key }}')"
-                        :aria-expanded="openDetails['{{ s.key }}'] ? 'true' : 'false'"
-                        aria-expanded="false"
-                        aria-controls="completion-details-{{ task.pk }}-{{ s.key }}"
-                        data-details-toggle="{{ s.key }}">
-                  <span class="completion-toggle-word" x-text="openDetails['{{ s.key }}'] ? 'Collapse' : 'Expand'">Expand</span><span class="sr-only"> details for {{ s.member.display_name }}{% if s.is_duplicate %}'s {{ s.part_label }}{% endif %}</span>
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 transition-transform" aria-hidden="true"
-                       :class="{ 'rotate-180': openDetails['{{ s.key }}'] }">
-                    <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
-                  </svg>
-                </button>
-              </td>
-            </tr>
+        {% for g in member_groups %}
+          {% if g.has_parts %}
+            {% include "tasks/partials/task_part_group.html" with g=g order=forloop.counter0 %}
+          {% else %}
+            {% with s=g.original %}
             {% comment %}
-              The line under the name, as a row of its own so whatever sits
-              in it lines up across the columns, however tall the row above
-              grew (a "date · by" that wraps): the custom values under the
-              Assignee column — Starts, Due and the custom task type, joined
-              by middle dots — View attachments under Done, and under Reviewed
-              and Verified, once ticked, Add comment (for whoever may comment)
-              or View comment (once there is one, for those who may read it),
-              all level with them.
+              The sort keys (views._member_groups): a done or reviewed part
+              sorts by when (epoch seconds, 0 for an older record with no
+              time on it); the rest sort after every timestamp, awaiting
+              review before not done.
             {% endcomment %}
-            {% if has_sub %}
-              <tr class="completion-sub" data-assignee-sub="{{ s.key }}">
-                <td class="cc-under">
-                  {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers %}
-                    {# One line, the parts joined by a middle dot; it wraps between parts when narrow. #}
-                    <div class="completion-under text-brand-text/70">
-                      {% if s.start_differs %}<span class="whitespace-nowrap" data-member-start-line>Starts {{ s.own_start|in_zone:s.start_tz|date:"M j" }}</span>{% endif %}
-                      {% if s.deadline_differs %}
-                        {% if s.start_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
-                        <span class="whitespace-nowrap" data-member-dates><span class="{% if s.overdue %}text-error font-medium{% endif %}">Due {{ s.own_deadline|in_zone:s.deadline_tz|date:"M j" }}</span>{% if s.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
-                      {% endif %}
-                      {% if s.tracks_credit and s.type_differs %}
-                        {% if s.start_differs or s.deadline_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
-                        <span class="break-words" data-member-type-line>{{ s.contribution_type_label }}</span>
-                      {% endif %}
-                      {% if show_review and s.part_reviewers %}
-                        {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
-                        <span class="break-words" data-part-reviewers-line>Reviewer{{ s.part_reviewers|length|pluralize }}: {% for r in s.part_reviewers %}{{ r.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
-                      {% endif %}
-                    </div>
-                  {% endif %}
-                </td>
-                <td class="cc-sub cc-done-sub">
-                  {% if s.shows_attachments_link %}
-                    <div class="completion-sub-done">{% include "tasks/partials/task_attachments_line.html" with s=s %}</div>
-                  {% endif %}
-                  {% if s.remindable and not s.is_duplicate %}
-                    <div class="completion-sub-done">
-                      <button type="button"
-                              class="font-medium text-left text-brand-navy no-underline hover:text-brand-coral"
-                              @click="$dispatch('open-remind', { audience: 'assignees', scope: 'individual', member: '{{ s.member.pk }}' })"
-                              aria-haspopup="dialog"
-                              data-remind-member="{{ s.member.pk }}">Remind<span class="sr-only"> {{ s.member.display_name }}</span></button>
-                    </div>
-                  {% endif %}
-                </td>
-                {% if show_review %}
-                  <td class="cc-sub cc-review-sub">
-                    {% if s.review_view or s.review_add %}
-                      <div class="completion-sub-done">{% include "tasks/partials/task_comments_link.html" with view=s.review_view|default:s.review_add kind="review" %}</div>
-                    {% endif %}
-                  </td>
-                {% endif %}
-                <td class="cc-sub cc-verify-sub">
-                  {% if s.verify_view or s.verify_add %}
-                    <div class="completion-sub-done">{% include "tasks/partials/task_comments_link.html" with view=s.verify_view|default:s.verify_add kind="verify" %}</div>
-                  {% endif %}
-                </td>
-                <td class="cc-empty"></td>
-              </tr>
-            {% endif %}
-            {% comment %}
-              No id on the row x-show hides: when HTMX swaps the block after a
-              tick it puts an id'd element's old style attribute back, then
-              settles to the new markup's, which has none — wiping Alpine's
-              display:none and opening every closed panel. The id the chevron
-              points at sits on the list inside instead.
-            {% endcomment %}
-            <tr class="completion-details"
-                x-show="openDetails['{{ s.key }}']" x-cloak
-                data-member-details="{{ s.key }}">
-              <td class="cc-details" colspan="{% if show_review %}5{% else %}4{% endif %}">
-                {% if s.verified and s.verified_blocked %}
-                  {# A verified part is frozen; say so above what can no longer change. #}
-                  <p class="mb-2 flex items-start gap-1.5 text-xs text-brand-text/75" data-verified-note>
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
-                    </svg>
-                    <span>{{ s.verified_blocked }}</span>
-                  </p>
-                {% endif %}
-                <dl id="completion-details-{{ task.pk }}-{{ s.key }}">
-                  <dt class="text-brand-text/60 font-medium">Done</dt>
-                  <dd>
-                    {% if s.done %}
-                      <span>{% if s.done_at %}{{ s.done_at|date:"M j" }} &middot; {% endif %}by {% if s.done_by_self %}{{ s.member.display_name }}{% elif s.done_by %}{{ s.done_by.display_name }}{% else %}a former member{% endif %}</span>
-                      {% include "tasks/partials/task_attachments_line.html" with s=s details=True %}
-                    {% else %}
-                      <span class="text-brand-text/60">Not done yet</span>
-                    {% endif %}
-                  </dd>
-                  {% comment %}
-                    Reminders to finish the part: for Leads, and for the
-                    assignee on their own row (``reminders`` is None for
-                    everyone else). A Lead can send one from here too.
-                  {% endcomment %}
-                  {% if s.reminders and not s.is_duplicate or s.remindable and not s.is_duplicate %}
-                    <dt class="text-brand-text/60 font-medium">Reminders</dt>
-                    <dd data-member-reminders="{{ s.member.pk }}">
-                      {% if s.reminders %}{% include "tasks/partials/task_reminder_history.html" with summary=s.reminders inline=True %}{% else %}<span class="text-brand-text/60">None sent</span>{% endif %}
-                      {% if s.remindable %}
-                        <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
-                                @click="$dispatch('open-remind', { audience: 'assignees', scope: 'individual', member: '{{ s.member.pk }}' })"
-                                aria-haspopup="dialog"
-                                data-send-reminder="{{ s.member.pk }}">Send reminder<span class="sr-only"> to {{ s.member.display_name }}</span></button>
-                      {% endif %}
-                    </dd>
-                  {% endif %}
-                  {% comment %}
-                    Who reviews this part: the reviewers a Lead assigned to
-                    it, who alone may review it (Leads aside), or any of the
-                    task's reviewers when none were. A Lead assigns them
-                    from here (task_member_reviewers_modal.html).
-                  {% endcomment %}
-                  {% if needs_review %}
-                    <dt class="text-brand-text/60 font-medium">Reviewers</dt>
-                    <dd data-part-reviewers="{% if s.part_reviewers %}assigned{% else %}any{% endif %}">
-                      <span{% if not s.part_reviewers %} class="text-brand-text/60"{% endif %}>{% if s.part_reviewers %}{% for r in s.part_reviewers %}{{ r.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}Any reviewer{% endif %}</span>
-                      {% if s.can_set_part_reviewers %}
-                        <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
-                                @click="$dispatch('open-part-reviewers', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', selected: [{% for pk in s.part_reviewer_ids %}'{{ pk }}'{% if not forloop.last %}, {% endif %}{% endfor %}], hasOwn: {% if s.part_reviewers %}true{% else %}false{% endif %} })"
-                                aria-haspopup="dialog"
-                                data-set-part-reviewers="{{ s.member.pk }}">{% if s.part_reviewers %}Change reviewers{% else %}Assign reviewers{% endif %}<span class="sr-only"> for {{ s.member.display_name }}'s part</span></button>
-                      {% endif %}
-                    </dd>
-                  {% endif %}
-                  {% if show_review %}
-                    <dt class="text-brand-text/60 font-medium">Reviewed</dt>
-                    <dd>
-                      {% if s.reviewed %}
-                        <span>{% if s.reviewed_at %}{{ s.reviewed_at|date:"M j" }} &middot; {% endif %}by {% if s.reviewed_by %}{{ s.reviewed_by.display_name }}{% else %}a former member{% endif %}</span>
-                        {% if s.review_view or s.review_add %}{% include "tasks/partials/task_comments_link.html" with view=s.review_view|default:s.review_add kind="review" details=True %}{% endif %}
-                      {% elif s.review_closed %}
-                        <span class="text-brand-text/60">Not reviewed</span>
-                      {% elif s.done %}
-                        <span class="text-brand-text/60">Awaiting review</span>
-                      {% else %}
-                        <span class="text-brand-text/60">&mdash;</span>
-                      {% endif %}
-                    </dd>
-                  {% endif %}
-                  <dt class="text-brand-text/60 font-medium">Verified</dt>
-                  <dd>
-                    {% if s.verified %}
-                      <span>{% if s.verified_at %}{{ s.verified_at|date:"M j" }} &middot; {% endif %}by {% if s.verified_by %}{{ s.verified_by.display_name }}{% else %}a former member{% endif %}</span>
-                      {% if s.verify_view or s.verify_add %}{% include "tasks/partials/task_comments_link.html" with view=s.verify_view|default:s.verify_add kind="verify" details=True %}{% endif %}
-                    {% elif s.done %}
-                      <span class="text-brand-text/60">Awaiting verification</span>
-                    {% else %}
-                      <span class="text-brand-text/60">&mdash;</span>
-                    {% endif %}
-                  </dd>
-                  <dt class="text-brand-text/60 font-medium">Custom start date</dt>
-                  <dd data-member-start="{% if s.own_start %}own{% elif s.start_date %}task{% else %}none{% endif %}">
-                    {% if s.own_start %}
-                      <span data-own-start>{{ s.own_start|in_zone:s.start_tz|date:"M j, Y g:i A T" }} &middot; <span data-member-timezone="start">{{ s.start_zone_label }}</span>{% if s.start_reason %} &middot; <span data-date-reason="start">{{ s.start_reason }}</span>{% endif %}</span>
-                    {% endif %}
-                    {% if not s.own_start and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
-                    {% if s.can_set_dates %}
-                      <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
-                              @click="$dispatch('open-start-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_start_input }}', reason: '{{ s.start_reason|escapejs }}', hasOwn: {% if s.own_start %}true{% else %}false{% endif %}, timezone: {% if s.own_start_timezone is None %}null{% else %}'{{ s.own_start_timezone|escapejs }}'{% endif %} })"
-                              aria-haspopup="dialog"
-                              data-set-start-date="{{ s.member.pk }}">{% if s.own_start %}Change start date{% else %}Set custom start date{% endif %}<span class="sr-only"> for {{ s.member.display_name }}</span></button>
-                    {% endif %}
-                  </dd>
-                  <dt class="text-brand-text/60 font-medium">Custom due date</dt>
-                  <dd data-member-deadline="{% if s.own_deadline %}own{% elif s.deadline %}task{% else %}none{% endif %}">
-                    {% if s.own_deadline %}
-                      <span class="flex flex-wrap items-center gap-x-1.5" data-own-deadline>
-                        <span class="{% if s.overdue %}text-error font-medium{% endif %}">{{ s.own_deadline|in_zone:s.deadline_tz|date:"M j, Y g:i A T" }} &middot; <span data-member-timezone="deadline">{{ s.deadline_zone_label }}</span>{% if s.deadline_reason %} &middot; <span data-date-reason="deadline">{{ s.deadline_reason }}</span>{% endif %}</span>
-                        {% if s.overdue %}<span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none">Overdue</span>{% endif %}
-                      </span>
-                    {% endif %}
-                    {% if not s.own_deadline and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
-                    {% if s.can_set_dates %}
-                      <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
-                              @click="$dispatch('open-due-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_deadline_input }}', reason: '{{ s.deadline_reason|escapejs }}', hasOwn: {% if s.own_deadline %}true{% else %}false{% endif %}, timezone: {% if s.own_deadline_timezone is None %}null{% else %}'{{ s.own_deadline_timezone|escapejs }}'{% endif %} })"
-                              aria-haspopup="dialog"
-                              data-set-dates="{{ s.member.pk }}">{% if s.own_deadline %}Change due date{% else %}Set custom due date{% endif %}<span class="sr-only"> for {{ s.member.display_name }}</span></button>
-                    {% endif %}
-                  </dd>
-                  {% if s.tracks_credit %}
-                    <dt class="text-brand-text/60 font-medium">Custom task type</dt>
-                    <dd data-member-type="{% if s.own_type %}own{% else %}task{% endif %}" data-member-type-value="{{ s.contribution_type }}">
-                      {% if s.own_type %}<span>{{ s.contribution_type_label }}</span>{% elif not s.can_set_type %}<span class="text-brand-text/60">&mdash;</span>{% endif %}
-                      {% if s.can_set_type %}
-                        <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
-                                @click="$dispatch('open-member-type', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{% if s.own_type %}{{ s.own_type.contribution_type }}{% endif %}', hasOwn: {% if s.own_type %}true{% else %}false{% endif %}, copy: '{{ s.copy_no }}', part: '{{ s.part_label|escapejs }}' })"
-                                aria-haspopup="dialog"
-                                data-set-type="{{ s.member.pk }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}>{% if s.own_type %}Change type{% else %}Set custom task type{% endif %}<span class="sr-only"> for {{ s.member.display_name }}</span></button>
-                      {% endif %}
-                    </dd>
-                  {% endif %}
-                  {% include "tasks/partials/task_part_duplicates.html" with s=s %}
-                </dl>
-              </td>
-            </tr>
-          </tbody>
+            <tbody class="completion-person completion-group" data-assignee-person="{{ s.key }}" data-group="{{ g.key }}"
+                   data-order="{{ forloop.counter0 }}"
+                   data-sort-name="{{ s.member.display_name|lower }}"
+                   data-sort-done="{{ g.sort_done }}"
+                   data-sort-reviewed="{{ g.sort_reviewed }}"
+                   data-sort-verified="{{ g.sort_verified }}">
+              {% include "tasks/partials/task_part_rows.html" with s=s %}
+            </tbody>
+            {% endwith %}
+          {% endif %}
         {% endfor %}
       </table>
       </div>
@@ -767,7 +538,7 @@
         {% include "tasks/partials/task_member_type_modal.html" with task=task choices=contribution_type_choices %}
       {% endif %}
       {% include "tasks/partials/task_part_duplicate_modals.html" %}
-      {% if assignee_count > 3 %}
+      {% if member_groups|length > 3 %}
         <button type="button"
                 class="mt-1 text-xs font-medium text-brand-navy hover:underline"
                 :aria-expanded="rowsExpanded"
