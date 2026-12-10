@@ -10,9 +10,13 @@
   (``s.is_viewer``, through the self-mark endpoints), and a Lead for anyone
   else (``s.can_mark_done``, posting by member so a row with no entry yet
   still works). Everyone else sees it read-only. An assignee ticking their
-  own part marks it straight away; Add attachment then appears under it, to
-  add a note and links (task_attachments_modal.html). Unticking asks first. A Lead ticking for someone else adds no attachments: those
-  are the assignee's to give.
+  own part opens the attachments dialog (task_attachments_modal.html) on its
+  Mark done form, which does the marking: links and a note are optional, so
+  Mark done with neither still marks it. Cancel leaves it unticked. Once done,
+  Add attachment / View attachment under it reopens the dialog. Unticking
+  asks first. A Lead ticking for someone else gets the same dialog, titled
+  with that member's name and pre-filled with what their part already
+  holds, and its Mark done posts to tasks:member_done.
 
   Once the task is closed every box freezes, the assignee's own included:
   nobody changes a closed task, a Lead included. A frozen box stays
@@ -38,12 +42,10 @@
            title="Untick to undo"
            data-confirm-withdraw="done">
   {% else %}
-    {# Marks it straight away; Add attachment appears under it after. #}
+    {# Opens the attachments dialog (task_attachments_modal.html), which marks it. #}
     <input type="checkbox" class="completion-tick completion-tick-done"
-           hx-post="{% url 'tasks:complete' pk=task.pk %}"
-           hx-vals='{"pane_mode": "1"}'
-           hx-target="#task-status-block"
-           hx-swap="outerHTML"
+           @click.prevent="$dispatch('open-attachments')"
+           aria-haspopup="dialog"
            aria-label="Mark your part done"
            title="Tick to mark your part done"
            data-mark-own-done>
@@ -57,13 +59,14 @@
          title="Untick to undo"
          data-confirm-withdraw="done">
 {% elif s.can_mark_done %}
+  {# Opens the attachments dialog (task_attachments_modal.html), which marks it. #}
+  {{ s.mark_attachments|json_script }}
   <input type="checkbox" class="completion-tick completion-tick-done"
-         hx-post="{% url 'tasks:member_done' pk=task.pk member_pk=s.member.pk %}"
-         hx-vals='{"done": "1", "pane_mode": "1"}'
-         hx-target="#task-status-block"
-         hx-swap="outerHTML"
+         @click.prevent="$dispatch('mark-done-for', { name: '{{ s.member.display_name|escapejs }}', url: '{% url 'tasks:member_done' pk=task.pk member_pk=s.member.pk %}', seed: JSON.parse($el.previousElementSibling.textContent) })"
+         aria-haspopup="dialog"
          aria-label="Mark {{ s.member.display_name }}'s part done"
-         title="Tick to mark done">
+         title="Tick to mark done"
+         data-mark-done-for="{{ s.member.pk }}">
 {% elif s.verified and s.verified_blocked %}
   {# A verified part: a Lead's Done for it is frozen; its assignee unticks #}
   {# their own, or a Lead withdraws the verification first. A click says so. #}

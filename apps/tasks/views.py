@@ -2022,6 +2022,14 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # The assignee's own: what pre-fills their attachments dialog,
                 # kept from an earlier mark they have since undone.
                 "own_attachments": own_attachments if is_viewer else {"links": [], "note": ""},
+                # What pre-fills the dialog when a Lead marks this part done
+                # for its assignee: what it kept from an earlier mark, so
+                # saving does not wipe it. Leads see every part's attachments.
+                "mark_attachments": (
+                    own_attachments
+                    if is_project_manager and not is_viewer and not done
+                    else {"links": [], "note": ""}
+                ),
                 # How many items the dialog lets them add.
                 "attachment_limit": MAX_ATTACHMENTS,
                 # Whether the viewer may change it: their own part, done, and
@@ -2834,7 +2842,11 @@ class TaskMemberDoneView(
     still works for an assignee added without one. A review, by contrast, is a
     verdict on a specific submission that must already exist.
 
-    POST ``done=0`` clears the mark; anything else sets it.
+    POST ``done=0`` clears the mark; anything else sets it. Setting it goes
+    through the attachments dialog, which sends the part's attachments with
+    it (``AttachmentsForm``; links and note both optional, so an empty one
+    still marks it done). A post without them (an older page, a script)
+    marks done and leaves the attachments alone.
 
     The Lead check is inline rather than ``ProjectManagerRequiredMixin``: that
     mixin declines to resolve a project from a URL carrying ``pk`` plus a
@@ -2859,7 +2871,13 @@ class TaskMemberDoneView(
         if request.POST.get("done") in {"0", "false", "no"}:
             reopen_own(task=self.task, member=member, actor=actor)
         else:
-            mark_own_done(task=self.task, member=member, actor=actor)
+            attachments = None
+            if AttachmentsForm.present(request.POST):
+                form = AttachmentsForm(request.POST)
+                if not form.is_valid():
+                    return HttpResponseBadRequest(form.error_text())
+                attachments = form.attachments
+            mark_own_done(task=self.task, member=member, actor=actor, attachments=attachments)
         return _respond_status_block(
             request, self.task,
             project_member=self.project_member,

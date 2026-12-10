@@ -364,8 +364,8 @@ def mark_own_done(
 
     ``attachments`` is the assignee's :class:`Attachments` (links and a note) from
     the mark-done dialog, written with the mark (see :func:`set_attachments`). ``None`` leaves whatever attachments the entry already
-    holds untouched, which is what a Lead marking someone else done passes:
-    the attachments are the assignee's to give. On a part already done and since
+    holds untouched (an older page or a script). A Lead marking someone
+    else done goes through the same dialog, so passes what it sent. On a part already done and since
     reviewed or verified the attachments are frozen (:func:`attachments_editable`),
     so a repeated mark leaves them as they were.
     """

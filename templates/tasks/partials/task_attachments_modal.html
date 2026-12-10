@@ -38,7 +38,19 @@
          to view mode when it came from there, closed when it did not.
          Opened straight in this mode by an ``open-attachments`` window event,
          from the viewer's own Done tick or the plain layout's Mark my part
-         done button.
+         done button: marking a part done always goes through this dialog.
+         Before the part is done it is titled "Attachments for your part"
+         like the edit it becomes, with a line saying links and a note are
+         optional; Mark done with every row blank and no note marks it done
+         with no attachments.
+
+  other  A Lead ticking Done on someone else's part (task_done_tick.html)
+         sends a ``mark-done-for`` window event: {name, url, seed}, where
+         url is that member's tasks:member_done and seed what their part
+         already holds. The same form as edit, titled with their name, whose
+         Mark done posts done=1 with the attachments to url (htmx.ajax, as
+         the withdraw dialog does). Only rendered for a Lead while the task
+         is open.
 
          Saving posts the note and one ``attachment_url`` per row, in order,
          with ``attachment_list`` marking the post as carrying attachments even
@@ -67,14 +79,15 @@
         x-data="{ mode: 'view', origin: 'view',
                   name: '', note: '', links: [], updated: '', own: false, canEdit: false,
                   draft: { note: '', rows: [] }, next: 0, limit: {{ my_state.attachment_limit|default:10 }}, error: '',
+                  url: '', busy: false,
                   isExternal(url) {
                     if (!url) return false
                     try { return new URL(url, location.href).host !== location.host }
                     catch (e) { return true }
                   },
                   row(url) { return { key: this.next++, url: url || '' } },
-                  edit(origin) {
-                    const saved = this.$refs.seed ? JSON.parse(this.$refs.seed.textContent) : { links: [], note: '' }
+                  edit(origin, seed) {
+                    const saved = seed || (this.$refs.seed ? JSON.parse(this.$refs.seed.textContent) : { links: [], note: '' })
                     this.draft = { note: saved.note, rows: saved.links.length ? saved.links.map(url => this.row(url)) : [this.row()] }
                     this.error = ''
                     this.origin = origin
@@ -86,10 +99,16 @@
                     this.draft.rows.push(this.row())
                     // The new row's link field, for keyboard users; $root is
                     // this dialog ($el would be the button clicked).
-                    this.$nextTick(() => [...this.$root.querySelectorAll('[data-attachments-url]')].pop()?.focus())
+                    this.$nextTick(() => [...this.$root.querySelectorAll('[data-attachments-url]')].filter(el => el.offsetParent).pop()?.focus())
+                  },
+                  send() {
+                    this.busy = true; this.error = ''
+                    htmx.ajax('POST', this.url, { source: this.$refs.otherForm, target: '#task-status-block', swap: 'outerHTML' })
+                      .finally(() => { this.busy = false })
                   } }"
         @view-attachments.window="Object.assign($data, { name: '', updated: '', own: false, canEdit: false }, $event.detail, { note: $event.detail.attachments.note, links: $event.detail.attachments.links, mode: 'view', error: '' }); $el.showModal()"
         @open-attachments.window="Object.assign($data, { name: 'your part', own: true, canEdit: true }); edit('direct'); $el.showModal()"
+        @mark-done-for.window="Object.assign($data, { name: $event.detail.name, own: false, canEdit: false, url: $event.detail.url, busy: false }); edit('direct', $event.detail.seed); mode = 'other'; $el.showModal()"
         @keydown.escape.stop>
   {% if my_state %}
     {# The viewer's saved attachments, read by edit(). json_script escapes them for a <script> element. #}
@@ -103,15 +122,20 @@
           <h2 id="attachments-modal-title-{{ task.pk }}" class="text-xl font-semibold text-brand-navy">
             <span x-show="mode === 'view'">Attachments for <span x-text="name"></span></span>
             {% if my_state %}
-              <span x-show="mode === 'edit'" x-cloak>{% if my_done %}Attachments for your part{% else %}Mark your part done{% endif %}</span>
+              <span x-show="mode === 'edit'" x-cloak>Attachments for your part</span>
             {% endif %}
+            <span x-show="mode === 'other'" x-cloak>Attachments for <span x-text="name"></span>'s part</span>
           </h2>
-          {% if my_state %}
-            <span x-show="mode === 'edit'" x-cloak class="inline-flex" data-attachments-info>{% infobox "About attachments" %}Optionally add a note and links to your work, such as documents, shared folders or pull requests. Only this task's reviewers and the project's Leads can see them.{% endinfobox %}</span>
+          {% if my_state or is_project_manager %}
+            <span x-show="mode === 'edit' || mode === 'other'" x-cloak class="inline-flex" data-attachments-info>{% infobox "About attachments" %}Optionally add a note and links to your work, such as documents, shared folders or pull requests. Only this task's reviewers and the project's Leads can see them.{% endinfobox %}</span>
           {% endif %}
         </div>
         {# When they last changed, under the title, above the header's rule. #}
         <p x-show="mode === 'view' && updated" class="mt-1 text-xs text-brand-text/60" data-attachments-updated>Last updated <span x-text="updated"></span></p>
+        {# Marking done: say plainly that nothing has to be added first. #}
+        {% if my_state and not my_done or is_project_manager %}
+          <p x-show="{% if my_state and not my_done %}mode === 'edit' || {% endif %}mode === 'other'" x-cloak class="mt-1 text-xs text-brand-text/60" data-attachments-optional>Links and a note are optional: Mark done saves the part as done with or without them.</p>
+        {% endif %}
       </div>
       <form method="dialog">
         <button class="btn btn-sm btn-circle btn-ghost -mr-2 -mt-1" aria-label="Close">&times;</button>
@@ -199,61 +223,32 @@
         {% csrf_token %}
         <input type="hidden" name="attachment_list" value="1">
         <div class="px-6 py-5 text-brand-text max-h-[60vh] overflow-y-auto">
-          {# Links first, then the note — the order the read view shows them in. #}
-          <h3 class="text-sm font-medium text-brand-navy">Links <span class="font-normal text-brand-text/60">(optional)</span></h3>
-          <div class="mt-2 rounded-lg border border-brand-light/60 overflow-hidden" x-show="draft.rows.length">
-            <table class="table table-sm" data-attachments-edit-table>
-              <thead class="bg-brand-lighter text-brand-navy">
-                <tr>
-                  <th scope="col" class="w-10">#</th>
-                  <th scope="col">Link</th>
-                  <th scope="col" class="w-20"><span class="sr-only">Remove</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                <template x-for="(r, i) in draft.rows" :key="r.key">
-                  <tr data-attachments-row>
-                    <td class="text-brand-text/60" x-text="i + 1"></td>
-                    <td>
-                      <input type="url" name="attachment_url" maxlength="500"
-                             class="input input-bordered input-sm w-full"
-                             placeholder="https://"
-                             :aria-label="'Link ' + (i + 1)"
-                             x-model="r.url"
-                             data-attachments-url>
-                    </td>
-                    <td class="text-right">
-                      <button type="button" class="btn btn-ghost btn-xs text-error"
-                              @click="draft.rows.splice(i, 1)"
-                              data-attachments-remove>Remove<span class="sr-only" x-text="' link ' + (i + 1)"></span></button>
-                    </td>
-                  </tr>
-                </template>
-              </tbody>
-            </table>
-          </div>
-          <p x-show="!draft.rows.length" class="mt-2 text-sm text-brand-text/60" data-attachments-rows-empty>No links.</p>
-          <div class="mt-2 flex items-center gap-2">
-            <button type="button" class="btn btn-ghost btn-sm text-brand-navy"
-                    @click="add()" :disabled="draft.rows.length >= limit"
-                    data-attachments-add>+ Add another link</button>
-            <span class="text-xs text-brand-text/60" x-text="draft.rows.length + ' of ' + limit"></span>
-          </div>
-
-          <label class="mt-5 flex flex-col gap-1 text-sm">
-            <span class="font-medium text-brand-navy">Note <span class="font-normal text-brand-text/60">(optional)</span></span>
-            <textarea name="attachment_note" maxlength="1000" rows="3"
-                      class="textarea textarea-bordered w-full"
-                      x-model="draft.note"
-                      data-attachments-note-input></textarea>
-          </label>
-          <p class="mt-3 text-sm text-error" role="alert" x-show="error" x-text="error" x-cloak data-attachments-error></p>
+          {% include "tasks/partials/task_attachments_fields.html" %}
         </div>
         <div class="flex flex-wrap gap-2 justify-end px-6 py-4 border-t border-brand-light/60">
           <button type="button" class="btn btn-ghost" @click="cancel()">Cancel</button>
           <button type="submit" class="btn bg-brand-coral hover:bg-brand-coral/90 text-white border-0">
             {% if my_done %}Save attachments{% else %}Mark done{% endif %}
           </button>
+        </div>
+      </form>
+    {% endif %}
+
+    {# ---- Mark someone else's part done (a Lead) ---- #}
+    {% if is_project_manager and not marks_locked %}
+      <form x-ref="otherForm" x-show="mode === 'other'" x-cloak
+            @submit.prevent="send()"
+            @htmx:response-error.camel="error = $event.detail.xhr.responseText"
+            data-attachments-other-form>
+        <input type="hidden" name="done" value="1">
+        {% if pane_mode %}<input type="hidden" name="pane_mode" value="1">{% endif %}
+        <input type="hidden" name="attachment_list" value="1">
+        <div class="px-6 py-5 text-brand-text max-h-[60vh] overflow-y-auto">
+          {% include "tasks/partials/task_attachments_fields.html" %}
+        </div>
+        <div class="flex flex-wrap gap-2 justify-end px-6 py-4 border-t border-brand-light/60">
+          <button type="button" class="btn btn-ghost" @click="cancel()">Cancel</button>
+          <button type="submit" class="btn bg-brand-coral hover:bg-brand-coral/90 text-white border-0" :disabled="busy">Mark done</button>
         </div>
       </form>
     {% endif %}
