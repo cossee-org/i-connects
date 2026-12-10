@@ -79,7 +79,7 @@
         x-data="{ mode: 'view', origin: 'view',
                   name: '', note: '', links: [], updated: '', own: false, canEdit: false,
                   draft: { note: '', rows: [] }, next: 0, limit: {{ my_state.attachment_limit|default:10 }}, error: '',
-                  url: '', busy: false,
+                  url: '', busy: false, partTitle: '',
                   isExternal(url) {
                     if (!url) return false
                     try { return new URL(url, location.href).host !== location.host }
@@ -108,7 +108,7 @@
                   } }"
         @view-attachments.window="Object.assign($data, { name: '', updated: '', own: false, canEdit: false }, $event.detail, { note: $event.detail.attachments.note, links: $event.detail.attachments.links, mode: 'view', error: '' }); $el.showModal()"
         @open-attachments.window="Object.assign($data, { name: 'your part', own: true, canEdit: true }); edit('direct'); $el.showModal()"
-        @mark-done-for.window="Object.assign($data, { name: $event.detail.name, own: false, canEdit: false, url: $event.detail.url, busy: false }); edit('direct', $event.detail.seed); mode = 'other'; $el.showModal()"
+        @mark-done-for.window="Object.assign($data, { name: $event.detail.name, partTitle: $event.detail.title || '', own: false, canEdit: false, url: $event.detail.url, busy: false }); edit('direct', $event.detail.seed); mode = 'other'; $el.showModal()"
         @keydown.escape.stop>
   {% if my_state %}
     {# The viewer's saved attachments, read by edit(). json_script escapes them for a <script> element. #}
@@ -124,7 +124,7 @@
             {% if my_state %}
               <span x-show="mode === 'edit'" x-cloak>Attachments for your part</span>
             {% endif %}
-            <span x-show="mode === 'other'" x-cloak>Attachments for <span x-text="name"></span>'s part</span>
+            <span x-show="mode === 'other'" x-cloak>Attachments for <span x-text="partTitle || name + '\'s part'"></span></span>
           </h2>
           {% if my_state or is_project_manager %}
             <span x-show="mode === 'edit' || mode === 'other'" x-cloak class="inline-flex" data-attachments-info>{% infobox "About attachments" %}Optionally add a note and links to your work, such as documents, shared folders or pull requests. Only this task's reviewers and the project's Leads can see them.{% endinfobox %}</span>
@@ -133,7 +133,7 @@
         {# When they last changed, under the title, above the header's rule. #}
         <p x-show="mode === 'view' && updated" class="mt-1 text-xs text-brand-text/60" data-attachments-updated>Last updated <span x-text="updated"></span></p>
         {# Marking done: say plainly that nothing has to be added first. #}
-        {% if my_state and not my_done or is_project_manager %}
+        {% if my_state and not my_done or is_project_manager or my_state.part_count > 1 %}
           <p x-show="{% if my_state and not my_done %}mode === 'edit' || {% endif %}mode === 'other'" x-cloak class="mt-1 text-xs text-brand-text/60" data-attachments-optional>Links and a note are optional: Mark done saves the part as done with or without them.</p>
         {% endif %}
       </div>
@@ -234,8 +234,8 @@
       </form>
     {% endif %}
 
-    {# ---- Mark someone else's part done (a Lead) ---- #}
-    {% if is_project_manager and not marks_locked %}
+    {# ---- Mark a part done from its row: a Lead for someone else, or an assignee their own duplicate ---- #}
+    {% if is_project_manager and not marks_locked or my_state and not marks_locked %}
       <form x-ref="otherForm" x-show="mode === 'other'" x-cloak
             @submit.prevent="send()"
             @htmx:response-error.camel="error = $event.detail.xhr.responseText"

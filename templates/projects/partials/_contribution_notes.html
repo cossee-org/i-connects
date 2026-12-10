@@ -1,7 +1,8 @@
 {% comment %}
   A contribution's Notes cell contents: "Added manually" on a record a lead
   entered by hand, "Reviewer credit" on the Validation an assigned reviewer
-  earned, then the record's notes, for a lead's eyes only. Needs record,
+  earned, "Duplicate N" on credit a duplicated part earned, then the
+  record's notes, for a lead's eyes only. Needs record,
   is_project_manager.
 {% endcomment %}
 {% if record.added_by_hand %}
@@ -12,6 +13,10 @@
   <p class="font-bold whitespace-nowrap"
      title="Validation earned for reviewing a part of this task that a lead has verified">Reviewer credit</p>
 {% endif %}
+{% if record.is_duplicate_credit %}
+  <p class="font-bold whitespace-nowrap"
+     title="Earned on a duplicate of this person's part: work they did on the task more than once">Duplicate {{ record.copy_no }}</p>
+{% endif %}
 {% if is_project_manager and record.notes %}
-  <p class="{% if record.added_by_hand or record.is_review_credit %}mt-1 {% endif %}max-w-xs whitespace-pre-line break-words">{{ record.notes }}</p>
+  <p class="{% if record.added_by_hand or record.is_review_credit or record.is_duplicate_credit %}mt-1 {% endif %}max-w-xs whitespace-pre-line break-words">{{ record.notes }}</p>
 {% endif %}

@@ -1,0 +1,174 @@
+{% comment %}
+  The dialogs that duplicate an assignee's part, in the app's standard modal
+  (the shape of task_member_type_modal.html). Each serves the whole
+  completion table, opened by a window event from a row's details
+  (task_part_duplicates.html), and swaps #task-status-block, which it sits
+  inside, so the swap closes it. A refusal comes back as a 400 whose text is
+  shown above the buttons.
+
+  - Duplicate part (a Lead): ``open-part-duplicate`` {member, name, type}.
+    How many duplicates, the contribution type they are credited under (the
+    original's own type to begin with, or the task's), and a note to the
+    assignee. Posts to tasks:part_duplicate.
+  - Request to duplicate (the assignee): ``open-duplicate-request``. How
+    many, why (required), and the type they propose. Posts to
+    tasks:duplicate_request.
+  - Review request (a Lead): ``open-duplicate-decide`` {request, name,
+    copies, type, reason}. The request as asked, which the Lead may change
+    before Approve, or Decline; a note goes to the assignee either way.
+    Posts to tasks:duplicate_decide.
+
+  Expects ``task``, ``is_project_manager``, ``can_duplicate``,
+  ``can_request_duplicate``, ``duplicate_type_choices`` and
+  ``max_copies_per_request``.
+{% endcomment %}
+{% load task_tags %}
+{% if can_duplicate %}
+<dialog id="part-duplicate-modal-{{ task.pk }}" class="modal"
+        aria-labelledby="part-duplicate-modal-title-{{ task.pk }}"
+        data-part-duplicate-modal
+        x-data="{ member: '', name: '', type: '', error: '',
+                  url() { return '{% url 'tasks:part_duplicate' pk=task.pk member_pk=0 %}'.replace('/members/0/', '/members/' + this.member + '/') } }"
+        @open-part-duplicate.window="Object.assign($data, { type: '' }, $event.detail, { error: '' }); $el.showModal()">
+  <div class="modal-box">
+    <div class="relative flex items-center gap-1.5">
+      <h3 id="part-duplicate-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
+        Duplicate <span x-text="name"></span>'s part
+      </h3>
+      {% infobox "About duplicating a part" %}For someone who did this task's work more than once. Each duplicate is a part of its own: it is marked done, reviewed where the task asks for review, and verified on its own, and each verified duplicate counts as one more contribution, under the type chosen here. You can change a duplicate's type later, or remove a duplicate that is not verified.{% endinfobox %}
+    </div>
+    <form method="post"
+          @submit.prevent="htmx.ajax('POST', url(), { source: $el, target: '#task-status-block', swap: 'outerHTML' })"
+          @htmx:response-error.camel="error = $event.detail.xhr.responseText"
+          class="mt-4 flex flex-col gap-3">
+      {% csrf_token %}
+      <input type="hidden" name="pane_mode" value="1">
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">How many duplicates</span>
+        <input type="number" name="copies" value="1" min="1" max="{{ max_copies_per_request }}" required
+               class="input input-bordered w-32" data-duplicate-copies>
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">Contribution type</span>
+        <select name="contribution_type" class="select select-bordered w-full" x-model="type" data-duplicate-type>
+          <option value="">Same as the task ({{ task.get_contribution_type_display }})</option>
+          {% for value, label in duplicate_type_choices %}
+            <option value="{{ value }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">Note to the assignee <span class="font-normal text-brand-text/60">(optional)</span></span>
+        <textarea name="note" rows="2" maxlength="1000" class="textarea textarea-bordered w-full"
+                  placeholder="What the duplicate is for, e.g. the second round of sampling"></textarea>
+      </label>
+      <p class="text-sm text-error" role="alert" x-show="error" x-text="error" x-cloak data-duplicate-error></p>
+      <div class="flex flex-wrap gap-2 justify-end mt-2">
+        <button type="button" class="btn btn-ghost" @click="$el.closest('dialog').close()">Cancel</button>
+        <button type="submit" class="btn bg-brand-coral hover:bg-brand-coral/90 text-white border-0">Duplicate</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endif %}
+
+{% if can_request_duplicate %}
+<dialog id="duplicate-request-modal-{{ task.pk }}" class="modal"
+        aria-labelledby="duplicate-request-modal-title-{{ task.pk }}"
+        data-duplicate-request-modal
+        x-data="{ error: '' }"
+        @open-duplicate-request.window="error = ''; $el.showModal()">
+  <div class="modal-box">
+    <div class="relative flex items-center gap-1.5">
+      <h3 id="duplicate-request-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">Request to duplicate your part</h3>
+      {% infobox "About duplicating a part" %}If you did this task's work more than once, ask a Lead for more parts. Each one you are given is marked done, reviewed and verified on its own, and each verified part counts as one more contribution. A Lead approves or declines the request, and can change how many parts or their type.{% endinfobox %}
+    </div>
+    <form method="post"
+          action="{% url 'tasks:duplicate_request' pk=task.pk %}"
+          hx-post="{% url 'tasks:duplicate_request' pk=task.pk %}"
+          hx-vals='{"pane_mode": "1"}'
+          hx-target="#task-status-block"
+          hx-swap="outerHTML"
+          @htmx:response-error.camel="error = $event.detail.xhr.responseText"
+          class="mt-4 flex flex-col gap-3">
+      {% csrf_token %}
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">How many more parts</span>
+        <input type="number" name="copies" value="1" min="1" max="{{ max_copies_per_request }}" required
+               class="input input-bordered w-32" data-request-copies>
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">Why</span>
+        <textarea name="reason" rows="3" maxlength="1000" required class="textarea textarea-bordered w-full"
+                  placeholder="What you did again, e.g. a second round of interviews" data-request-reason></textarea>
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">Contribution type <span class="font-normal text-brand-text/60">(a suggestion)</span></span>
+        <select name="contribution_type" class="select select-bordered w-full" data-request-type>
+          <option value="">Same as the task ({{ task.get_contribution_type_display }})</option>
+          {% for value, label in duplicate_type_choices %}
+            <option value="{{ value }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <p class="text-sm text-error" role="alert" x-show="error" x-text="error" x-cloak data-request-error></p>
+      <div class="flex flex-wrap gap-2 justify-end mt-2">
+        <button type="button" class="btn btn-ghost" @click="$el.closest('dialog').close()">Cancel</button>
+        <button type="submit" class="btn bg-brand-coral hover:bg-brand-coral/90 text-white border-0">Send request</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endif %}
+
+{% if is_project_manager and duplicate_requests %}
+<dialog id="duplicate-decide-modal-{{ task.pk }}" class="modal"
+        aria-labelledby="duplicate-decide-modal-title-{{ task.pk }}"
+        data-duplicate-decide-modal
+        x-data="{ request: '', name: '', copies: '1', type: '', reason: '', error: '', busy: false,
+                  url() { return '{% url 'tasks:duplicate_decide' pk=task.pk request_pk=0 %}'.replace('/duplicate-requests/0/', '/duplicate-requests/' + this.request + '/') },
+                  send(decision) {
+                    this.busy = true; this.error = ''
+                    htmx.ajax('POST', this.url(), { source: this.$refs.form, target: '#task-status-block', swap: 'outerHTML', values: { decision: decision } })
+                      .finally(() => { this.busy = false })
+                  } }"
+        @open-duplicate-decide.window="Object.assign($data, $event.detail, { error: '', busy: false }); $el.showModal()"
+        @htmx:response-error.camel="error = $event.detail.xhr.responseText">
+  <div class="modal-box">
+    <h3 id="duplicate-decide-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
+      <span x-text="name"></span> asks to duplicate their part
+    </h3>
+    <p class="mt-2 text-sm text-brand-text"><span class="font-medium text-brand-navy">Reason:</span> <span x-text="reason"></span></p>
+    <form x-ref="form" @submit.prevent="send('approve')" class="mt-4 flex flex-col gap-3">
+      <input type="hidden" name="pane_mode" value="1">
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">How many duplicates</span>
+        <input type="number" name="copies" x-model="copies" min="1" max="{{ max_copies_per_request }}" required
+               class="input input-bordered w-32" data-decide-copies>
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">Contribution type</span>
+        <select name="contribution_type" class="select select-bordered w-full" x-model="type" data-decide-type>
+          <option value="">Same as the task ({{ task.get_contribution_type_display }})</option>
+          {% for value, label in duplicate_type_choices %}
+            <option value="{{ value }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">Note to the assignee <span class="font-normal text-brand-text/60">(optional)</span></span>
+        <textarea name="note" rows="2" maxlength="1000" class="textarea textarea-bordered w-full"></textarea>
+      </label>
+      <p class="text-sm text-error" role="alert" x-show="error" x-text="error" x-cloak data-decide-error></p>
+      <div class="flex flex-wrap gap-2 justify-end mt-2">
+        <button type="button" class="btn btn-ghost mr-auto" @click="$el.closest('dialog').close()">Cancel</button>
+        <button type="button" class="btn btn-outline btn-error" :disabled="busy" @click="send('decline')" data-decline-duplicate>Decline</button>
+        <button type="submit" class="btn bg-brand-coral hover:bg-brand-coral/90 text-white border-0" :disabled="busy" data-approve-duplicate>Approve</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endif %}

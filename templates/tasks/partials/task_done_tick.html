@@ -18,6 +18,11 @@
   with that member's name and pre-filled with what their part already
   holds, and its Mark done posts to tasks:member_done.
 
+  A duplicate part (``s.is_duplicate``) is ticked the same way, naming its
+  number: ``copy`` goes with every post (a query string on the dialog's,
+  a value on the undo's), and the assignee's own duplicate is marked
+  through the dialog's row form rather than the one for their original.
+
   Once the task is closed every box freezes, the assignee's own included:
   nobody changes a closed task, a Lead included. A frozen box stays
   clickable but never toggles: a click shows the card's locked notice
@@ -31,6 +36,24 @@
          aria-label="{% if s.is_viewer %}Your part{% else %}{{ s.member.display_name }}{% endif %}: {% if s.done %}done{% else %}not done{% endif %} (locked)"
          title="Locked: the task is closed"
          @click.prevent="showLocked()">
+{% elif s.is_viewer and s.is_duplicate %}
+  {% if s.done %}
+    {{ s.withdraw.done|json_script }}
+    <input type="checkbox" class="completion-tick completion-tick-done" checked
+           @click.prevent="$dispatch('confirm-withdraw', { prompt: JSON.parse($el.previousElementSibling.textContent), url: '{% url 'tasks:undo' pk=task.pk %}', vals: { pane_mode: '1', copy: '{{ s.copy_no }}' } })"
+           aria-haspopup="dialog"
+           aria-label="Mark your {{ s.part_label }} not done"
+           title="Untick to undo"
+           data-confirm-withdraw="done" data-copy="{{ s.copy_no }}">
+  {% else %}
+    {{ s.own_attachments|json_script }}
+    <input type="checkbox" class="completion-tick completion-tick-done"
+           @click.prevent="$dispatch('mark-done-for', { name: 'you', title: 'your {{ s.part_label|escapejs }}', url: '{% url 'tasks:complete' pk=task.pk %}?copy={{ s.copy_no }}', seed: JSON.parse($el.previousElementSibling.textContent) })"
+           aria-haspopup="dialog"
+           aria-label="Mark your {{ s.part_label }} done"
+           title="Tick to mark done"
+           data-mark-own-done data-copy="{{ s.copy_no }}">
+  {% endif %}
 {% elif s.is_viewer %}
   {% if s.done %}
     {# Unticking asks first (task_withdraw_confirm_modal.html), saying what it undoes. #}
@@ -53,20 +76,20 @@
 {% elif s.can_mark_done and s.done %}
   {{ s.withdraw.done|json_script }}
   <input type="checkbox" class="completion-tick completion-tick-done" checked
-         @click.prevent="$dispatch('confirm-withdraw', { prompt: JSON.parse($el.previousElementSibling.textContent), url: '{% url 'tasks:member_done' pk=task.pk member_pk=s.member.pk %}', vals: { done: '0', pane_mode: '1' } })"
+         @click.prevent="$dispatch('confirm-withdraw', { prompt: JSON.parse($el.previousElementSibling.textContent), url: '{% url 'tasks:member_done' pk=task.pk member_pk=s.member.pk %}', vals: { done: '0', pane_mode: '1', copy: '{{ s.copy_no }}' } })"
          aria-haspopup="dialog"
-         aria-label="Mark {{ s.member.display_name }}'s part not done"
+         aria-label="Mark {{ s.member.display_name }}'s {% if s.is_duplicate %}{{ s.part_label }}{% else %}part{% endif %} not done"
          title="Untick to undo"
          data-confirm-withdraw="done">
 {% elif s.can_mark_done %}
   {# Opens the attachments dialog (task_attachments_modal.html), which marks it. #}
   {{ s.mark_attachments|json_script }}
   <input type="checkbox" class="completion-tick completion-tick-done"
-         @click.prevent="$dispatch('mark-done-for', { name: '{{ s.member.display_name|escapejs }}', url: '{% url 'tasks:member_done' pk=task.pk member_pk=s.member.pk %}', seed: JSON.parse($el.previousElementSibling.textContent) })"
+         @click.prevent="$dispatch('mark-done-for', { name: '{{ s.member.display_name|escapejs }}', title: '{% if s.is_duplicate %}{{ s.member.display_name|escapejs }}\'s {{ s.part_label|escapejs }}{% endif %}', url: '{% url 'tasks:member_done' pk=task.pk member_pk=s.member.pk %}{% if s.is_duplicate %}?copy={{ s.copy_no }}{% endif %}', seed: JSON.parse($el.previousElementSibling.textContent) })"
          aria-haspopup="dialog"
-         aria-label="Mark {{ s.member.display_name }}'s part done"
+         aria-label="Mark {{ s.member.display_name }}'s {% if s.is_duplicate %}{{ s.part_label }}{% else %}part{% endif %} done"
          title="Tick to mark done"
-         data-mark-done-for="{{ s.member.pk }}">
+         data-mark-done-for="{{ s.member.pk }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}>
 {% elif s.verified and s.verified_blocked %}
   {# A verified part: a Lead's Done for it is frozen; its assignee unticks #}
   {# their own, or a Lead withdraws the verification first. A click says so. #}

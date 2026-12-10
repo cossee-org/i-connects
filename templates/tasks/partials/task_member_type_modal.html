@@ -9,6 +9,9 @@
     name     their display name, for the title
     value    their own type, or "" when they follow the task's
     hasOwn   whether they have a type of their own, which offers Remove
+    copy     which of their parts: "1" (the default) for the original, "2"
+             and up for a duplicate, each with a type of its own
+    part     the part's name for the title ("Duplicate 2"), "" for the original
 
   Choosing "Same as the task" (the empty option) puts the member back on the
   task's type; any other choice becomes their own, kept even if the task's
@@ -22,13 +25,13 @@
 <dialog id="member-type-modal-{{ task.pk }}" class="modal"
         aria-labelledby="member-type-modal-title-{{ task.pk }}"
         data-member-type-modal
-        x-data="{ member: '', name: '', value: '', hasOwn: false, error: '' }"
-        @open-member-type.window="Object.assign($data, $event.detail, { error: '' }); $el.showModal()">
+        x-data="{ member: '', name: '', value: '', hasOwn: false, copy: '1', part: '', error: '' }"
+        @open-member-type.window="Object.assign($data, { copy: '1', part: '' }, $event.detail, { error: '' }); $el.showModal()">
   <div class="modal-box">
     {# What a member's own type does, behind the (i) beside the title. #}
     <div class="relative flex items-center gap-1.5">
       <h3 id="member-type-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
-        Contribution type for <span x-text="name"></span>
+        Contribution type for <span x-text="name"></span><span x-show="part" x-cloak> &middot; <span x-text="part"></span></span>
       </h3>
       {% infobox "About a member's contribution type" %}The task's type is <span class="font-semibold text-brand-navy">{{ task.get_contribution_type_display }}</span>, and that still holds for the task and every other assignee. A type set here replaces it for this member only: their contribution is credited under it when their part is verified, and credit already verified for them moves with it.{% endinfobox %}
     </div>
@@ -42,6 +45,7 @@
           class="mt-4 flex flex-col gap-3">
       {% csrf_token %}
       <input type="hidden" name="member" :value="member">
+      <input type="hidden" name="copy" :value="copy">
       <label class="flex flex-col gap-1 text-sm">
         <span class="font-medium text-brand-navy">Contribution type</span>
         <select name="contribution_type" class="select select-bordered w-full"

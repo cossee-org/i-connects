@@ -150,6 +150,11 @@ class ContributionRecord(models.Model):
         ]
 
     @property
+    def is_duplicate_credit(self) -> bool:
+        """True for credit a duplicate part earned (``copy_no`` 2 and up)."""
+        return self.copy_no > 1
+
+    @property
     def is_review_credit(self) -> bool:
         """True for a reviewer's Validation credit rather than an assignee's."""
         return self.source == ContributionSource.REVIEWER

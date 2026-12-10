@@ -276,6 +276,10 @@ LIST_COLUMNS = [
     # "Assignee" for credit on one's own part, "Reviewer" for the
     # Validation an assigned reviewer earns on a part they reviewed.
     "credited_as",
+    # Which of the person's parts earned it: 1 for the part they were
+    # assigned, 2 and up for a duplicate a Lead added -- the record of each
+    # duplication in the file. Empty on a reviewer's credit.
+    "part",
 ]
 
 #: The project list adds a lead's notes. It is a lead-only download; a
@@ -304,6 +308,7 @@ def _list_row(record, *, with_notes: bool = False) -> list[str]:
         record.closed_at.isoformat() if record.closed_at else "",
         user_display_name(verifier) if verifier else "",
         record.get_source_display(),
+        "" if record.is_review_credit else str(record.copy_no),
     ] + ([record.notes] if with_notes else [])
 
 

@@ -1445,11 +1445,181 @@ class AssigneeReviewer(models.Model):
         )
 
 
+#: The most parts one member can hold on a task: their original and up to
+#: this many less one duplicates.
+MAX_PARTS_PER_MEMBER = 20
+#: The most duplicates one request, or one Lead action, adds at once.
+MAX_COPIES_PER_REQUEST = 5
+
+
+class PartDuplicateStatus(models.TextChoices):
+    PENDING = "PENDING", "Pending"
+    APPROVED = "APPROVED", "Approved"
+    DECLINED = "DECLINED", "Declined"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class PartDuplicateOrigin(models.TextChoices):
+    #: The assignee asked for it, and a Lead decided.
+    REQUESTED = "REQUESTED", "Requested by the assignee"
+    #: A Lead duplicated the part directly.
+    LEAD = "LEAD", "Duplicated by a Lead"
+
+
+class PartDuplicate(models.Model):
+    """The record of one duplication of an assignee's part on a task.
+
+    Some people do a task's work more than once -- another round of data
+    collection, a second analysis -- and that can earn them more than one
+    contribution. A duplicate is a second (third, ...) part for the same
+    member (``TaskLog.copy_no`` 2 and up): it is marked done, reviewed and
+    verified on its own, and each verified duplicate writes one more
+    ``ContributionRecord``, under its own contribution type.
+
+    A row is written either way a duplicate comes about:
+
+    - ``REQUESTED``: the assignee asks (``PENDING``), saying why and maybe
+      proposing a type; a Lead approves (``APPROVED``) or declines
+      (``DECLINED``), or the assignee withdraws it (``CANCELLED``);
+    - ``LEAD``: a Lead duplicates the part directly (``APPROVED`` at once).
+
+    ``copy_nos`` names the parts an approval made. They are never reused:
+    a Lead removing a duplicate (``removed_copy_nos``) leaves its number
+    taken, so the audit trail and this row keep saying which part was which.
+    The rows stay for the record when parts are removed or the member comes
+    off the task; only deleting the task or the membership takes them.
+    """
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    task = models.ForeignKey(
+        Task, on_delete=models.CASCADE, related_name="part_duplicates"
+    )
+    member = models.ForeignKey(
+        "projects.ProjectMember",
+        on_delete=models.CASCADE,
+        related_name="part_duplicates",
+        help_text="The assignee whose part is duplicated.",
+    )
+    origin = models.CharField(
+        max_length=16,
+        choices=PartDuplicateOrigin.choices,
+        default=PartDuplicateOrigin.REQUESTED,
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=PartDuplicateStatus.choices,
+        default=PartDuplicateStatus.PENDING,
+    )
+    copies = models.PositiveSmallIntegerField(
+        default=1, help_text="How many duplicates were asked for, or made."
+    )
+    reason = models.TextField(
+        max_length=1000,
+        blank=True,
+        default="",
+        help_text=(
+            "Why: the assignee's reason with a request, or the Lead's note "
+            "when they duplicated it themselves."
+        ),
+    )
+    proposed_type = models.CharField(
+        max_length=32,
+        choices=ContributionType.choices,
+        blank=True,
+        default="",
+        help_text=(
+            "The contribution type the assignee proposed for the duplicates; "
+            "empty for the task's."
+        ),
+    )
+    contribution_type = models.CharField(
+        max_length=32,
+        choices=ContributionType.choices,
+        blank=True,
+        default="",
+        help_text=(
+            "The type the duplicates were made with, once approved; empty "
+            "when they follow the task's. Each can be changed afterwards."
+        ),
+    )
+    copy_nos = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="The part numbers (TaskLog.copy_no) an approval made.",
+    )
+    removed_copy_nos = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Those of ``copy_nos`` a Lead has since removed.",
+    )
+    requested_by = models.ForeignKey(
+        "projects.ProjectMember",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Who asked: the assignee, or the Lead who duplicated it.",
+    )
+    decided_by = models.ForeignKey(
+        "projects.ProjectMember",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(max_length=1000, blank=True, default="")
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["task", "member"]),
+            models.Index(fields=["status"]),
+        ]
+        constraints = [
+            # One open request per part-holder per task at a time.
+            models.UniqueConstraint(
+                fields=["task", "member"],
+                condition=Q(status="PENDING"),
+                name="one_pending_part_duplicate",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"PartDuplicate #{self.pk} ({self.status}) for member "
+            f"{self.member_id} on task {self.task_id}"
+        )
+
+    @property
+    def is_pending(self) -> bool:
+        return self.status == PartDuplicateStatus.PENDING
+
+    @property
+    def proposed_type_label(self) -> str:
+        return dict(ContributionType.choices).get(self.proposed_type, "")
+
+    @property
+    def contribution_type_label(self) -> str:
+        return dict(ContributionType.choices).get(self.contribution_type, "")
+
+    @property
+    def live_copy_nos(self) -> list[int]:
+        """The parts this made that have not been removed."""
+        removed = set(self.removed_copy_nos or [])
+        return [n for n in (self.copy_nos or []) if n not in removed]
+
+
 class ActivityEvent(models.TextChoices):
     CREATED = "CREATED", "Created"
     MEMBER_ADDED = "MEMBER_ADDED", "Member added"
     MEMBER_DONE = "MEMBER_DONE", "Member marked done"
     MEMBER_UNDONE = "MEMBER_UNDONE", "Member undid completion"
+    PART_DUPLICATED = "PART_DUPLICATED", "Part duplicated"
+    PART_DUPLICATE_REMOVED = "PART_DUPLICATE_REMOVED", "Duplicate part removed"
+    DUPLICATE_REQUESTED = "DUPLICATE_REQUESTED", "Duplicate requested"
+    DUPLICATE_DECLINED = "DUPLICATE_DECLINED", "Duplicate request declined"
 
 
 class TaskActivity(models.Model):
@@ -1475,6 +1645,12 @@ class TaskActivity(models.Model):
         null=True,
         blank=True,
         related_name="task_activities_affected",
+    )
+    detail = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="What the event concerned, in a few words (e.g. which parts).",
     )
 
     class Meta:

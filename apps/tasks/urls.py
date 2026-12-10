@@ -141,6 +141,26 @@ urlpatterns = [
         name="member_done",
     ),
     path(
+        "tasks/<int:pk>/members/<int:member_pk>/duplicate/",
+        views.TaskPartDuplicateView.as_view(),
+        name="part_duplicate",
+    ),
+    path(
+        "tasks/<int:pk>/members/<int:member_pk>/parts/<int:copy_no>/remove/",
+        views.TaskPartRemoveView.as_view(),
+        name="part_remove",
+    ),
+    path(
+        "tasks/<int:pk>/duplicate-request/",
+        views.TaskDuplicateRequestView.as_view(),
+        name="duplicate_request",
+    ),
+    path(
+        "tasks/<int:pk>/duplicate-requests/<int:request_pk>/decide/",
+        views.TaskDuplicateDecideView.as_view(),
+        name="duplicate_decide",
+    ),
+    path(
         "tasks/<int:pk>/logs/<int:log_pk>/review/",
         views.TaskLogReviewView.as_view(),
         name="review_log",

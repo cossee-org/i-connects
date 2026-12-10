@@ -2499,17 +2499,18 @@ def test_reviewer_credit_is_marked_on_the_pages_and_in_the_list_csv(
     assert "Validation" in every
 
     lines = _csv_lines(client.get(f"/projects/{project.pk}/contributions.csv"))
-    assert lines[0].endswith(",verified_by,credited_as,notes")
+    assert lines[0].endswith(",verified_by,credited_as,part,notes")
     rows = {line.split(",")[1]: line for line in lines[1:]}
-    assert ",Validation,T," in rows["PM"] and rows["PM"].endswith(",Reviewer,")
-    assert rows["Bob"].endswith(",Assignee,")
+    # A reviewer's credit names no part; an assignee's names theirs (1).
+    assert ",Validation,T," in rows["PM"] and rows["PM"].endswith(",Reviewer,,")
+    assert rows["Bob"].endswith(",Assignee,1,")
 
     client.force_login(pm_user)
     mine = client.get(reverse("contributions:contributions")).content.decode()
     assert "Reviewer credit" in mine
     lines = _csv_lines(client.get("/my/contributions.csv"))
-    assert lines[0].endswith(",verified_by,credited_as")
-    assert lines[1].endswith(",Reviewer")
+    assert lines[0].endswith(",verified_by,credited_as,part")
+    assert lines[1].endswith(",Reviewer,")
 
 
 # ---------------------------------------------------------------------------

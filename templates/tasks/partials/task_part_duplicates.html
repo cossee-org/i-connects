@@ -1,0 +1,89 @@
+{% comment %}
+  The Duplicates entry of one completion row's details (a <dt>/<dd> pair
+  inside its <dl>), on a CRediT project, for the row's audience: Leads, and
+  the assignee on their own rows.
+
+  On an original's row: how many duplicates the member holds, their request
+  waiting on a Lead (with Review request for a Lead, Withdraw request for
+  the assignee), and the actions that make more: Duplicate part for a Lead
+  (task_part_duplicate_modals.html, open-part-duplicate) and Request to
+  duplicate for the assignee (open-duplicate-request).
+
+  On a duplicate's row: who added it, when, and why -- the PartDuplicate row
+  behind it -- and, for a Lead while it is not verified, Remove duplicate
+  (the withdraw confirmation, then tasks:part_remove).
+
+  Expects ``s`` (one entry of views._task_status_context's assignee_states)
+  and the block's context (task, is_project_manager, can_request_duplicate).
+{% endcomment %}
+{% if s.tracks_credit %}
+  {% if is_project_manager or s.is_viewer %}
+    {% if s.is_duplicate %}
+      <dt class="text-brand-text/60 font-medium">Duplicate</dt>
+      <dd data-duplicate-record="{{ s.copy_no }}">
+        {% with d=s.duplicate_record %}
+          {% if d %}
+            <span>
+              Added {{ d.decided_at|default:d.created_at|date:"M j" }}{% if d.decided_by %} by {{ d.decided_by.display_name }}{% endif %}{% if d.origin == "REQUESTED" %}, at {% if d.requested_by %}{{ d.requested_by.display_name }}'s{% else %}the assignee's{% endif %} request{% endif %}
+            </span>
+            {% if d.reason %}<span class="text-brand-text/70">{% if d.origin == "REQUESTED" %}Reason{% else %}Note{% endif %}: {{ d.reason }}</span>{% endif %}
+            {% if d.decision_note %}<span class="text-brand-text/70">Lead's note: {{ d.decision_note }}</span>{% endif %}
+          {% else %}
+            <span class="text-brand-text/60">A duplicate of {% if s.is_viewer %}your{% else %}{{ s.member.display_name }}'s{% endif %} part</span>
+          {% endif %}
+        {% endwith %}
+        {% if s.can_remove_copy %}
+          {{ s.remove_prompt|json_script }}
+          <button type="button" class="text-xs font-medium text-error hover:text-brand-coral"
+                  @click="$dispatch('confirm-withdraw', { prompt: JSON.parse($el.previousElementSibling.textContent), url: '{% url 'tasks:part_remove' pk=task.pk member_pk=s.member.pk copy_no=s.copy_no %}', vals: { pane_mode: '1' } })"
+                  aria-haspopup="dialog"
+                  data-remove-copy="{{ s.copy_no }}">Remove duplicate<span class="sr-only"> {{ s.copy_no }} of {{ s.member.display_name }}</span></button>
+        {% elif s.is_duplicate and is_project_manager and s.verified and not marks_locked %}
+          <span class="text-xs text-brand-text/60">Withdraw the verification to remove it.</span>
+        {% endif %}
+      </dd>
+    {% else %}
+      <dt class="text-brand-text/60 font-medium">Duplicates</dt>
+      <dd data-duplicates="{{ s.member.pk }}">
+        <span{% if s.part_count == 1 %} class="text-brand-text/60"{% endif %}>{% if s.part_count > 1 %}{{ s.part_count|add:"-1" }} duplicate{{ s.part_count|add:"-1"|pluralize }}: each is marked done, reviewed and verified on its own, and earns its own contribution{% else %}None{% endif %}</span>
+        {% with r=s.pending_duplicate %}
+          {% if r %}
+            <span class="flex flex-col gap-0.5 rounded-md bg-warning/10 px-2 py-1.5" data-duplicate-request="{{ r.pk }}">
+              <span class="font-medium text-brand-navy">{% if s.is_viewer %}You asked{% else %}{% if r.requested_by %}{{ r.requested_by.display_name }}{% else %}The assignee{% endif %} asked{% endif %} for {{ r.copies }} more part{{ r.copies|pluralize }}{% if r.proposed_type %}, as {{ r.proposed_type_label }}{% endif %} &middot; {{ r.created_at|date:"M j" }}</span>
+              <span class="text-brand-text/80">Reason: {{ r.reason }}</span>
+              <span class="flex flex-wrap gap-3 mt-0.5">
+                {% if is_project_manager and not marks_locked %}
+                  <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                          @click="$dispatch('open-duplicate-decide', { request: '{{ r.pk }}', name: '{{ s.member.display_name|escapejs }}', copies: '{{ r.copies }}', type: '{{ r.proposed_type }}', reason: '{{ r.reason|escapejs }}' })"
+                          aria-haspopup="dialog"
+                          data-review-duplicate-request="{{ r.pk }}">Review request</button>
+                {% endif %}
+                {% if s.is_viewer and not marks_locked %}
+                  <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                          hx-post="{% url 'tasks:duplicate_request' pk=task.pk %}"
+                          hx-vals='{"pane_mode": "1", "action": "cancel"}'
+                          hx-target="#task-status-block"
+                          hx-swap="outerHTML"
+                          hx-confirm="Withdraw your request to duplicate your part?"
+                          data-cancel-duplicate-request>Withdraw request</button>
+                {% endif %}
+              </span>
+            </span>
+          {% endif %}
+        {% endwith %}
+        {% if s.can_duplicate %}
+          <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                  @click="$dispatch('open-part-duplicate', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', type: '{% if s.own_type %}{{ s.own_type.contribution_type }}{% endif %}' })"
+                  aria-haspopup="dialog"
+                  data-duplicate-part="{{ s.member.pk }}">Duplicate part<span class="sr-only"> for {{ s.member.display_name }}</span></button>
+        {% endif %}
+        {% if s.is_viewer and can_request_duplicate %}
+          <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                  @click="$dispatch('open-duplicate-request')"
+                  aria-haspopup="dialog"
+                  data-request-duplicate>Request to duplicate</button>
+        {% endif %}
+      </dd>
+    {% endif %}
+  {% endif %}
+{% endif %}

@@ -94,7 +94,17 @@ from apps.tasks.mixins import (
     ProjectManagerRequiredMixin,
     TaskMemberAccessMixin,
 )
-from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskProgress, TaskAttachment, TaskLog, TaskQuerySet, current_parts_of, is_own_part, parts_of
+from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskProgress, TaskAttachment, TaskLog, TaskQuerySet, current_parts_of, is_own_part, parts_of, MAX_COPIES_PER_REQUEST, PartDuplicate, PartDuplicateStatus
+from apps.tasks.duplicates import (
+    DuplicateRefused,
+    cancel_request as cancel_duplicate_request,
+    copies_left,
+    decide_request as decide_duplicate_request,
+    duplicate_part,
+    pending_request as pending_duplicate_request,
+    remove_part_copy,
+    request_duplicate,
+)
 from apps.tasks.services import (
     UNSET,
     AttachmentsLocked,
@@ -1856,6 +1866,23 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     copies_by_member: dict[int, int] = {}
     for member, _copy_no, _log in parts:
         copies_by_member[member.pk] = copies_by_member.get(member.pk, 0) + 1
+    # The record of duplicated parts (``PartDuplicate``): which row made each
+    # duplicate, and the requests still waiting on a Lead. Seen by Leads and,
+    # for their own part, the assignee.
+    duplicate_rows = (
+        list(task.part_duplicates.select_related("requested_by", "decided_by"))
+        if tracks_credit
+        else []
+    )
+    made_by: dict[tuple[int, int], PartDuplicate] = {}
+    pending_by_member: dict[int, PartDuplicate] = {}
+    assignee_ids = {m.pk for m in assignees}
+    for row in duplicate_rows:
+        if row.status == PartDuplicateStatus.APPROVED:
+            for n in row.copy_nos or []:
+                made_by[(row.member_id, int(n))] = row
+        elif row.status == PartDuplicateStatus.PENDING and row.member_id in assignee_ids:
+            pending_by_member[row.member_id] = row
     assignee_states = []
     for member, copy_no, log in parts:
         is_duplicate = copy_no > 1
@@ -1980,6 +2007,38 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                     and is_project_manager
                     and tracks_credit
                     and not locked
+                    and member.pk not in pending_by_member
+                ),
+                # What the confirmation before Remove duplicate says.
+                "remove_prompt": (
+                    {
+                        "title": f"Remove {member.display_name}'s Duplicate {copy_no}?",
+                        "confirm": "Remove duplicate",
+                        "lines": [
+                            "The part goes from the task, with its Done mark, "
+                            "review, attachments and contribution type.",
+                            "Comments left on it move to the member's original part.",
+                            "Its number is not used again, and the removal stays "
+                            "on record in the task's activity and the audit log.",
+                        ],
+                    }
+                    if is_duplicate
+                    else None
+                ),
+                # The PartDuplicate row that made this duplicate, for its
+                # audience (Leads, and the assignee): who added it, when, and
+                # why. None on an original.
+                "duplicate_record": (
+                    made_by.get((member.pk, copy_no))
+                    if is_duplicate and (is_project_manager or is_viewer)
+                    else None
+                ),
+                # The member's request to duplicate their part, waiting on a
+                # Lead: shown to Leads, who decide it, and to the assignee.
+                "pending_duplicate": (
+                    pending_by_member.get(member.pk)
+                    if not is_duplicate and (is_project_manager or is_viewer)
+                    else None
                 ),
                 "profile_url": (
                     reverse("public_profile", kwargs={"pk": profile_user.pk})
@@ -2086,8 +2145,11 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # with attachments this viewer may see — or Add attachment on
                 # the viewer's own done part (switched off once it is signed
                 # off).
+                # A duplicate's attachments are given as it is marked done, so
+                # its row offers only View attachment, once there is some.
                 "shows_attachments_link": bool(
-                    done and (shown["links"] or shown["note"] or is_viewer)
+                    done
+                    and (shown["links"] or shown["note"] or (is_viewer and not is_duplicate))
                 ),
                 # The assignee's own: what pre-fills their attachments dialog,
                 # kept from an earlier mark they have since undone.
@@ -2276,6 +2338,16 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     # One state per member (their original's), for what is about people
     # rather than parts: reminders and the Lead's dates for those not done.
     member_states = [s for s in assignee_states if not s["is_duplicate"]]
+    # The viewer asks for their part to be duplicated ("Request to
+    # duplicate") on a CRediT project while the task is open, one request at
+    # a time and while they have room for more parts.
+    can_request_duplicate = bool(
+        my_state is not None
+        and tracks_credit
+        and not locked
+        and my_state["pending_duplicate"] is None
+        and copies_left(task, my_state["member"]) > 0
+    )
     reminders = _reminder_context(
         task,
         assignee_states=assignee_states,
@@ -2321,6 +2393,18 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         "is_project_manager": is_project_manager,
         "assignee_states": assignee_states,
         "member_states": member_states,
+        # Duplicating parts (``apps.tasks.duplicates``): the requests waiting
+        # on a Lead, the viewer's own, and the choices the dialogs offer.
+        "duplicate_requests": (
+            [s["pending_duplicate"] for s in member_states if s["pending_duplicate"]]
+            if is_project_manager
+            else []
+        ),
+        "my_duplicate_request": my_state["pending_duplicate"] if my_state else None,
+        "can_request_duplicate": can_request_duplicate,
+        "can_duplicate": bool(is_project_manager and tracks_credit and not locked),
+        "duplicate_type_choices": credit_role_choices() if tracks_credit else [],
+        "max_copies_per_request": MAX_COPIES_PER_REQUEST,
         "done_count": sum(1 for s in assignee_states if s["done"]),
         "reviewed_count": sum(1 for s in assignee_states if s["reviewed"]),
         "verified_count": sum(1 for s in assignee_states if s["verified"]),
@@ -3563,6 +3647,151 @@ class TaskMemberContributionTypeView(
             task=self.task, member=member, lead=lead,
             contribution_type=value or None, copy_no=copy_no,
         )
+        return _respond_status_block(
+            request, self.task,
+            project_member=self.project_member,
+            is_project_manager=self.is_project_manager,
+        )
+
+
+class TaskPartDuplicateView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
+    """A Lead duplicates one assignee's part: "Duplicate task for assignee".
+
+    POST ``copies`` (1 to ``MAX_COPIES_PER_REQUEST``), an optional
+    ``contribution_type`` the new parts are credited under (empty: the
+    task's) and an optional ``note`` to the assignee. Each new part is marked
+    done, reviewed and verified on its own, and earns its own credit
+    (``apps.tasks.duplicates.duplicate_part``). Only on CRediT projects, and
+    refused while the task is closed.
+    """
+
+    def post(self, request, *args, **kwargs):
+        if not self.is_project_manager:
+            return HttpResponseForbidden("Only a Lead can duplicate a member's part.")
+        member = get_object_or_404(
+            self.task.assigned_members.all(), pk=kwargs["member_pk"]
+        )
+        lead = self.project_member or _fallback_member(request.user, self.project)
+        try:
+            duplicate_part(
+                task=self.task,
+                member=member,
+                lead=lead,
+                copies=request.POST.get("copies") or 1,
+                contribution_type=request.POST.get("contribution_type") or "",
+                note=request.POST.get("note") or "",
+            )
+        except DuplicateRefused as exc:
+            return HttpResponseBadRequest(str(exc))
+        return _respond_status_block(
+            request, self.task,
+            project_member=self.project_member,
+            is_project_manager=self.is_project_manager,
+        )
+
+
+class TaskPartRemoveView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
+    """A Lead removes one of an assignee's duplicate parts.
+
+    Never the original, and not while the duplicate is verified: the Lead
+    withdraws the verification first (``duplicates.remove_part_copy``).
+    """
+
+    def post(self, request, *args, **kwargs):
+        if not self.is_project_manager:
+            return HttpResponseForbidden("Only a Lead can remove a duplicate part.")
+        member = get_object_or_404(
+            self.task.assigned_members.all(), pk=kwargs["member_pk"]
+        )
+        lead = self.project_member or _fallback_member(request.user, self.project)
+        try:
+            remove_part_copy(
+                task=self.task, member=member, copy_no=kwargs["copy_no"], lead=lead
+            )
+        except DuplicateRefused as exc:
+            return HttpResponseBadRequest(str(exc))
+        return _respond_status_block(
+            request, self.task,
+            project_member=self.project_member,
+            is_project_manager=self.is_project_manager,
+        )
+
+
+class TaskDuplicateRequestView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
+    """An assignee asks a Lead to duplicate their part: "Request to duplicate".
+
+    POST ``copies``, a ``reason`` (required) and an optional proposed
+    ``contribution_type``; or ``action=cancel`` to withdraw their pending
+    request. The request waits in the task's Completion section for a Lead
+    (``TaskDuplicateDecideView``).
+    """
+
+    def post(self, request, *args, **kwargs):
+        member = self.project_member
+        if member is None or not self.task.assigned_members.filter(pk=member.pk).exists():
+            return HttpResponseForbidden(
+                "Only an assignee can ask for their part to be duplicated."
+            )
+        if request.POST.get("action") == "cancel":
+            pending = pending_duplicate_request(self.task, member)
+            if pending is not None:
+                cancel_duplicate_request(record=pending, actor=member)
+        else:
+            try:
+                request_duplicate(
+                    task=self.task,
+                    member=member,
+                    requested_by=member,
+                    copies=request.POST.get("copies") or 1,
+                    reason=request.POST.get("reason") or "",
+                    proposed_type=request.POST.get("contribution_type") or "",
+                )
+            except DuplicateRefused as exc:
+                return HttpResponseBadRequest(str(exc))
+        return _respond_status_block(
+            request, self.task,
+            project_member=self.project_member,
+            is_project_manager=self.is_project_manager,
+        )
+
+
+class TaskDuplicateDecideView(
+    LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
+):
+    """A Lead approves or declines an assignee's request to duplicate a part.
+
+    POST ``decision=approve`` with ``copies`` and ``contribution_type`` (as
+    the assignee asked, or changed), or ``decision=decline``; either with an
+    optional ``note`` the assignee is sent.
+    """
+
+    def post(self, request, *args, **kwargs):
+        if not self.is_project_manager:
+            return HttpResponseForbidden("Only a Lead can decide on a request.")
+        record = get_object_or_404(
+            PartDuplicate.objects.filter(task=self.task), pk=kwargs["request_pk"]
+        )
+        decision = request.POST.get("decision")
+        if decision not in {"approve", "decline"}:
+            return HttpResponseBadRequest("Approve or decline the request.")
+        lead = self.project_member or _fallback_member(request.user, self.project)
+        try:
+            decide_duplicate_request(
+                record=record,
+                lead=lead,
+                approve=decision == "approve",
+                copies=request.POST.get("copies") or None,
+                contribution_type=request.POST.get("contribution_type", None),
+                note=request.POST.get("note") or "",
+            )
+        except DuplicateRefused as exc:
+            return HttpResponseBadRequest(str(exc))
         return _respond_status_block(
             request, self.task,
             project_member=self.project_member,
