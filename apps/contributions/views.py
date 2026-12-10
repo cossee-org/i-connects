@@ -13,6 +13,7 @@ from itertools import chain
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.paginator import Paginator
 from django.http import (
     Http404,
     HttpResponse,
@@ -47,6 +48,10 @@ from .services import (
 )
 
 
+#: Rows per page of the Contributions module's List view, as on My tasks.
+LIST_PAGE_SIZE = 20
+
+
 class ContributionsView(LoginRequiredMixin, TemplateView):
     """The Contributions module: a person's own credit, across every project.
 
@@ -71,12 +76,26 @@ class ContributionsView(LoginRequiredMixin, TemplateView):
         context["filter_projects"] = projects
         context["selected_project"] = selected
         context["current_project"] = str(selected.pk) if selected else ""
-        context["records"] = records
-        # The same card the researcher profile shows, over the same
-        # numbers, narrowed by the project filter above it.
+        # The List view is paginated, ?page= (an unknown or out-of-range
+        # page falls back to the nearest real one rather than 404ing). The
+        # tiles, the matrix and the List (CSV) download count every record.
+        page_obj = Paginator(records, LIST_PAGE_SIZE).get_page(
+            self.request.GET.get("page")
+        )
+        context["page_obj"] = page_obj
+        context["is_paginated"] = page_obj.has_other_pages()
+        context["records"] = page_obj.object_list
+        # The page's three views ship in the first render, so the switch is
+        # instant. Overall: the tiles the researcher profile's card shows,
+        # over the same numbers, narrowed by the project filter. Projects:
+        # the matrix, the same grid the "Matrix (CSV)" download writes, so
+        # it takes every role. List: the page of records above.
         tiles = get_contribution_tiles(user, project=selected)
         context["contribution_tiles"] = tiles
         context["contribution_total"] = sum(count for _label, count in tiles)
+        context["matrix"] = get_user_contributions_matrix(
+            user, project=selected, all_types=True
+        )
         return context
 
     def _selected_project(self, projects):

@@ -3493,3 +3493,42 @@ def test_dashboard_marks_nothing_new(client, user, other_user):
     assert ">New</span>" not in rows
     assert "New: " not in rows
     assert 'id="dashboard-open-work-new-count"' not in content
+
+
+# ---------------------------------------------------------------------------
+# Project tab → About: the web addresses in it are links
+# ---------------------------------------------------------------------------
+
+
+def _about_project(user):
+    project = _make_project(user)
+    project.abstract = "Data at https://example.org/data."
+    project.description = "See www.example.com/notes or <b>this</b>."
+    project.keywords = "birds, https://example.net/kw"
+    project.save()
+    return project
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("as_member", [True, False])
+def test_project_about_links_its_web_addresses(client, user, other_user, as_member):
+    """Members and visitors each see an About on the Project tab; both link."""
+    project = _about_project(user)
+    client.force_login(user if as_member else other_user)
+    content = client.get(reverse("projects:detail", kwargs={"pk": project.pk})).content.decode()
+
+    for href, text in (
+        ("https://example.org/data", "https://example.org/data"),
+        ("https://www.example.com/notes", "www.example.com/notes"),
+        ("https://example.net/kw", "https://example.net/kw"),
+    ):
+        assert re.search(
+            rf'<a href="{re.escape(href)}"[^>]*target="_blank"[^>]*data-external-link>'
+            rf"{re.escape(text)}</a>",
+            content,
+        ), href
+    # The sentence's full stop stays outside the link, and the rest of the
+    # text is still escaped.
+    assert "https://example.org/data</a>." in content
+    assert "&lt;b&gt;this&lt;/b&gt;" in content
+    assert "<b>this</b>" not in content

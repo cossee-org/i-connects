@@ -38,123 +38,139 @@
   {% include "_components/empty_state.html" with title="No contributions yet" body="None of your projects track contributions with CRediT yet. Once one does, the credit you earn on its tasks shows up here." %}
 {% else %}
 
-  {# ── Project filter ─────────────────────────────────────────────────────── #}
-  <form method="get" id="contribution-filter-form" class="flex flex-wrap gap-3 items-center mb-6">
-    <input type="hidden" name="project" id="project-input" value="{{ current_project }}">
-    <div x-data="{
-      open: false,
-      options: [
-        {value: '', label: 'All projects'}{% for p in filter_projects %},
-        {value: '{{ p.pk }}', label: '{{ p.name|escapejs }}'}{% endfor %}
-      ],
-      current: '{{ current_project }}',
-      get selected() { return this.options.find(o => o.value === this.current) || this.options[0] },
-      pick(val) {
-        document.getElementById('project-input').value = val;
-        document.getElementById('contribution-filter-form').submit();
-      }
-    }" class="relative" @keydown.escape="open = false" @click.outside="open = false">
-      <button type="button" @click="open = !open"
-              class="inline-flex items-center justify-between gap-2 bg-white border border-gray-200 hover:bg-gray-50 transition-colors rounded-lg px-3 py-1.5 text-sm text-gray-600 shadow-sm min-w-[12rem]">
-        <span class="truncate" x-text="selected.label"></span>
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 text-brand-text/50 shrink-0">
-          <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
-        </svg>
-      </button>
-      <div x-cloak x-show="open"
-           x-transition:enter="transition ease-out duration-100" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
-           x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
-           class="absolute left-0 mt-1 min-w-full max-w-sm bg-white rounded-xl shadow-lg border border-gray-100 py-1 z-30">
-        <template x-for="opt in options" :key="opt.value">
-          <button type="button" @click="pick(opt.value)"
-                  class="w-full text-left px-4 py-2 text-sm text-gray-900 hover:bg-gray-50 transition-colors truncate"
-                  :class="opt.value === current ? 'font-semibold bg-gray-50' : 'font-normal'"
-                  x-text="opt.label"></button>
-        </template>
-      </div>
-    </div>
-    <noscript><button type="submit" class="btn btn-sm btn-primary">Filter</button></noscript>
+  {% comment %}
+    Three views, picked the way the Tasks page picks Kanban, List and
+    Calendar: Overall (one card: the total over the totals by role),
+    Projects (your projects x CRediT roles, the grid "Matrix (CSV)"
+    writes) and List (one row per contribution, which "List (CSV)"
+    writes). All three ship in the first render, so the switch is
+    instant; the choice is remembered in localStorage. The List is
+    paginated; a ?page= in the address comes from its page links, so it
+    opens on the List.
 
-    {% if contribution_total > 0 %}
-      {% comment %}
-        Downloads carry the filter, so the sheet matches what is on screen.
-      {% endcomment %}
-      <div class="sm:ml-auto">
-        {% url 'contributions:my_contributions_csv' as csv_url %}
-        {% if selected_project %}
-          {% include "contributions/_download_buttons.html" with matrix_url=csv_url|add:"?format=matrix&project="|add:current_project list_url=csv_url|add:"?format=list&project="|add:current_project %}
-        {% else %}
-          {% include "contributions/_download_buttons.html" with matrix_url=csv_url|add:"?format=matrix" list_url=csv_url|add:"?format=list" %}
+    One toolbar, as on Tasks: the views on the left; the project filter
+    and the downloads on the right, which every view follows.
+  {% endcomment %}
+  <div x-data="{
+         view: ['overall', 'projects', 'list'].indexOf(localStorage.getItem('myCreditView')) >= 0
+           ? localStorage.getItem('myCreditView') : 'overall',
+         init() {
+           if (new URLSearchParams(window.location.search).has('page')) this.view = 'list';
+         },
+         setView(next) { this.view = next; localStorage.setItem('myCreditView', next); }
+       }">
+    <form method="get" id="contribution-filter-form" class="flex flex-wrap gap-3 items-center justify-between mb-6">
+      {% if contribution_total > 0 %}
+      <div class="join" role="group" aria-label="Contribution views">
+        <button type="button" class="btn btn-ghost btn-sm join-item"
+                :class="{ 'bg-brand-navy/10 text-brand-navy hover:bg-brand-navy/15': view === 'overall' }"
+                :aria-pressed="(view === 'overall').toString()"
+                @click="setView('overall')">
+          {# chart-bar #}
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="1.8" stroke="currentColor" class="w-4 h-4 shrink-0" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z" />
+          </svg>
+          Overall
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm join-item"
+                :class="{ 'bg-brand-navy/10 text-brand-navy hover:bg-brand-navy/15': view === 'projects' }"
+                :aria-pressed="(view === 'projects').toString()"
+                @click="setView('projects')">
+          {# folder #}
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="1.8" stroke="currentColor" class="w-4 h-4 shrink-0" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" />
+          </svg>
+          Projects
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm join-item"
+                :class="{ 'bg-brand-navy/10 text-brand-navy hover:bg-brand-navy/15': view === 'list' }"
+                :aria-pressed="(view === 'list').toString()"
+                @click="setView('list')">
+          {# list-bullet #}
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+               stroke-width="1.8" stroke="currentColor" class="w-4 h-4 shrink-0" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+          </svg>
+          List
+        </button>
+      </div>
+      {% endif %}
+
+      <div class="flex flex-wrap items-center gap-3 sm:ml-auto">
+        <input type="hidden" name="project" id="project-input" value="{{ current_project }}">
+      <div x-data="{
+        open: false,
+        options: [
+          {value: '', label: 'All projects'}{% for p in filter_projects %},
+          {value: '{{ p.pk }}', label: '{{ p.name|escapejs }}'}{% endfor %}
+        ],
+        current: '{{ current_project }}',
+        get selected() { return this.options.find(o => o.value === this.current) || this.options[0] },
+        pick(val) {
+          document.getElementById('project-input').value = val;
+          document.getElementById('contribution-filter-form').submit();
+        }
+      }" class="relative" @keydown.escape="open = false" @click.outside="open = false">
+        <button type="button" @click="open = !open"
+                class="inline-flex items-center justify-between gap-2 bg-white border border-gray-200 hover:bg-gray-50 transition-colors rounded-lg px-3 py-1.5 text-sm text-gray-600 shadow-sm min-w-[12rem]">
+          <span class="truncate" x-text="selected.label"></span>
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 text-brand-text/50 shrink-0">
+            <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
+          </svg>
+        </button>
+        <div x-cloak x-show="open"
+             x-transition:enter="transition ease-out duration-100" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100"
+             x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
+             class="absolute left-0 mt-1 min-w-full max-w-sm bg-white rounded-xl shadow-lg border border-gray-100 py-1 z-30">
+          <template x-for="opt in options" :key="opt.value">
+            <button type="button" @click="pick(opt.value)"
+                    class="w-full text-left px-4 py-2 text-sm text-gray-900 hover:bg-gray-50 transition-colors truncate"
+                    :class="opt.value === current ? 'font-semibold bg-gray-50' : 'font-normal'"
+                    x-text="opt.label"></button>
+          </template>
+        </div>
+      </div>
+        <noscript><button type="submit" class="btn btn-sm btn-primary">Filter</button></noscript>
+
+        {% if contribution_total > 0 %}
+          {% comment %}
+            The Export menu's downloads carry the filter, so the sheet
+            matches what is on screen.
+          {% endcomment %}
+          {% url 'contributions:my_contributions_csv' as csv_url %}
+          {% if selected_project %}
+            {% include "contributions/partials/_my_export_menu.html" with matrix_url=csv_url|add:"?format=matrix&project="|add:current_project list_url=csv_url|add:"?format=list&project="|add:current_project %}
+          {% else %}
+            {% include "contributions/partials/_my_export_menu.html" with matrix_url=csv_url|add:"?format=matrix" list_url=csv_url|add:"?format=list" %}
+          {% endif %}
         {% endif %}
       </div>
-    {% endif %}
-  </form>
+    </form>
 
-  {% if contribution_total == 0 %}
-    {% if selected_project %}
-      {% include "_components/empty_state.html" with title="No contributions on this project yet" body="Credit appears here when a lead verifies a part you have marked done." %}
+    {% if contribution_total == 0 %}
+      {% if selected_project %}
+        {% include "_components/empty_state.html" with title="No contributions on this project yet" body="Credit appears here when a lead verifies a part you have marked done." %}
+      {% else %}
+        {% include "_components/empty_state.html" with title="No contributions yet" body="Credit appears here when a lead verifies a part you have marked done." %}
+      {% endif %}
     {% else %}
-      {% include "_components/empty_state.html" with title="No contributions yet" body="Credit appears here when a lead verifies a part you have marked done." %}
+      {# ── Overall: one card, the total over the totals by role ── #}
+      <div x-show="view === 'overall'" id="my-contribution-overall">
+        {% include "contributions/partials/my_overall.html" %}
+      </div>
+
+      {# ── Projects: your projects x CRediT roles ── #}
+      <div x-show="view === 'projects'" x-cloak id="my-contribution-matrix">
+        {% include "contributions/partials/my_matrix.html" %}
+      </div>
+
+      {# ── List: every contribution ── #}
+      <div x-show="view === 'list'" x-cloak id="my-contribution-list">
+        {% include "contributions/partials/my_list.html" %}
+      </div>
     {% endif %}
-  {% else %}
-
-    {# ── Totals by role ───────────────────────────────────────────────────── #}
-    <div class="mb-6">
-      {% include "_components/contribution_card.html" with tiles=contribution_tiles total=contribution_total %}
-    </div>
-
-    {# ── Every contribution ───────────────────────────────────────────────── #}
-    <div class="brand-card overflow-x-auto">
-      <table class="table">
-        <thead class="bg-brand-lighter text-brand-navy">
-          <tr>
-            <th scope="col">Project</th>
-            <th scope="col">Task</th>
-            <th scope="col">Role</th>
-            <th scope="col">Verified</th>
-            <th scope="col">Verified by</th>
-            <th scope="col">Notes</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for record in records %}
-            <tr>
-              <th scope="row" class="font-normal text-left">
-                <a href="{% url 'projects:contribution_tracking' pk=record.project_id %}"
-                   class="text-brand-navy hover:text-brand-coral">{{ record.project.name }}</a>
-              </th>
-              <td>
-                {% if record.task %}
-                  <a href="{% url 'tasks:detail' project_pk=record.project_id pk=record.task_id %}"
-                     class="text-brand-navy hover:text-brand-coral">{{ record.task.name }}</a>
-                {% else %}
-                  <span class="text-brand-text/50 italic">No task</span>
-                {% endif %}
-              </td>
-              <td>
-                {{ record.get_contribution_type_display }}
-              </td>
-              <td class="whitespace-nowrap">{{ record.closed_at|date:"M j, Y" }}</td>
-              <td class="{% if not record.verified_by %}text-brand-text/50 italic{% endif %}">{{ record|closed_by|capfirst }}</td>
-              {% comment %}
-                A lead's own notes stay on the project's tab: only the
-                "Added manually" and "Reviewer credit" markers show here.
-              {% endcomment %}
-              <td class="text-sm">
-                {% if record.added_by_hand %}
-                  <p class="font-bold whitespace-nowrap"
-                     title="Entered by a project lead rather than earned on a task closing">Added manually</p>
-                {% endif %}
-                {% if record.is_review_credit %}
-                  <p class="font-bold whitespace-nowrap"
-                     title="Validation earned for reviewing a part of this task that a lead has verified">Reviewer credit</p>
-                {% endif %}
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% endif %}
+  </div>
 {% endif %}
 {% endblock %}

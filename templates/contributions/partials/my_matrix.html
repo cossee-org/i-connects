@@ -1,0 +1,46 @@
+{% comment %}
+  Contributions → Projects: the signed-in person's credit, one row
+  per project and one column per CRediT role, counting the contributions
+  in each cell. The whole taxonomy across the top, as the "Matrix (CSV)"
+  download writes it, so a zero says which roles they have yet to hold.
+
+  Needs matrix (from get_user_contributions_matrix, all_types=True).
+{% endcomment %}
+{% load contribution_tags %}
+<div class="brand-card overflow-x-auto">
+  <table class="table">
+    <caption class="sr-only">Your contributions by project and CRediT role</caption>
+    <thead class="bg-brand-lighter text-brand-navy">
+      <tr>
+        <th scope="col" class="text-left min-w-[12rem]">Project</th>
+        {% for value, label in matrix.types %}
+          <th scope="col" class="text-right">{{ label }}</th>
+        {% endfor %}
+        <th scope="col" class="text-right">Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in matrix.rows %}
+        <tr>
+          <th scope="row" class="font-normal text-left">
+            <a href="{% url 'projects:contribution_tracking' pk=row.project.pk %}"
+               class="text-brand-navy hover:text-brand-coral">{{ row.project.name }}</a>
+          </th>
+          {% for value, label in matrix.types %}
+            <td class="text-right{% if not row.counts|get_item:value %} text-brand-text/30{% endif %}">{{ row.counts|get_item:value|default:0 }}</td>
+          {% endfor %}
+          <td class="text-right font-semibold text-brand-navy">{{ row.total }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="font-semibold bg-brand-lighter/60 text-brand-navy">
+        <td>Total</td>
+        {% for value, label in matrix.types %}
+          <td class="text-right">{{ matrix.totals|get_item:value|default:0 }}</td>
+        {% endfor %}
+        <td class="text-right">{{ matrix.totals.grand_total }}</td>
+      </tr>
+    </tfoot>
+  </table>
+</div>
