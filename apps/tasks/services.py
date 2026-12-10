@@ -27,6 +27,8 @@ from apps.tasks.models import (
     TaskActivity,
     TaskAttachment,
     TaskLog,
+    current_parts_of,
+    parts_of,
 )
 
 
@@ -217,10 +219,15 @@ def review_locked(task: Task, log: TaskLog | None) -> bool:
     )
 
 
-def _current_log_for(task: Task, member: ProjectMember) -> TaskLog | None:
-    """The member's most-recent TaskLog on this task (their current state)."""
+def _current_log_for(
+    task: Task, member: ProjectMember, copy_no: int = 1
+) -> TaskLog | None:
+    """The current TaskLog of the member's part ``copy_no`` on this task:
+    their original (1) or a duplicate (2 and up)."""
     return (
-        task.task_logs.filter(assigned_to=member).order_by("-created_at").first()
+        task.task_logs.filter(assigned_to=member, copy_no=copy_no)
+        .order_by("-created_at", "-id")
+        .first()
     )
 
 
@@ -342,8 +349,13 @@ def mark_own_done(
     member: ProjectMember,
     actor: ProjectMember | None = None,
     attachments: Attachments | None = None,
+    copy_no: int = 1,
 ) -> TaskLog:
     """Mark a single assignee's part of an INDIVIDUAL-mode task done.
+
+    ``copy_no`` names which of their parts: the original (1) or a duplicate
+    a Lead added (2 and up, ``PartDuplicate``); every part is marked on its
+    own.
 
     Updates the member's current TaskLog in place (or seeds one) and leaves
     ``Task.status`` untouched — closing the whole task is a separate, Lead-only
@@ -369,8 +381,12 @@ def mark_own_done(
     reviewed or verified the attachments are frozen (:func:`attachments_editable`),
     so a repeated mark leaves them as they were.
     """
-    log = _current_log_for(task, member)
+    log = _current_log_for(task, member, copy_no)
     if log is None:
+        if copy_no != 1:
+            # A duplicate's entry is seeded when it is made; with none, there
+            # is no such part to mark.
+            raise TaskLog.DoesNotExist(f"No part {copy_no} for this member.")
         log = TaskLog(
             task=task, assigned_to=member, completed_as=CompletedAs.INDIVIDUAL
         )
@@ -395,9 +411,15 @@ def mark_own_done(
 
 @transaction.atomic
 def reopen_own(
-    *, task: Task, member: ProjectMember, actor: ProjectMember | None = None
+    *,
+    task: Task,
+    member: ProjectMember,
+    actor: ProjectMember | None = None,
+    copy_no: int = 1,
 ) -> TaskLog | None:
-    """Undo a single assignee's INDIVIDUAL-mode completion.
+    """Undo a single assignee's INDIVIDUAL-mode completion of their part
+    ``copy_no`` (the original, or one duplicate). The member's other parts,
+    and the credit they earned, are left alone.
 
     A review and a verification are verdicts on a submission, so withdrawing
     the submission withdraws both with it: the names and dates are cleared
@@ -416,7 +438,7 @@ def reopen_own(
     and keeping it means the mark-done dialog comes back filled in if the
     assignee marks the part done again.
     """
-    log = _current_log_for(task, member)
+    log = _current_log_for(task, member, copy_no)
     if log is None:
         return None
     was_done = log.status == TaskStatus.COMPLETED
@@ -462,7 +484,7 @@ def reopen_own(
             actor_member=actor or member,
             reason="the done mark it stood on was reverted",
         )
-    _withdraw_member_contributions(task, member)
+    _withdraw_member_contributions(task, member, copy_no=copy_no)
     _sync_reviewer_contribution(task, reviewer)
     if was_done:
         _log_mark_action(
@@ -525,11 +547,14 @@ def _record_member_contribution(task_log: TaskLog, *, verifier_user=None) -> Non
     record_member_contribution(task_log, verifier_user=verifier_user)
 
 
-def _withdraw_member_contributions(task: Task, member: ProjectMember) -> None:
-    """Take back one member's credit on ``task``, late-imported likewise."""
+def _withdraw_member_contributions(
+    task: Task, member: ProjectMember, *, copy_no: int
+) -> None:
+    """Take back the credit one part of a member's earned on ``task``,
+    late-imported likewise."""
     from apps.contributions.services import withdraw_member_contributions
 
-    withdraw_member_contributions(task, member)
+    withdraw_member_contributions(task, member, copy_no=copy_no)
 
 
 def _sync_reviewer_contribution(task: Task, reviewer: ProjectMember | None) -> None:
@@ -557,19 +582,15 @@ def all_submissions_reviewed(task: Task) -> bool:
     """
     if not task.needs_review:
         return False
-    current = {}
-    for log in task.task_logs.all():  # newest-first; first seen is current
-        current.setdefault(log.assigned_to_id, log)
-    # Read off the prefetched set rather than values_list, which would issue a
-    # query of its own on every render of the completion matrix.
-    assignee_ids = [member.pk for member in task.assigned_members.all()]
-    if not assignee_ids:
+    # Read off the prefetched sets rather than values_list, which would issue
+    # a query of its own on every render of the completion matrix.
+    parts = task.parts()
+    if not parts:
         return False
-    for member_id in assignee_ids:
-        log = current.get(member_id)
-        if log is None or log.status != TaskStatus.COMPLETED or not log.is_reviewed:
-            return False
-    return True
+    return all(
+        log is not None and log.status == TaskStatus.COMPLETED and log.is_reviewed
+        for _member, _copy_no, log in parts
+    )
 
 
 class VerifiedPartReview(ValueError):
@@ -749,7 +770,9 @@ def unverify_part(*, task_log: TaskLog, actor: ProjectMember | None) -> TaskLog:
     _log_verify_action(
         AuditAction.TASK_PART_UNVERIFIED, task_log=task_log, actor_member=actor
     )
-    _withdraw_member_contributions(task_log.task, task_log.assigned_to)
+    _withdraw_member_contributions(
+        task_log.task, task_log.assigned_to, copy_no=task_log.copy_no
+    )
     _sync_reviewer_contribution(task_log.task, task_log.reviewed_by)
     return task_log
 
@@ -789,16 +812,14 @@ def set_verdict_comment(
     return task_log
 
 
-def current_logs(task: Task) -> dict[int, TaskLog]:
-    """Each member's current TaskLog on ``task``, keyed by member id.
+def current_logs(task: Task) -> dict[tuple[int, int], TaskLog]:
+    """Each part's current TaskLog on ``task``, keyed by ``(member id,
+    copy_no)`` (``models.current_parts_of``).
 
     Read off the prefetched set where there is one; newest first, so the
-    first seen per member is their current state.
+    first seen per part is its current state.
     """
-    current: dict[int, TaskLog] = {}
-    for log in task.task_logs.all():
-        current.setdefault(log.assigned_to_id, log)
-    return current
+    return current_parts_of(task.task_logs.all())
 
 
 def verifiable_parts(task: Task, scope: str) -> list[TaskLog]:
@@ -806,12 +827,11 @@ def verifiable_parts(task: Task, scope: str) -> list[TaskLog]:
 
     ``scope`` is :attr:`VerifyScope.DONE` — every part marked done — or
     :attr:`VerifyScope.REVIEWED` — every part marked done and reviewed. Only
-    the task's current assignees count, in the order the matrix lists them.
+    the task's current assignees count, in the order the matrix lists them,
+    each one's original before their duplicates.
     """
-    current = current_logs(task)
     parts = []
-    for member in task.assigned_members.all():
-        log = current.get(member.pk)
+    for _member, _copy_no, log in task.parts():
         if log is None or log.status != TaskStatus.COMPLETED or log.is_verified:
             continue
         if scope == VerifyScope.REVIEWED and not log.is_reviewed:
@@ -970,14 +990,15 @@ UNSET = object()  # "leave this date as it is" in set_member_dates
 
 
 def pending_members(task: Task) -> list[ProjectMember]:
-    """The task's assignees who have not marked their part done."""
-    current = current_logs(task)
-    return [
-        member
-        for member in task.assigned_members.all()
-        if (log := current.get(member.id)) is None
-        or log.status != TaskStatus.COMPLETED
-    ]
+    """The task's assignees who have not marked every part of theirs done
+    (their original, and each duplicate)."""
+    pending: list[ProjectMember] = []
+    for member, _copy_no, log in task.parts():
+        if (log is None or log.status != TaskStatus.COMPLETED) and (
+            not pending or pending[-1].pk != member.pk
+        ):
+            pending.append(member)
+    return pending
 
 
 @transaction.atomic
@@ -1167,9 +1188,13 @@ def set_member_contribution_type(
     member: ProjectMember,
     lead: ProjectMember | None,
     contribution_type: str | None,
+    copy_no: int = 1,
+    notify: bool = True,
 ) -> AssigneeContributionType | None:
-    """A Lead gives one assignee their own contribution type on ``task``, or
-    with None puts them back on the task's.
+    """A Lead gives one assignee's part ``copy_no`` (their original, or one
+    duplicate) its own contribution type on ``task``, or with None puts it
+    back on the task's. Each part's type is its own: changing one moves only
+    that part's credit.
 
     The type replaces the task's for ``member`` alone: their credit is
     recorded under it when their part is verified, and credit already
@@ -1187,14 +1212,16 @@ def set_member_contribution_type(
     from apps.contributions.services import sync_member_contribution_type
 
     existing = AssigneeContributionType.objects.filter(
-        task=task, member=member
+        task=task, member=member, copy_no=copy_no
     ).first()
     old_own = existing.contribution_type if existing else None
     if (contribution_type or None) == old_own:
         return existing
     old_effective = old_own or task.contribution_type
     if contribution_type:
-        entry = existing or AssigneeContributionType(task=task, member=member)
+        entry = existing or AssigneeContributionType(
+            task=task, member=member, copy_no=copy_no
+        )
         entry.contribution_type = contribution_type
         entry.set_by = lead
         entry.save()
@@ -1206,7 +1233,8 @@ def set_member_contribution_type(
         new_effective = task.contribution_type
         action = AuditAction.TASK_MEMBER_TYPE_CLEARED
     moved = sync_member_contribution_type(
-        task, member, old_type=old_effective, new_type=new_effective
+        task, member, old_type=old_effective, new_type=new_effective,
+        copy_no=copy_no,
     )
     log_action(
         action,
@@ -1216,16 +1244,18 @@ def set_member_contribution_type(
         metadata={
             "task_name": task.name,
             "assignee_member_id": member.pk,
+            "copy_no": copy_no,
             "contribution_type": contribution_type,
             "previous_contribution_type": old_own,
             "task_contribution_type": task.contribution_type,
             "records_moved": moved,
         },
     )
-    _notify_member_type(
-        task=task, member=member, contribution_type=new_effective,
-        own=entry is not None, lead=lead,
-    )
+    if notify:
+        _notify_member_type(
+            task=task, member=member, contribution_type=new_effective,
+            own=entry is not None, lead=lead, copy_no=copy_no,
+        )
     return entry
 
 
@@ -1236,6 +1266,7 @@ def _notify_member_type(
     contribution_type: str,
     own: bool,
     lead: ProjectMember | None,
+    copy_no: int = 1,
 ) -> None:
     """Tell the member the type their part is credited under changed."""
     try:
@@ -1251,12 +1282,17 @@ def _notify_member_type(
     from apps.core.enums import ContributionType
 
     label = ContributionType(contribution_type).label
+    part = "Your part" if copy_no == 1 else f"Your duplicate {copy_no}"
     if own:
         title = f"Your contribution type changed: {task.name}"
-        body = f"Your part is now credited as {label}."
+        body = f"{part} is now credited as {label}."
     else:
         title = f"Your individual contribution type was removed: {task.name}"
-        body = f"The task's type applies to you again: {label}."
+        body = (
+            f"The task's type applies to you again: {label}."
+            if copy_no == 1
+            else f"The task's type applies to your duplicate {copy_no} again: {label}."
+        )
     create_notification(
         users=list(user_ids),
         title=title,

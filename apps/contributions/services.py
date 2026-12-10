@@ -32,7 +32,7 @@ from apps.core.enums import (
     sort_contribution_types,
 )
 from apps.projects.models import ContributionTracking, Project, ProjectMember
-from apps.tasks.models import Task, TaskLog
+from apps.tasks.models import Task, TaskLog, current_parts_of, parts_of
 
 from .models import ContributionRecord, ContributionSource
 
@@ -40,23 +40,21 @@ User = get_user_model()
 
 
 def eligible_contributions(task: Task) -> list[tuple[ProjectMember, TaskLog]]:
-    """``(assignee, task_log)`` for everyone who has earned credit on ``task``.
+    """``(assignee, task_log)`` for every part that has earned credit on
+    ``task`` -- an assignee with duplicates appears once per earning part.
 
-    An assignee qualifies once their current TaskLog is marked COMPLETED and
-    a Lead has verified it. Verification is the Lead's own check on the
-    work, so a review is not asked for on top: a Lead may verify a part the
-    reviewers have not reached.
+    A part qualifies once its current TaskLog is marked COMPLETED and a Lead
+    has verified it. Verification is the Lead's own check on the work, so a
+    review is not asked for on top: a Lead may verify a part the reviewers
+    have not reached.
 
     Read off the task's *live* assignee set, so a member taken off the task
     stops qualifying here (credit already written for them stands).
     """
-    current: dict[int, TaskLog] = {}
-    for log in task.task_logs.all():  # newest-first; first seen is current
-        current.setdefault(log.assigned_to_id, log)
-
     eligible: list[tuple[ProjectMember, TaskLog]] = []
-    for member in task.assigned_members.all():
-        log = current.get(member.pk)
+    for member, _copy_no, log in parts_of(
+        list(task.assigned_members.all()), current_parts_of(task.task_logs.all())
+    ):
         if log is None or log.status != TaskStatus.COMPLETED:
             continue
         if not log.is_verified:
@@ -81,25 +79,29 @@ def record_member_contribution(
     the verification time is stored as ``closed_at``, the moment the credit
     became final.
 
-    The credit is filed under the member's effective type
-    (``Task.contribution_type_for``): their own, when a Lead gave them one,
-    else the task's.
+    The credit is filed under the part's effective type
+    (``Task.contribution_type_for``): its own, when a Lead gave it one, else
+    the task's. A duplicate part (``TaskLog.copy_no`` 2 and up) writes a
+    record of its own, numbered with it.
 
-    Idempotent: the ``(task, user)`` unique constraint plus ``get_or_create``
-    means verifying twice writes no second row, and a record a Lead entered
-    by hand for the same person is left as it is.
+    Idempotent: the ``(task, user, source, copy_no)`` unique constraint plus
+    ``get_or_create`` means verifying twice writes no second row, and a
+    record a Lead entered by hand for the same person is left as it is.
     """
     task = task_log.task
     if not task.project.tracks_credit:
         return []
     when = task_log.verified_at or timezone.now()
-    contribution_type = task.contribution_type_for(task_log.assigned_to)
+    contribution_type = task.contribution_type_for(
+        task_log.assigned_to, task_log.copy_no
+    )
     created: list[ContributionRecord] = []
     for user in task_log.assigned_to.users.all():
         obj, was_created = ContributionRecord.objects.get_or_create(
             task=task,
             user=user,
             source=ContributionSource.ASSIGNEE,
+            copy_no=task_log.copy_no,
             defaults=dict(
                 task_log=task_log,
                 project=task.project,
@@ -114,21 +116,28 @@ def record_member_contribution(
 
 
 @transaction.atomic
-def withdraw_member_contributions(task: Task, member: ProjectMember) -> int:
-    """Take back the credit one assignee earned on ``task``.
+def withdraw_member_contributions(
+    task: Task, member: ProjectMember, *, copy_no: int | None = None
+) -> int:
+    """Take back the credit one assignee earned on ``task``: on their part
+    ``copy_no`` alone, or with None on every part of theirs.
 
     Called when a Lead withdraws the verification, or the assignee's done
-    mark under it is undone. Hand-entered records stay: they were never
-    derived from the marks, so a mark changing says nothing about them.
-    Neither do reviewers' records resting on this part: those follow the
-    review (:func:`sync_reviewer_contribution`), not the assignee's credit.
+    mark under it is undone, for that one part: the credit the other parts
+    earned stands. Hand-entered records stay: they were never derived from
+    the marks, so a mark changing says nothing about them. Neither do
+    reviewers' records resting on this part: those follow the review
+    (:func:`sync_reviewer_contribution`), not the assignee's credit.
     """
-    deleted, _by_model = ContributionRecord.objects.filter(
+    records = ContributionRecord.objects.filter(
         task=task,
         task_log__assigned_to=member,
         added_by_hand=False,
         source=ContributionSource.ASSIGNEE,
-    ).delete()
+    )
+    if copy_no is not None:
+        records = records.filter(copy_no=copy_no)
+    deleted, _by_model = records.delete()
     return deleted
 
 
@@ -140,15 +149,13 @@ def _review_credit_parts(task: Task, reviewer: ProjectMember) -> list[TaskLog]:
     reviewed by ``reviewer`` and verified by a Lead. Whether the assignee is
     still on the task plays no part, as it plays none in their own credit.
     """
-    current: dict[int, TaskLog] = {}
     logs = (
         TaskLog.objects.filter(task=task)
         .select_related("verified_by")
         .prefetch_related("assigned_to__users", "verified_by__users")
         .order_by("-created_at", "-id")
     )
-    for log in logs:  # newest-first; first seen is current
-        current.setdefault(log.assigned_to_id, log)
+    current = current_parts_of(logs)  # every part, duplicates included
     parts = [
         log
         for log in current.values()
@@ -272,41 +279,61 @@ def sync_contribution_type(task: Task, *, old_type: str) -> int:
     changing the type afterwards would otherwise leave verified records filed
     under the old one. Only records still under ``old_type`` move: one a Lead
     corrected by hand to another role keeps that correction, and
-    hand-entered records keep their own. Neither does the credit of a member
-    a Lead gave a type of their own: the task's type is not theirs. A
-    reviewer's credit is Validation whatever the task's type, so it stays.
+    hand-entered records keep their own. Neither does the credit of a part
+    a Lead gave a type of its own: the task's type is not its. That is
+    decided part by part, so a member's duplicate following the task moves
+    while their original with a type of its own stays. A reviewer's credit
+    is Validation whatever the task's type, so it stays.
     """
+    from django.db.models import Exists, OuterRef
+
+    from apps.tasks.models import AssigneeContributionType
+
     if old_type == task.contribution_type:
         return 0
-    own_type_members = task.assignee_contribution_types.values("member_id")
-    return (
+    own_type = AssigneeContributionType.objects.filter(
+        task=task,
+        member=OuterRef("task_log__assigned_to"),
+        copy_no=OuterRef("copy_no"),
+    )
+    ids = list(
         ContributionRecord.objects.filter(
             task=task,
             added_by_hand=False,
             contribution_type=old_type,
             source=ContributionSource.ASSIGNEE,
         )
-        .exclude(task_log__assigned_to__in=own_type_members)
-        .update(contribution_type=task.contribution_type)
+        .filter(~Exists(own_type))
+        .values_list("pk", flat=True)
+    )
+    return ContributionRecord.objects.filter(pk__in=ids).update(
+        contribution_type=task.contribution_type
     )
 
 
 def sync_member_contribution_type(
-    task: Task, member: ProjectMember, *, old_type: str, new_type: str
+    task: Task,
+    member: ProjectMember,
+    *,
+    old_type: str,
+    new_type: str,
+    copy_no: int = 1,
 ) -> int:
-    """Carry a change of one member's effective type onto their credit.
+    """Carry a change of one part's effective type onto its credit.
 
-    A Lead giving a member a type of their own, changing it, or putting them
-    back on the task's, after their part was already verified would
-    otherwise leave that credit under the old type. As with
-    :func:`sync_contribution_type`, only the automatic records still under
-    ``old_type`` move; hand-entered and hand-corrected ones stay.
+    A Lead giving a member's part ``copy_no`` a type of its own, changing
+    it, or putting it back on the task's, after the part was already
+    verified would otherwise leave that credit under the old type. Only that
+    part's credit moves: the member's other parts have types of their own.
+    As with :func:`sync_contribution_type`, only the automatic records still
+    under ``old_type`` move; hand-entered and hand-corrected ones stay.
     """
     if old_type == new_type:
         return 0
     return ContributionRecord.objects.filter(
         task=task,
         task_log__assigned_to=member,
+        copy_no=copy_no,
         added_by_hand=False,
         contribution_type=old_type,
         source=ContributionSource.ASSIGNEE,
@@ -727,8 +754,10 @@ def add_contribution(
         raise ValueError("A contribution with no task needs a project.")
 
     if task is not None:
+        # Matched against their original part's credit (copy 1), which is
+        # the one a hand entry stands in for; a duplicate's is its own.
         record = ContributionRecord.objects.filter(
-            task=task, user=user, source=ContributionSource.ASSIGNEE
+            task=task, user=user, source=ContributionSource.ASSIGNEE, copy_no=1
         ).first()
         if record is not None:
             return update_contribution(

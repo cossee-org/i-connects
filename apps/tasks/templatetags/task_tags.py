@@ -221,7 +221,7 @@ def sample_task_state(state, percent=0):
     from apps.tasks.models import TaskProgress
 
     return TaskProgress(
-        state=state, percent=int(percent), assignees=0, done=0, reviewed=0, verified=0,
+        state=state, percent=int(percent), assignees=0, parts=0, done=0, reviewed=0, verified=0,
         counts_review=False,
     )
 

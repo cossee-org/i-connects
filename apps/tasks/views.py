@@ -94,7 +94,7 @@ from apps.tasks.mixins import (
     ProjectManagerRequiredMixin,
     TaskMemberAccessMixin,
 )
-from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskProgress, TaskAttachment, TaskLog, TaskQuerySet, is_own_part
+from apps.tasks.models import MAX_ATTACHMENTS, ActivityEvent, AssigneeDeadline, KanbanBoard, Milestone, Task, TaskActivity, TaskProgress, TaskAttachment, TaskLog, TaskQuerySet, current_parts_of, is_own_part, parts_of
 from apps.tasks.services import (
     UNSET,
     AttachmentsLocked,
@@ -1474,12 +1474,38 @@ _OWN_REVIEW_WITHDRAW_MESSAGE = (
 )
 
 
-def _verified_part_refusal(task, member):
-    """A 403 when ``member``'s current part of ``task`` is verified, which
-    freezes it: no review, attachments or Lead settings for it until the
-    verification is withdrawn or the assignee unticks Done. None otherwise."""
+def _posted_copy(request) -> int | None:
+    """Which of a member's parts a request acts on: ``copy`` in the post or
+    the query string -- 1 (the default) for the part they were assigned, 2
+    and up for a duplicate (``TaskLog.copy_no``). None when it is not a
+    positive whole number."""
+    raw = request.POST.get("copy") or request.GET.get("copy") or "1"
+    try:
+        copy_no = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return copy_no if 1 <= copy_no <= 32767 else None
+
+
+def _part_refusal(task, member, copy_no):
+    """A 400 when ``copy_no`` names no part of ``member``'s on ``task``. The
+    original (1) always exists; a duplicate exists while its entry does."""
+    if copy_no is None:
+        return HttpResponseBadRequest("Name a valid part.")
+    if copy_no == 1:
+        return None
+    if not task.task_logs.filter(assigned_to=member, copy_no=copy_no).exists():
+        return HttpResponseBadRequest("That part does not exist on this task.")
+    return None
+
+
+def _verified_part_refusal(task, member, copy_no: int = 1):
+    """A 403 when ``member``'s current part ``copy_no`` of ``task`` is
+    verified, which freezes it: no review, attachments or Lead settings for
+    it until the verification is withdrawn or the assignee unticks Done.
+    None otherwise."""
     log = (
-        task.task_logs.filter(assigned_to=member)
+        task.task_logs.filter(assigned_to=member, copy_no=copy_no)
         .order_by("-created_at", "-pk")
         .first()
     )
@@ -1739,9 +1765,9 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     ``viewer`` is the signed-in user, whom the Lead's reminder actions never
     count: a Lead is not sent their own reminder.
     """
-    current = {}
-    for log in task.task_logs.all():  # newest-first; first seen is current
-        current.setdefault(log.assigned_to_id, log)
+    # Every part's current entry: each assignee's original and each
+    # duplicate (``TaskLog.copy_no``), keyed by (member id, copy_no).
+    current = current_parts_of(task.task_logs.all())
     # Every current entry's attachment links, in one query rather than one per
     # row; who gets to see them is decided per row below.
     links_by_log: dict[int, list[str]] = {}
@@ -1798,8 +1824,10 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     # Each member's own contribution type, on CRediT projects only: the type
     # means nothing anywhere else. A Lead changes it while the task is open.
     tracks_credit = task.project.tracks_credit
+    # Each part's own type, keyed by (member id, copy_no): a duplicate has
+    # its own, or follows the task's.
     own_types = (
-        {o.member_id: o for o in task.assignee_contribution_types.all()}
+        {(o.member_id, o.copy_no): o for o in task.assignee_contribution_types.all()}
         if tracks_credit
         else {}
     )
@@ -1815,9 +1843,22 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         ``zone``."""
         return picker_value(value, zone)
 
+    # One row per part: each assignee's original, then each duplicate a Lead
+    # added (``PartDuplicate``), each with its own Done, review and
+    # verification. Dates and assigned reviewers belong to the member, so a
+    # Lead sets them on the original's row; a part's type is its own.
+    parts = parts_of(assignees, current)
+    member_done: dict[int, bool] = {}
+    for member, _copy_no, log in parts:
+        member_done[member.pk] = member_done.get(member.pk, True) and bool(
+            log is not None and log.status == TaskStatus.COMPLETED
+        )
+    copies_by_member: dict[int, int] = {}
+    for member, _copy_no, _log in parts:
+        copies_by_member[member.pk] = copies_by_member.get(member.pk, 0) + 1
     assignee_states = []
-    for member in assignees:
-        log = current.get(member.id)
+    for member, copy_no, log in parts:
+        is_duplicate = copy_no > 1
         done = log is not None and log.status == TaskStatus.COMPLETED
         is_viewer = bool(project_member and member.id == project_member.id)
         # Attachments are shown on a part marked done, and only to its audience;
@@ -1833,7 +1874,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         }
         shown = own_attachments if shown_attachments else {"links": [], "note": ""}
         individual = individual_dates.get(member.id)
-        own_type = own_types.get(member.id)
+        own_type = own_types.get((member.id, copy_no))
         effective_type = (
             own_type.contribution_type if own_type else task.contribution_type
         )
@@ -1913,6 +1954,33 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         assignee_states.append(
             {
                 "member": member,
+                # Which of the member's parts this row is: 1 for the part
+                # they were assigned, 2 and up for a duplicate. ``key`` tells
+                # the rows apart in the markup (ids, open details).
+                "copy_no": copy_no,
+                "is_duplicate": is_duplicate,
+                "key": f"{member.pk}-{copy_no}" if is_duplicate else str(member.pk),
+                "part_label": f"Duplicate {copy_no}" if is_duplicate else "",
+                # How many parts the member has, duplicates included.
+                "part_count": copies_by_member[member.pk],
+                # Whether every part of the member's is marked done.
+                "member_done": member_done[member.pk],
+                # A Lead removes a duplicate while it is not verified (its
+                # credit would otherwise go unexplained) and the task is open.
+                "can_remove_copy": bool(
+                    is_duplicate
+                    and is_project_manager
+                    and not locked
+                    and not (log is not None and log.is_verified)
+                ),
+                # A Lead duplicates a member's part from their original's
+                # row, on a CRediT project while the task is open.
+                "can_duplicate": bool(
+                    not is_duplicate
+                    and is_project_manager
+                    and tracks_credit
+                    and not locked
+                ),
                 "profile_url": (
                     reverse("public_profile", kwargs={"pk": profile_user.pk})
                     if profile_user is not None else ""
@@ -1964,7 +2032,9 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # them (a Lead, on a task under review).
                 "part_reviewers": assigned_reviewers,
                 "part_reviewer_ids": [r.pk for r in assigned_reviewers],
-                "can_set_part_reviewers": can_set_part_reviewers and not part_frozen,
+                "can_set_part_reviewers": (
+                    can_set_part_reviewers and not part_frozen and not is_duplicate
+                ),
                 # Undoing is narrower than making: a reviewer may withdraw
                 # their own verdict and no one else's, while a Lead can clear
                 # any of them. A review whose reviewer's membership row was
@@ -2034,8 +2104,12 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 "attachment_limit": MAX_ATTACHMENTS,
                 # Whether the viewer may change it: their own part, done, and
                 # not yet reviewed or verified (services.attachments_editable).
+                # A duplicate's attachments are given when it is marked done
+                # (the dialog its Done tick opens); to change them, untick
+                # and tick it again.
                 "can_edit_attachments": (
-                    is_viewer and not locked and attachments_editable(log)
+                    is_viewer and not locked and not is_duplicate
+                    and attachments_editable(log)
                 ),
                 # The entry the review buttons act on. None until the member
                 # has one seeded, in which case there is nothing to review.
@@ -2096,9 +2170,17 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # row.
                 "start_zone_label": short_zone_label(start_zone, own_start or task.start_date),
                 "deadline_zone_label": short_zone_label(deadline_zone, effective_deadline),
-                "start_differs": own_start is not None and own_start != task.start_date,
+                # The member's own dates show under their original's name;
+                # each duplicate follows the same ones.
+                "start_differs": (
+                    not is_duplicate
+                    and own_start is not None
+                    and own_start != task.start_date
+                ),
                 "deadline_differs": (
-                    own_deadline is not None and own_deadline != task.deadline
+                    not is_duplicate
+                    and own_deadline is not None
+                    and own_deadline != task.deadline
                 ),
                 "dates_differ": bool(
                     (own_start is not None and own_start != task.start_date)
@@ -2125,8 +2207,9 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                     and not done
                     and task.status != TaskStatus.COMPLETED
                 ),
-                # Can a Lead act on their dates?
-                "can_set_dates": can_set_dates and not part_frozen,
+                # Can a Lead act on their dates? On the original's row: the
+                # dates are the member's, for every part of theirs.
+                "can_set_dates": can_set_dates and not part_frozen and not is_duplicate,
                 # Pre-fill the Lead's dialog with the member's own dates
                 # only: a date left empty there follows the task's.
                 "own_start_input": picker(own_start, start_zone),
@@ -2179,10 +2262,20 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 ),
             }
         )
+    # The viewer's own original part: what the action bar's Mark my part
+    # done and the attachments dialog act on. Their duplicates are marked
+    # from their own rows.
     my_state = next(
-        (s for s in assignee_states if project_member and s["member"].id == project_member.id),
+        (
+            s for s in assignee_states
+            if project_member and s["member"].id == project_member.id
+            and not s["is_duplicate"]
+        ),
         None,
     )
+    # One state per member (their original's), for what is about people
+    # rather than parts: reminders and the Lead's dates for those not done.
+    member_states = [s for s in assignee_states if not s["is_duplicate"]]
     reminders = _reminder_context(
         task,
         assignee_states=assignee_states,
@@ -2198,8 +2291,9 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
     verify_reviewed_count = sum(
         1 for s in assignee_states if s["done"] and s["reviewed"] and not s["verified"]
     )
-    # The Lead's "Extend due date" (for everyone not done) covers these members.
-    pending_dates_count = sum(1 for s in assignee_states if not s["done"])
+    # The Lead's "Extend due date" (for everyone not done) covers these
+    # members: any with a part, original or duplicate, not done.
+    pending_dates_count = sum(1 for s in member_states if not s["member_done"])
     show_review = needs_review or any(s["reviewed"] for s in assignee_states)
     # Whether the Lead's Actions menu, in the Completion heading, has anything
     # in it. Each item is listed only while it has someone to act on, so with
@@ -2226,6 +2320,7 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         "project": task.project,
         "is_project_manager": is_project_manager,
         "assignee_states": assignee_states,
+        "member_states": member_states,
         "done_count": sum(1 for s in assignee_states if s["done"]),
         "reviewed_count": sum(1 for s in assignee_states if s["reviewed"]),
         "verified_count": sum(1 for s in assignee_states if s["verified"]),
@@ -2611,6 +2706,9 @@ class TaskCompleteView(
             return HttpResponseBadRequest("No project membership.")
         if not self.task.assigned_members.filter(pk=self.project_member.pk).exists():
             return HttpResponseForbidden("Only an assignee can mark their part done.")
+        copy_no = _posted_copy(request)
+        if refusal := _part_refusal(self.task, self.project_member, copy_no):
+            return refusal
         # The mark-done dialog sends the attachments fields; a post without them
         # (an older page, a script) marks done and leaves the attachments alone.
         attachments = None
@@ -2619,7 +2717,10 @@ class TaskCompleteView(
             if not form.is_valid():
                 return HttpResponseBadRequest(form.error_text())
             attachments = form.attachments
-        mark_own_done(task=self.task, member=self.project_member, attachments=attachments)
+        mark_own_done(
+            task=self.task, member=self.project_member, attachments=attachments,
+            copy_no=copy_no,
+        )
         return _respond_status_block(
             request, self.task,
             project_member=self.project_member,
@@ -2647,12 +2748,15 @@ class TaskAttachmentsView(
             return HttpResponseBadRequest("No project membership.")
         if not self.task.assigned_members.filter(pk=self.project_member.pk).exists():
             return HttpResponseForbidden("Only the assignee can add attachments for their part.")
+        copy_no = _posted_copy(request)
+        if refusal := _part_refusal(self.task, self.project_member, copy_no):
+            return refusal
         form = AttachmentsForm(request.POST)
         if not form.is_valid():
             return HttpResponseBadRequest(form.error_text())
         log = self.task.task_logs.filter(
-            assigned_to=self.project_member
-        ).order_by("-created_at").first()
+            assigned_to=self.project_member, copy_no=copy_no
+        ).order_by("-created_at", "-id").first()
         try:
             set_attachments(task_log=log, attachments=form.attachments, actor=self.project_member)
         except AttachmentsLocked as exc:
@@ -2679,7 +2783,10 @@ class TaskUndoOwnView(
             return HttpResponseBadRequest("No project membership.")
         if not self.task.assigned_members.filter(pk=self.project_member.pk).exists():
             return HttpResponseForbidden("Only an assignee can undo their mark.")
-        reopen_own(task=self.task, member=self.project_member)
+        copy_no = _posted_copy(request)
+        if refusal := _part_refusal(self.task, self.project_member, copy_no):
+            return refusal
+        reopen_own(task=self.task, member=self.project_member, copy_no=copy_no)
         return _respond_status_block(
             request, self.task,
             project_member=self.project_member,
@@ -2864,12 +2971,15 @@ class TaskMemberDoneView(
         member = get_object_or_404(
             self.task.assigned_members.all(), pk=kwargs["member_pk"]
         )
+        copy_no = _posted_copy(request)
+        if refusal := _part_refusal(self.task, member, copy_no):
+            return refusal
         # A verified part's Done is its assignee's to take back, not a Lead's.
-        if refusal := _verified_part_refusal(self.task, member):
+        if refusal := _verified_part_refusal(self.task, member, copy_no):
             return refusal
         actor = self.project_member or _fallback_member(request.user, self.project)
         if request.POST.get("done") in {"0", "false", "no"}:
-            reopen_own(task=self.task, member=member, actor=actor)
+            reopen_own(task=self.task, member=member, actor=actor, copy_no=copy_no)
         else:
             attachments = None
             if AttachmentsForm.present(request.POST):
@@ -2877,7 +2987,10 @@ class TaskMemberDoneView(
                 if not form.is_valid():
                     return HttpResponseBadRequest(form.error_text())
                 attachments = form.attachments
-            mark_own_done(task=self.task, member=member, actor=actor, attachments=attachments)
+            mark_own_done(
+                task=self.task, member=member, actor=actor, attachments=attachments,
+                copy_no=copy_no,
+            )
         return _respond_status_block(
             request, self.task,
             project_member=self.project_member,
@@ -3396,11 +3509,12 @@ def _member_type_choices(task, own_types) -> list[tuple[str, str]]:
 class TaskMemberContributionTypeView(
     LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
 ):
-    """A Lead gives one assignee their own contribution type, or puts them
+    """A Lead gives one assignee's part its own contribution type, or puts it
     back on the task's.
 
-    POST ``member=<id>`` with ``contribution_type=<value>`` sets that
-    assignee's own type; an empty ``contribution_type`` or ``action=clear``
+    POST ``member=<id>`` (and ``copy=<n>`` for a duplicate; 1, the original,
+    when left out) with ``contribution_type=<value>`` sets that part's own
+    type; an empty ``contribution_type`` or ``action=clear``
     removes it, so the task's type applies to them again. Credit already
     verified for them moves with the change (see
     ``services.set_member_contribution_type``).
@@ -3423,14 +3537,19 @@ class TaskMemberContributionTypeView(
         ).first()
         if member is None:
             return HttpResponseBadRequest("That member is not assigned to this task.")
-        if refusal := _verified_part_refusal(self.task, member):
+        # Which of their parts: the original, or one duplicate, each with a
+        # type of its own.
+        copy_no = _posted_copy(request)
+        if refusal := _part_refusal(self.task, member, copy_no):
+            return refusal
+        if refusal := _verified_part_refusal(self.task, member, copy_no):
             return refusal
         value = (request.POST.get("contribution_type") or "").strip()
         if request.POST.get("action") == "clear":
             value = ""
         if value:
             current = self.task.assignee_contribution_types.filter(
-                member=member
+                member=member, copy_no=copy_no
             ).first()
             allowed = {
                 v for v, _label in _member_type_choices(
@@ -3442,7 +3561,7 @@ class TaskMemberContributionTypeView(
         lead = self.project_member or _fallback_member(request.user, self.project)
         set_member_contribution_type(
             task=self.task, member=member, lead=lead,
-            contribution_type=value or None,
+            contribution_type=value or None, copy_no=copy_no,
         )
         return _respond_status_block(
             request, self.task,

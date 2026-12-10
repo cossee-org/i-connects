@@ -61,11 +61,11 @@ class ReminderOutcome:
 
 
 def _current_parts(task) -> dict:
-    """Each assignee's current part (their newest TaskLog), by member id."""
-    current: dict = {}
-    for log in task.task_logs.order_by("-created_at", "-id"):
-        current.setdefault(log.assigned_to_id, log)
-    return current
+    """Each part's current TaskLog, keyed by ``(member id, copy_no)``: every
+    assignee's original and each duplicate (``tasks.models.current_parts_of``)."""
+    from apps.tasks.models import current_parts_of
+
+    return current_parts_of(task.task_logs.order_by("-created_at", "-id"))
 
 
 def reachable_users(member, *, exclude_user=None) -> list:
@@ -78,21 +78,30 @@ def reachable_users(member, *, exclude_user=None) -> list:
 
 
 def remindable_assignees(task, *, exclude_user=None) -> list[tuple]:
-    """``(member, parts)`` for each current assignee who has not marked their
-    part done, where ``parts`` is their current part (empty if they have no
-    entry yet). Nobody on a completed task, and nobody the reminder could
-    reach only through ``exclude_user``."""
+    """``(member, parts)`` for each current assignee who has not marked every
+    part of theirs done, where ``parts`` are their parts still not done --
+    the original and any duplicate -- (empty if they have no entry yet).
+    Nobody on a completed task, and nobody the reminder could reach only
+    through ``exclude_user``."""
+    from apps.tasks.models import parts_of
+
     if task.status == TaskStatus.COMPLETED:
         return []
-    current = _current_parts(task)
-    result = []
-    for member in task.assigned_members.filter(deleted=False).order_by("id"):
-        log = current.get(member.pk)
+    members = list(task.assigned_members.filter(deleted=False).order_by("id"))
+    undone: dict[int, list] = {}
+    for member, _copy_no, log in parts_of(members, _current_parts(task)):
         if log is not None and log.status == TaskStatus.COMPLETED:
+            continue
+        logs = undone.setdefault(member.pk, [])
+        if log is not None:
+            logs.append(log)
+    result = []
+    for member in members:
+        if member.pk not in undone:
             continue
         if not reachable_users(member, exclude_user=exclude_user):
             continue
-        result.append((member, [log] if log is not None else []))
+        result.append((member, undone[member.pk]))
     return result
 
 
@@ -105,7 +114,7 @@ def parts_awaiting_review(task) -> list:
     assigned = set(task.assigned_members.values_list("pk", flat=True))
     return [
         log
-        for member_id, log in sorted(current.items())
+        for (member_id, _copy_no), log in sorted(current.items())
         if member_id in assigned
         and log.status == TaskStatus.COMPLETED
         and log.reviewed_at is None
@@ -191,10 +200,16 @@ def _notification_text(task, kind, parts, sender: str, note: str) -> tuple[str, 
     project = task.project.name
     if kind == ReminderKind.PART_NOT_DONE:
         title = f"Reminder: your part of {task.name}"
-        body = (
-            f"{sender} reminded you to finish your part and mark it done. "
-            f"In project {project}."
-        )
+        if len(parts) > 1:
+            body = (
+                f"{sender} reminded you to finish your {len(parts)} parts "
+                f"still open and mark them done. In project {project}."
+            )
+        else:
+            body = (
+                f"{sender} reminded you to finish your part and mark it done. "
+                f"In project {project}."
+            )
     else:
         names = ", ".join(_member_label(log.assigned_to) for log in parts)
         title = f"Reminder: parts waiting for your review on {task.name}"
