@@ -590,7 +590,8 @@ def test_assignee_requests_and_lead_approves_from_the_endpoints(client, pm_user,
     _p, task, _lead, [alice] = _setup(pm_user, user)
     client.force_login(user)
     content = _block(client, task)
-    assert "data-request-duplicate-link" in content
+    assert "data-request-duplicate>" in content
+    assert "Did this work more than once?" not in content
     assert "data-duplicate-request-modal" in content
 
     response = client.post(

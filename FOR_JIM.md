@@ -383,9 +383,8 @@ ledger.
   verified on its own. The summary row shows when the person is next due
   (the earliest due date among their parts not done, when it isn't the
   task's), Overdue if any part is late, and Remind.
-- **Request to duplicate** (the assignee): "Did this work more than once?
-  Request to duplicate your part" above the table, or the same link in
-  their row's details. They say how many, why (required) and, if they like,
+- **Request to duplicate** (the assignee): the link in their own row's
+  details, beside Duplicates. They say how many, why (required) and, if they like,
   the type they suggest. Leads are notified and see the request above the
   table; **Review request** opens it to **Approve** (as asked, or with fewer
   duplicates or another type) or **Decline**, with an optional note to the
@@ -531,7 +530,7 @@ close, the dashboard, batch verify, reminders).
      and the List CSV's `part` column reads 2 on that row.
    - Try **Remove duplicate** on Duplicate 2: refused while verified.
      Remove Duplicate 3 instead: the row goes, and the task's activity says so.
-   - Sign in as another assignee: **Request to duplicate your part**, with a
+   - Sign in as another assignee: expand their row, **Request to duplicate**, with a
      reason. Back as the lead, the request shows above the table; **Review
      request** → **Approve**: their Duplicate 2 row appears.
 
