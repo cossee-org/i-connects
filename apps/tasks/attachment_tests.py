@@ -845,3 +845,33 @@ def test_add_attachment_is_switched_off_once_signed_off(client, setup):
     client.force_login(s["users"]["alice"])
     row = _row_for(_pane(client, s), s["bob"])
     assert "data-add-attachments" not in row
+
+
+@pytest.mark.django_db
+def test_ticking_your_own_done_opens_the_attachments_dialog(client, setup):
+    """Ticking your own Done does not post on its own: it opens the
+    Attachments dialog on its Mark done form, which says links and a note are
+    optional, and Mark done with neither still marks the part done."""
+    s = setup
+    client.force_login(s["users"]["bob"])
+    pane = _pane(client, s)
+    row = _row_for(pane, s["bob"])
+    tick = row[row.rindex("<input", 0, row.index("data-mark-own-done")) : row.index("data-mark-own-done")]
+    assert "$dispatch('open-attachments')" in tick and "hx-post" not in tick
+
+    modal = _modal(pane)
+    assert "Attachments for your part" in modal
+    assert "data-attachments-optional" in modal
+    assert reverse("tasks:complete", kwargs={"pk": s["task"].pk}) in modal
+    assert "Mark done" in modal
+
+    # Saved with nothing added: done, with no attachments.
+    assert _complete(client, s["task"], **_form([""], "")).status_code == 200
+    log = _log(s["task"], s["bob"])
+    assert log.status == TaskStatus.COMPLETED
+    assert _evidence(s["task"], s["bob"]) == ([], "")
+
+    # Once done, the dialog edits the attachments and drops the optional line.
+    modal = _modal(_pane(client, s))
+    assert "data-attachments-optional" not in modal
+    assert "Save attachments" in modal

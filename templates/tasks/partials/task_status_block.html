@@ -75,7 +75,7 @@
           <div id="task-completion-info">
           <p class="text-sm font-semibold text-brand-navy">How completion works</p>
           <ol class="mt-2 flex flex-col gap-2">
-            <li><span class="font-semibold text-blue-600">1. Done.</span> Each assignee ticks Done when their part is finished. A lead can tick Done for anyone. Untick to undo.</li>
+            <li><span class="font-semibold text-blue-600">1. Done.</span> Each assignee ticks Done when their part is finished; the Attachments dialog opens to add links and a note, both optional, then Mark done saves it. A lead can tick Done for anyone. Untick to undo.</li>
             <li><span class="font-semibold text-violet-600">2. Reviewed.</span> On a task with reviewers, a reviewer or a lead ticks Reviewed once a part is Done. Nobody reviews their own part, a lead included. A lead can assign one or more of the task's reviewers to a person's part; then only those reviewers (and leads) can review it. Whoever reviewed it, or a lead, can untick it, except on their own part: there, unticking their own Done mark undoes the review and verification with it.</li>
             <li><span class="font-semibold text-success">3. Verified.</span> A lead ticks Verified to confirm a member's contribution. Leads can verify one part at a time, or several at once from Actions: Verify all marked Done, or all Reviewed. A verified part is locked: no review, attachments or changes to its reviewers, dates or type. Its assignee can untick Done, which clears its review and verification, or a lead can withdraw the verification.</li>
             <li><span class="font-semibold text-success">4. Closed.</span> A Lead closes the whole task with Close Task at the top. This locks the task: nothing on it can change, for anyone, leads included. A lead re-opens it to change anything. Comments stay open to its assignees, reviewers and leads.</li>
@@ -120,10 +120,9 @@
                   aria-haspopup="dialog"
                   data-confirm-withdraw="done">Undo my mark</button>
         {% else %}
-          <button type="button" class="btn btn-sm bg-brand-coral hover:bg-brand-coral/90 text-white border-0"
-                  hx-post="{% url 'tasks:complete' pk=task.pk %}"
-                  hx-target="#task-status-block"
-                  hx-swap="outerHTML"
+          <button type="button" x-data class="btn btn-sm bg-brand-coral hover:bg-brand-coral/90 text-white border-0"
+                  @click="$dispatch('open-attachments')"
+                  aria-haspopup="dialog"
                   data-mark-own-done>Mark my part done</button>
         {% endif %}
       </div>

@@ -2860,10 +2860,9 @@ def test_an_assignee_ticks_and_unticks_their_own_part(client, user, other_user):
 
     pane = client.get(_pane_url(project, task)).content.decode()
     own = _row_for(pane, contrib)
-    # The tick posts the mark straight away; attachments follow from Add
-    # attachment.
+    # The tick opens the Attachments dialog, which posts the mark.
     assert "(you)" in own and "Mark your part done" in own and "data-mark-own-done" in own
-    assert f'hx-post="{complete_url}"' in own
+    assert "$dispatch('open-attachments')" in own and "hx-post" not in own
     other = _row_for(pane, lead)
     assert "hx-post" not in other and "disabled" in other
 

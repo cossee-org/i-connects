@@ -38,7 +38,11 @@
          to view mode when it came from there, closed when it did not.
          Opened straight in this mode by an ``open-attachments`` window event,
          from the viewer's own Done tick or the plain layout's Mark my part
-         done button.
+         done button: marking a part done always goes through this dialog.
+         Before the part is done it is titled "Attachments for your part"
+         like the edit it becomes, with a line saying links and a note are
+         optional; Mark done with every row blank and no note marks it done
+         with no attachments.
 
          Saving posts the note and one ``attachment_url`` per row, in order,
          with ``attachment_list`` marking the post as carrying attachments even
@@ -103,7 +107,7 @@
           <h2 id="attachments-modal-title-{{ task.pk }}" class="text-xl font-semibold text-brand-navy">
             <span x-show="mode === 'view'">Attachments for <span x-text="name"></span></span>
             {% if my_state %}
-              <span x-show="mode === 'edit'" x-cloak>{% if my_done %}Attachments for your part{% else %}Mark your part done{% endif %}</span>
+              <span x-show="mode === 'edit'" x-cloak>Attachments for your part</span>
             {% endif %}
           </h2>
           {% if my_state %}
@@ -112,6 +116,10 @@
         </div>
         {# When they last changed, under the title, above the header's rule. #}
         <p x-show="mode === 'view' && updated" class="mt-1 text-xs text-brand-text/60" data-attachments-updated>Last updated <span x-text="updated"></span></p>
+        {% if my_state and not my_done %}
+          {# Marking done: say plainly that nothing has to be added first. #}
+          <p x-show="mode === 'edit'" x-cloak class="mt-1 text-xs text-brand-text/60" data-attachments-optional>Links and a note are optional: Mark done saves your part as done with or without them.</p>
+        {% endif %}
       </div>
       <form method="dialog">
         <button class="btn btn-sm btn-circle btn-ghost -mr-2 -mt-1" aria-label="Close">&times;</button>
