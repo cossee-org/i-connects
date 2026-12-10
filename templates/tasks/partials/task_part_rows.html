@@ -6,14 +6,13 @@
 
   ``nested`` is set for a part listed under its person's summary row, when
   the person has duplicates (task_part_group.html): the name cell then says
-  which part it is (Original, Duplicate 2, …), and the line under it shows
-  only what is the part's own (its type, attachments and comments) — the
-  person's dates, reviewers and Remind sit on the summary row.
+  which part it is (Original, Duplicate 2, …), and Remind sits on the
+  summary row instead. Each part has its own dates, reviewers and type; a
+  duplicate follows its original's dates and reviewers until a Lead gives
+  it its own, and its details say so ("Same as original").
 {% endcomment %}
 {% load task_tags %}
-            {% if nested %}
-              {% if s.tracks_credit and s.type_differs or s.shows_attachments_link or s.review_view or s.verify_view or s.review_add or s.verify_add %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
-            {% elif s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers or s.shows_attachments_link or s.review_view or s.verify_view or s.review_add or s.verify_add or s.remindable and not s.is_duplicate %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
+            {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers or s.shows_attachments_link or s.review_view or s.verify_view or s.review_add or s.verify_add or s.remindable and not s.is_duplicate and not nested %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
             <tr data-assignee-row="{{ s.key }}"{% if has_sub %} class="completion-has-sub"{% endif %}>
               <td class="cc-name">
                 {% if nested %}
@@ -101,17 +100,13 @@
             {% if has_sub %}
               <tr class="completion-sub" data-assignee-sub="{{ s.key }}">
                 <td class="cc-under">
-                  {% if nested %}
-                    {% if s.tracks_credit and s.type_differs %}
-                      <div class="completion-under completion-part-under text-brand-text/70"><span class="break-words" data-member-type-line>{{ s.contribution_type_label }}</span></div>
-                    {% endif %}
-                  {% elif s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers %}
+                  {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers %}
                     {# One line, the parts joined by a middle dot; it wraps between parts when narrow. #}
                     <div class="completion-under text-brand-text/70">
-                      {% if s.start_differs %}<span class="whitespace-nowrap" data-member-start-line>Starts {{ s.own_start|in_zone:s.start_tz|date:"M j" }}</span>{% endif %}
+                      {% if s.start_differs %}<span class="whitespace-nowrap" data-member-start-line>Starts {{ s.start_date|in_zone:s.start_tz|date:"M j" }}</span>{% endif %}
                       {% if s.deadline_differs %}
                         {% if s.start_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
-                        <span class="whitespace-nowrap" data-member-dates><span class="{% if s.overdue %}text-error font-medium{% endif %}">Due {{ s.own_deadline|in_zone:s.deadline_tz|date:"M j" }}</span>{% if s.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
+                        <span class="whitespace-nowrap" data-member-dates><span class="{% if s.overdue %}text-error font-medium{% endif %}">Due {{ s.deadline|in_zone:s.deadline_tz|date:"M j" }}</span>{% if s.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
                       {% endif %}
                       {% if s.tracks_credit and s.type_differs %}
                         {% if s.start_differs or s.deadline_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
@@ -208,13 +203,17 @@
                   {% endcomment %}
                   {% if needs_review %}
                     <dt class="text-brand-text/60 font-medium">Reviewers</dt>
-                    <dd data-part-reviewers="{% if s.part_reviewers %}assigned{% else %}any{% endif %}">
-                      <span{% if not s.part_reviewers %} class="text-brand-text/60"{% endif %}>{% if s.part_reviewers %}{% for r in s.part_reviewers %}{{ r.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}Any reviewer{% endif %}</span>
+                    <dd data-part-reviewers="{% if s.reviewers_source == 'own' %}assigned{% elif s.reviewers_source == 'original' %}original{% else %}any{% endif %}">
+                      {% if s.reviewers_source == "original" %}
+                        <span class="text-brand-text/60" data-follows-original>Same as original: {{ s.part_reviewer_names }}</span>
+                      {% else %}
+                        <span{% if not s.part_reviewers %} class="text-brand-text/60"{% endif %}>{% if s.part_reviewers %}{{ s.part_reviewer_names }}{% else %}Any reviewer{% endif %}</span>
+                      {% endif %}
                       {% if s.can_set_part_reviewers %}
                         <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
-                                @click="$dispatch('open-part-reviewers', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', selected: [{% for pk in s.part_reviewer_ids %}'{{ pk }}'{% if not forloop.last %}, {% endif %}{% endfor %}], hasOwn: {% if s.part_reviewers %}true{% else %}false{% endif %} })"
+                                @click="$dispatch('open-part-reviewers', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', selected: [{% if s.reviewers_source == 'own' %}{% for pk in s.part_reviewer_ids %}'{{ pk }}'{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}], hasOwn: {% if s.reviewers_source == 'own' %}true{% else %}false{% endif %}, copy: '{{ s.copy_no }}', part: '{{ s.part_label|escapejs }}', follows: '{% if s.reviewers_source == 'original' %}{{ s.part_reviewer_names|escapejs }}{% endif %}' })"
                                 aria-haspopup="dialog"
-                                data-set-part-reviewers="{{ s.member.pk }}">{% if s.part_reviewers %}Change reviewers{% else %}Assign reviewers{% endif %}<span class="sr-only"> for {{ s.member.display_name }}'s part</span></button>
+                                data-set-part-reviewers="{{ s.member.pk }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}>{% if s.reviewers_source == 'own' %}Change reviewers{% else %}Assign reviewers{% endif %}<span class="sr-only"> for {{ s.member.display_name }}'s {% if s.is_duplicate %}{{ s.part_label }}{% else %}part{% endif %}</span></button>
                       {% endif %}
                     </dd>
                   {% endif %}
@@ -245,32 +244,41 @@
                     {% endif %}
                   </dd>
                   <dt class="text-brand-text/60 font-medium">Custom start date</dt>
-                  <dd data-member-start="{% if s.own_start %}own{% elif s.start_date %}task{% else %}none{% endif %}">
+                  <dd data-member-start="{% if s.own_start %}own{% elif s.start_source == 'original' %}original{% elif s.start_date %}task{% else %}none{% endif %}">
                     {% if s.own_start %}
                       <span data-own-start>{{ s.own_start|in_zone:s.start_tz|date:"M j, Y g:i A T" }} &middot; <span data-member-timezone="start">{{ s.start_zone_label }}</span>{% if s.start_reason %} &middot; <span data-date-reason="start">{{ s.start_reason }}</span>{% endif %}</span>
+                    {% elif s.start_source == "original" %}
+                      {# A duplicate following its original's own start date. #}
+                      <span class="text-brand-text/60" data-follows-original>Same as original: {{ s.start_date|in_zone:s.start_tz|date:"M j, Y g:i A T" }}</span>
                     {% endif %}
-                    {% if not s.own_start and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
+                    {% if not s.own_start and s.start_source != "original" and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
                     {% if s.can_set_dates %}
                       <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
-                              @click="$dispatch('open-start-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_start_input }}', reason: '{{ s.start_reason|escapejs }}', hasOwn: {% if s.own_start %}true{% else %}false{% endif %}, timezone: {% if s.own_start_timezone is None %}null{% else %}'{{ s.own_start_timezone|escapejs }}'{% endif %} })"
+                              @click="$dispatch('open-start-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_start_input }}', reason: '{{ s.start_reason|escapejs }}', hasOwn: {% if s.own_start %}true{% else %}false{% endif %}, timezone: {% if s.own_start_timezone is None %}null{% else %}'{{ s.own_start_timezone|escapejs }}'{% endif %}, copy: '{{ s.copy_no }}', part: '{{ s.part_label|escapejs }}'{% if s.is_duplicate %}, followValue: {% if s.follow_start_ms is None %}null{% else %}{{ s.follow_start_ms }}{% endif %}{% endif %} })"
                               aria-haspopup="dialog"
-                              data-set-start-date="{{ s.member.pk }}">{% if s.own_start %}Change start date{% else %}Set custom start date{% endif %}<span class="sr-only"> for {{ s.member.display_name }}</span></button>
+                              data-set-start-date="{{ s.member.pk }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}>{% if s.own_start %}Change start date{% else %}Set custom start date{% endif %}<span class="sr-only"> for {{ s.member.display_name }}{% if s.is_duplicate %}'s {{ s.part_label }}{% endif %}</span></button>
                     {% endif %}
                   </dd>
                   <dt class="text-brand-text/60 font-medium">Custom due date</dt>
-                  <dd data-member-deadline="{% if s.own_deadline %}own{% elif s.deadline %}task{% else %}none{% endif %}">
+                  <dd data-member-deadline="{% if s.own_deadline %}own{% elif s.deadline_source == 'original' %}original{% elif s.deadline %}task{% else %}none{% endif %}">
                     {% if s.own_deadline %}
                       <span class="flex flex-wrap items-center gap-x-1.5" data-own-deadline>
                         <span class="{% if s.overdue %}text-error font-medium{% endif %}">{{ s.own_deadline|in_zone:s.deadline_tz|date:"M j, Y g:i A T" }} &middot; <span data-member-timezone="deadline">{{ s.deadline_zone_label }}</span>{% if s.deadline_reason %} &middot; <span data-date-reason="deadline">{{ s.deadline_reason }}</span>{% endif %}</span>
                         {% if s.overdue %}<span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none">Overdue</span>{% endif %}
                       </span>
+                    {% elif s.deadline_source == "original" %}
+                      {# A duplicate following its original's own due date. #}
+                      <span class="flex flex-wrap items-center gap-x-1.5" data-follows-original>
+                        <span class="{% if s.overdue %}text-error font-medium{% else %}text-brand-text/60{% endif %}">Same as original: {{ s.deadline|in_zone:s.deadline_tz|date:"M j, Y g:i A T" }}</span>
+                        {% if s.overdue %}<span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none">Overdue</span>{% endif %}
+                      </span>
                     {% endif %}
-                    {% if not s.own_deadline and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
+                    {% if not s.own_deadline and s.deadline_source != "original" and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
                     {% if s.can_set_dates %}
                       <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
-                              @click="$dispatch('open-due-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_deadline_input }}', reason: '{{ s.deadline_reason|escapejs }}', hasOwn: {% if s.own_deadline %}true{% else %}false{% endif %}, timezone: {% if s.own_deadline_timezone is None %}null{% else %}'{{ s.own_deadline_timezone|escapejs }}'{% endif %} })"
+                              @click="$dispatch('open-due-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_deadline_input }}', reason: '{{ s.deadline_reason|escapejs }}', hasOwn: {% if s.own_deadline %}true{% else %}false{% endif %}, timezone: {% if s.own_deadline_timezone is None %}null{% else %}'{{ s.own_deadline_timezone|escapejs }}'{% endif %}, copy: '{{ s.copy_no }}', part: '{{ s.part_label|escapejs }}'{% if s.is_duplicate %}, followValue: {% if s.follow_deadline_ms is None %}null{% else %}{{ s.follow_deadline_ms }}{% endif %}{% endif %} })"
                               aria-haspopup="dialog"
-                              data-set-dates="{{ s.member.pk }}">{% if s.own_deadline %}Change due date{% else %}Set custom due date{% endif %}<span class="sr-only"> for {{ s.member.display_name }}</span></button>
+                              data-set-dates="{{ s.member.pk }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}>{% if s.own_deadline %}Change due date{% else %}Set custom due date{% endif %}<span class="sr-only"> for {{ s.member.display_name }}{% if s.is_duplicate %}'s {{ s.part_label }}{% endif %}</span></button>
                     {% endif %}
                   </dd>
                   {% if s.tracks_credit %}

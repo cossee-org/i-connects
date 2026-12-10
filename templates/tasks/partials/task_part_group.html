@@ -2,11 +2,12 @@
   A person with duplicated parts in the Completion table
   (task_status_block.html), shown as one: a summary row under their name —
   how many of their parts are done, reviewed and verified
-  (task_part_tally.html), their own start and due dates, reviewers and
-  Remind — whose Expand lists each part under it, Original first, then
-  Duplicate 2, 3, …. Each part has its own ticks and its own Expand for its
-  details (task_part_rows.html with ``nested``), so it is still marked,
-  reviewed and verified on its own.
+  (task_part_tally.html), what they are due on next (the earliest due date
+  among their parts not done, when it is not the task's), Overdue when any
+  part is late, and Remind — whose Expand lists each part under it, Original first, then
+  Duplicate 2, 3, …. Each part has its own ticks, dates, reviewers and type,
+  and its own Expand for its details (task_part_rows.html with ``nested``),
+  so it is still marked, reviewed and verified on its own.
 
   The parts are table bodies of their own, after the person's, so each
   becomes a card of its own on a narrow screen. They carry ``data-part-of``,
@@ -25,7 +26,7 @@
        data-sort-done="{{ g.sort_done }}"
        data-sort-reviewed="{{ g.sort_reviewed }}"
        data-sort-verified="{{ g.sort_verified }}">
-  {% if s.start_differs or s.deadline_differs or show_review and s.part_reviewers or s.remindable %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
+  {% if g.next_due_differs or g.overdue or s.remindable %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
   <tr data-assignee-summary="{{ g.key }}"{% if has_sub %} class="completion-has-sub"{% endif %}>
     <td class="cc-name">
       <div class="flex items-start gap-2 min-w-0">
@@ -71,20 +72,12 @@
     </td>
   </tr>
   {% if has_sub %}
-    {# What belongs to the person rather than a part: their dates and reviewers, and Remind. #}
+    {# What is about the person rather than one part: when they are next due, and Remind. #}
     <tr class="completion-sub" data-assignee-sub="{{ g.key }}">
       <td class="cc-under">
-        {% if s.start_differs or s.deadline_differs or show_review and s.part_reviewers %}
+        {% if g.next_due_differs or g.overdue %}
           <div class="completion-under text-brand-text/70">
-            {% if s.start_differs %}<span class="whitespace-nowrap" data-member-start-line>Starts {{ s.own_start|in_zone:s.start_tz|date:"M j" }}</span>{% endif %}
-            {% if s.deadline_differs %}
-              {% if s.start_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
-              <span class="whitespace-nowrap" data-member-dates><span class="{% if s.overdue %}text-error font-medium{% endif %}">Due {{ s.own_deadline|in_zone:s.deadline_tz|date:"M j" }}</span>{% if s.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
-            {% endif %}
-            {% if show_review and s.part_reviewers %}
-              {% if s.start_differs or s.deadline_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
-              <span class="break-words" data-part-reviewers-line>Reviewer{{ s.part_reviewers|length|pluralize }}: {% for r in s.part_reviewers %}{{ r.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
-            {% endif %}
+            <span class="whitespace-nowrap" data-next-due>{% if g.next_due_differs %}<span class="{% if g.overdue %}text-error font-medium{% endif %}">Next due {{ g.next_due.deadline|in_zone:g.next_due.deadline_tz|date:"M j" }}</span>{% endif %}{% if g.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
           </div>
         {% endif %}
       </td>

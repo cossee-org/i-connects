@@ -712,3 +712,326 @@ def test_the_csv_names_each_parts_credit(client, pm_user, user):
         reverse("projects:contribution_tracking", kwargs={"pk": project.pk}) + "?view=every"
     ).content.decode()
     assert "Duplicate 2" in every
+
+
+# ---------------------------------------------------------------------------
+# Each part's own dates and reviewers
+# ---------------------------------------------------------------------------
+
+from datetime import timedelta  # noqa: E402
+
+from apps.tasks.models import AssigneeDeadline, AssigneeReviewer  # noqa: E402
+from apps.tasks.services import (  # noqa: E402
+    clear_member_dates,
+    set_member_dates,
+    set_part_reviewers,
+    set_pending_dates,
+)
+
+
+def _at(days):
+    return (timezone.now() + timedelta(days=days)).replace(second=0, microsecond=0)
+
+
+@pytest.mark.django_db
+def test_a_duplicate_follows_its_originals_dates_until_it_has_its_own(pm_user, user):
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    task.deadline = _at(10)
+    task.save(update_fields=["deadline"])
+    duplicate_part(task=task, member=alice, lead=lead)
+    # No own dates anywhere: the task's.
+    assert task.part_date(alice, "deadline", 2)[2] == "task"
+    assert task.deadline_for(alice, 2) == task.deadline
+
+    # The original's own date carries to the duplicate, and moves it.
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(5))
+    assert task.part_date(alice, "deadline", 2)[0:3:2] == (_at(5), "original")
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(6))
+    assert task.deadline_for(alice, 2) == _at(6)
+
+    # Its own replaces it, for it alone.
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(20), copy_no=2)
+    assert task.part_date(alice, "deadline", 2)[0:3:2] == (_at(20), "own")
+    assert task.deadline_for(alice, 1) == _at(6)
+    entry = AssigneeDeadline.objects.get(task=task, member=alice, copy_no=2)
+    assert entry.deadline == _at(20)
+    assert AuditLog.objects.filter(
+        action=AuditAction.TASK_DEADLINE_SET, metadata__copy_no=2
+    ).exists()
+    assert "Your duplicate 2 now is due" in (
+        Notification.objects.filter(recipients=user).latest("id").message
+    )
+
+    # Removing it puts it back on the original's.
+    clear_member_dates(task=task, member=alice, actor=lead, copy_no=2)
+    assert task.part_date(alice, "deadline", 2)[2] == "original"
+    assert task.deadline_for(alice, 1) == _at(6)
+
+
+@pytest.mark.django_db
+def test_overdue_and_extended_hold_each_part_to_its_own_deadline(pm_user, user):
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    task.deadline = _at(-3)
+    task.save(update_fields=["deadline"])
+    duplicate_part(task=task, member=alice, lead=lead)
+    # The original is carried by its own later deadline; the duplicate, which
+    # follows it, too: extended.
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(4))
+    task = Task.objects.get(pk=task.pk)
+    assert task.is_extended
+    assert Task.objects.extended().filter(pk=task.pk).exists()
+    assert not Task.objects.overdue().filter(pk=task.pk).exists()
+
+    # The duplicate given an earlier one, already passed: overdue.
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(-1), copy_no=2)
+    task = Task.objects.get(pk=task.pk)
+    assert task.is_overdue
+    assert Task.objects.overdue().filter(pk=task.pk).exists()
+    assert not Task.objects.extended().filter(pk=task.pk).exists()
+
+    # Done, it no longer counts.
+    mark_own_done(task=task, member=alice, copy_no=2)
+    task = Task.objects.get(pk=task.pk)
+    assert task.is_extended
+    assert Task.objects.extended().filter(pk=task.pk).exists()
+
+
+@pytest.mark.django_db
+def test_my_deadline_is_the_earliest_part_not_done(pm_user, user):
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    task.deadline = _at(30)
+    task.save(update_fields=["deadline"])
+    duplicate_part(task=task, member=alice, lead=lead, copies=2)
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(3), copy_no=3)
+
+    def mine():
+        return Task.objects.with_my_deadline(user).get(pk=task.pk).my_deadline
+
+    assert mine() == _at(3)
+    assert task.next_deadline_for(alice)[0:3:2] == (_at(3), 3)
+    mark_own_done(task=task, member=alice, copy_no=3)
+    assert mine() == task.deadline
+    mark_own_done(task=task, member=alice)
+    mark_own_done(task=task, member=alice, copy_no=2)
+    # Everything done: the original's, here the task's.
+    assert mine() == task.deadline
+
+
+@pytest.mark.django_db
+def test_a_duplicate_follows_its_originals_reviewers_until_it_has_its_own(
+    client, pm_user, user
+):
+    rita_user, rob_user = _new_user("rita@x.test"), _new_user("rob@x.test")
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    rita = ProjectMember.objects.create(project=task.project)
+    rita.users.add(rita_user)
+    rob = ProjectMember.objects.create(project=task.project)
+    rob.users.add(rob_user)
+    task.reviewers.add(rita, rob)
+    duplicate_part(task=task, member=alice, lead=lead)
+    mark_own_done(task=task, member=alice, copy_no=2)
+
+    def waiting(u):
+        return Task.objects.with_waiting_on(u).get(pk=task.pk).has_to_review
+
+    set_part_reviewers(task=task, member=alice, reviewers=[rita], lead=lead)
+    assert task.may_review_part(rita, alice, copy_no=2)
+    assert not task.may_review_part(rob, alice, copy_no=2)
+    assert waiting(rita_user) and not waiting(rob_user)
+
+    set_part_reviewers(task=task, member=alice, reviewers=[rob], lead=lead, copy_no=2)
+    assert task.may_review_part(rob, alice, copy_no=2)
+    assert not task.may_review_part(rob, alice, copy_no=1)
+    assert not task.may_review_part(rita, alice, copy_no=2)
+    assert waiting(rob_user) and not waiting(rita_user)
+    assert AssigneeReviewer.objects.filter(task=task, member=alice, copy_no=2).count() == 1
+
+    # The review endpoint follows the same rule.
+    client.force_login(rita_user)
+    log = TaskLog.objects.get(task=task, assigned_to=alice, copy_no=2)
+    response = client.post(
+        reverse("tasks:review_log", kwargs={"pk": task.pk, "log_pk": log.pk}),
+        {"reviewed": "1", "pane_mode": "1"}, HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.django_db
+def test_lead_sets_a_duplicates_due_date_and_reviewers_from_the_endpoints(
+    client, pm_user, user
+):
+    rita_user = _new_user("rita@x.test")
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    rita = ProjectMember.objects.create(project=task.project)
+    rita.users.add(rita_user)
+    task.reviewers.add(rita)
+    duplicate_part(task=task, member=alice, lead=lead)
+    client.force_login(pm_user)
+    due = timezone.localtime(_at(12), task.tz)
+    response = client.post(
+        reverse("tasks:member_dates", kwargs={"pk": task.pk}),
+        {"member": alice.pk, "copy": "2", "field": "deadline",
+         "date_0": due.strftime("%Y-%m-%d"), "date_1": due.strftime("%H:%M"),
+         "pane_mode": "1"},
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 200, response.content
+    assert AssigneeDeadline.objects.get(task=task, member=alice, copy_no=2).deadline == _at(12)
+    assert not AssigneeDeadline.objects.filter(task=task, member=alice, copy_no=1).exists()
+
+    response = client.post(
+        reverse("tasks:member_reviewers", kwargs={"pk": task.pk}),
+        {"member": alice.pk, "copy": "2", "reviewers": [rita.pk], "pane_mode": "1"},
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 200, response.content
+    assert set(
+        AssigneeReviewer.objects.filter(task=task, member=alice).values_list(
+            "copy_no", flat=True
+        )
+    ) == {2}
+
+    # A part that does not exist is refused.
+    response = client.post(
+        reverse("tasks:member_dates", kwargs={"pk": task.pk}),
+        {"member": alice.pk, "copy": "7", "field": "deadline", "action": "clear"},
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_duplicates_can_be_made_with_a_due_date_of_their_own(client, pm_user, user):
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    client.force_login(pm_user)
+    due = timezone.localtime(_at(9), task.tz)
+    response = client.post(
+        reverse("tasks:part_duplicate", kwargs={"pk": task.pk, "member_pk": alice.pk}),
+        {"copies": "2", "deadline_0": due.strftime("%Y-%m-%d"),
+         "deadline_1": due.strftime("%H:%M"), "pane_mode": "1"},
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 200, response.content
+    assert sorted(
+        AssigneeDeadline.objects.filter(task=task, member=alice).values_list(
+            "copy_no", "deadline"
+        )
+    ) == [(2, _at(9)), (3, _at(9))]
+    # Without one they follow the original's.
+    duplicate_part(task=task, member=alice, lead=lead)
+    assert task.part_date(alice, "deadline", 4)[2] == "task"
+
+
+@pytest.mark.django_db
+def test_removing_a_duplicate_takes_its_dates_and_reviewers_with_it(pm_user, user):
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    rita = ProjectMember.objects.create(project=task.project)
+    rita.users.add(_new_user("rita@x.test"))
+    task.reviewers.add(rita)
+    duplicate_part(task=task, member=alice, lead=lead)
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(5), copy_no=2)
+    set_part_reviewers(task=task, member=alice, reviewers=[rita], lead=lead, copy_no=2)
+    remove_part_copy(task=task, member=alice, copy_no=2, lead=lead)
+    assert not AssigneeDeadline.objects.filter(task=task, copy_no=2).exists()
+    assert not AssigneeReviewer.objects.filter(task=task, copy_no=2).exists()
+
+
+@pytest.mark.django_db
+def test_extending_everyone_not_done_reaches_each_open_part(pm_user, user):
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    duplicate_part(task=task, member=alice, lead=lead, copies=2)
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(2), copy_no=3)
+    set_pending_dates(task=task, lead=lead, deadline=_at(15))
+    # The original takes it; Duplicate 2 follows it; Duplicate 3, which had
+    # its own, takes it too.
+    assert task.deadline_for(alice, 1) == _at(15)
+    assert task.part_date(alice, "deadline", 2)[2] == "original"
+    assert task.part_date(alice, "deadline", 3)[0:3:2] == (_at(15), "own")
+
+    # With the original done, an open duplicate takes its own.
+    mark_own_done(task=task, member=alice)
+    set_pending_dates(task=task, lead=lead, deadline=_at(25))
+    assert task.deadline_for(alice, 1) == _at(15)
+    assert task.part_date(alice, "deadline", 2)[0:3:2] == (_at(25), "own")
+
+
+@pytest.mark.django_db
+def test_an_assignee_edits_the_attachments_of_their_done_duplicate(client, pm_user, user):
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    duplicate_part(task=task, member=alice, lead=lead)
+    mark_own_done(task=task, member=alice, copy_no=2)
+    client.force_login(user)
+    content = _block(client, task)
+    rows = content[content.index('data-assignee-part="%d-2"' % alice.pk):]
+    rows = rows[: rows.index("</tbody>")]
+    assert "edit-part-attachments" in rows  # Add attachment, on its own form
+    response = client.post(
+        reverse("tasks:attachments", kwargs={"pk": task.pk}) + "?copy=2",
+        {"attachment_list": "1", "attachment_url": ["https://example.org/round-2"],
+         "attachment_note": "Second round", "pane_mode": "1"},
+        HTTP_HX_REQUEST="true",
+    )
+    assert response.status_code == 200, response.content
+    dup = TaskLog.objects.get(task=task, assigned_to=alice, copy_no=2)
+    original = TaskLog.objects.get(task=task, assigned_to=alice, copy_no=1)
+    assert dup.attachment_note == "Second round"
+    assert original.attachment_note == ""
+    content = _block(client, task)
+    rows = content[content.index('data-assignee-part="%d-2"' % alice.pk):]
+    rows = rows[: rows.index("</tbody>")]
+    assert "data-can-edit-attachments" in rows
+    assert "?copy=2" in rows
+
+
+@pytest.mark.django_db
+def test_a_duplicates_details_say_what_it_follows(client, pm_user, user):
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    rita = ProjectMember.objects.create(project=task.project)
+    rita.users.add(_new_user("rita@x.test"))
+    task.reviewers.add(rita)
+    duplicate_part(task=task, member=alice, lead=lead, copies=2)
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(5))
+    set_part_reviewers(task=task, member=alice, reviewers=[rita], lead=lead)
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(2), copy_no=3)
+    client.force_login(pm_user)
+    content = _block(client, task)
+
+    dup2 = content[content.index('data-assignee-part="%d-2"' % alice.pk):]
+    dup2 = dup2[: dup2.index("</tbody>")]
+    assert 'data-member-deadline="original"' in dup2
+    assert 'data-part-reviewers="original"' in dup2
+    assert "Same as original" in dup2
+    # The Lead sets them from the duplicate's own row.
+    assert 'data-set-dates="%d" data-copy="2"' % alice.pk in dup2
+    assert 'data-set-part-reviewers="%d" data-copy="2"' % alice.pk in dup2
+
+    dup3 = content[content.index('data-assignee-part="%d-3"' % alice.pk):]
+    dup3 = dup3[: dup3.index("</tbody>")]
+    assert 'data-member-deadline="own"' in dup3
+
+    # The person's row: due next on Duplicate 3's date.
+    summary = content[content.index('data-assignee-person="%d"' % alice.pk):]
+    summary = summary[: summary.index("</tbody>")]
+    due = timezone.localtime(_at(2), task.tz)
+    assert "Next due " + due.strftime("%b ") + str(due.day) in summary
+
+
+@pytest.mark.django_db
+def test_moving_the_tasks_deadline_carries_a_duplicates_own_one(pm_user, user):
+    from apps.tasks.services import TaskDateChange, apply_task_date_change
+
+    _p, task, lead, [alice] = _setup(pm_user, user)
+    old = _at(10)
+    task.deadline = old
+    task.save(update_fields=["deadline"])
+    duplicate_part(task=task, member=alice, lead=lead)
+    set_member_dates(task=task, member=alice, lead=lead, deadline=_at(12), copy_no=2)
+    task.deadline = _at(13)
+    task.save(update_fields=["deadline"])
+    apply_task_date_change(
+        task=task, field="deadline", old_value=old, new_value=_at(13),
+        choice=TaskDateChange.SHIFT, actor=lead,
+    )
+    entry = AssigneeDeadline.objects.get(task=task, member=alice, copy_no=2)
+    assert entry.deadline == _at(15)
+    assert not AssigneeDeadline.objects.filter(task=task, member=alice, copy_no=1).exists()

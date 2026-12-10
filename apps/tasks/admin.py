@@ -46,7 +46,7 @@ class AssigneeContributionTypeAdmin(admin.ModelAdmin):
 
 @admin.register(AssigneeReviewer)
 class AssigneeReviewerAdmin(admin.ModelAdmin):
-    list_display = ("id", "task", "member", "reviewer", "set_by", "created_at")
+    list_display = ("id", "task", "member", "copy_no", "reviewer", "set_by", "created_at")
     search_fields = ("task__name",)
 
 

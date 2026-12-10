@@ -18,6 +18,14 @@
     timezone  the zone saved with this date: "" for "Same as task", or null
               when they have no own date of this kind — the picker then
               starts on the Lead's system timezone
+    copy      which of their parts: "1" (the default) for the original, "2"
+              and up for a duplicate
+    part      the part's name for the title ("Duplicate 2"), "" for the
+              original
+    followValue  for a duplicate, the date it follows (its original's, in
+              epoch milliseconds), which a date it has none of its own of
+              starts on; a duplicate's date left at it, or emptied, follows
+              its original's
   A date they have no own value for starts on the task's, as the same
   moment in the zone the dialog opens on (memberDateDialog in base.html).
   Picking another timezone leaves the date and time as they are: they are
@@ -47,9 +55,9 @@
     {# What a member's own date does, behind the (i) beside the title. #}
     <div class="relative flex items-center gap-1.5">
       <h3 id="{{ slug }}-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
-        {{ date_label }} for <span x-text="name"></span>
+        {{ date_label }} for <span x-text="name"></span><span x-show="part" x-cloak> &middot; <span x-text="part"></span></span>
       </h3>
-      {% infobox "About this date" %}{% if field == "start_date" %}{% if task.start_date %}The task starts <span class="font-semibold text-brand-navy">{{ task.start_date|in_zone:task.timezone|date:"M j, Y g:i A T" }}</span>.{% else %}The task has no start date.{% endif %}{% else %}{% if task.deadline %}The task is due <span class="font-semibold text-brand-navy">{{ task.deadline|in_zone:task.timezone|date:"M j, Y g:i A T" }}</span>.{% else %}The task has no due date.{% endif %}{% endif %} Change the date to give <span x-text="name"></span> their own {{ noun }}, earlier or later. One left at the task's, or emptied, follows the task.{% endinfobox %}
+      {% infobox "About this date" %}{% if field == "start_date" %}{% if task.start_date %}The task starts <span class="font-semibold text-brand-navy">{{ task.start_date|in_zone:task.timezone|date:"M j, Y g:i A T" }}</span>.{% else %}The task has no start date.{% endif %}{% else %}{% if task.deadline %}The task is due <span class="font-semibold text-brand-navy">{{ task.deadline|in_zone:task.timezone|date:"M j, Y g:i A T" }}</span>.{% else %}The task has no due date.{% endif %}{% endif %} Change the date to give <span x-text="name"></span> their own {{ noun }}, earlier or later. One left at the task's, or emptied, follows the task. On a duplicate, one left at its original's, or emptied, follows the original's.{% endinfobox %}
     </div>
     <form method="post"
           action="{% url 'tasks:member_dates' pk=task.pk %}"
@@ -61,6 +69,7 @@
           class="mt-4 flex flex-col gap-3">
       {% csrf_token %}
       <input type="hidden" name="member" :value="member">
+      <input type="hidden" name="copy" :value="copy">
       <div class="flex flex-col gap-1 text-sm">
         <label for="{{ slug }}-day-{{ task.pk }}" class="font-medium text-brand-navy">{{ date_label }}</label>
         <div class="grid grid-cols-[minmax(0,1fr)_8.5rem] gap-2">

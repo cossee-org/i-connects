@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.communications.models import EmailKind, EmailStatus
 from apps.core.emails import absolute_url, send_email
+from apps.tasks.timezones import get_zone
 
 from .models import ReminderEmailStatus, ReminderKind, ReminderRecipient
 
@@ -88,7 +89,9 @@ def send_reminder_email_task(recipient_id: int) -> None:
         return
 
     template, kind = _TEMPLATES[reminder.kind]
-    deadline = task.deadline_for(member)
+    # What they are due on next: the earliest deadline among their parts
+    # not done (each part's own, a duplicate's original's, or the task's).
+    deadline, deadline_zone, _copy_no, _source = task.next_deadline_for(member)
     context = {
         "user": user,
         "sent_by": reminder.sent_by_user,
@@ -98,7 +101,7 @@ def send_reminder_email_task(recipient_id: int) -> None:
         "note": reminder.note,
         # Their own deadline where a Lead gave them one, in its zone.
         "deadline": (
-            timezone.localtime(deadline, task.deadline_zone_for(member))
+            timezone.localtime(deadline, get_zone(deadline_zone))
             if deadline is not None
             else None
         ),

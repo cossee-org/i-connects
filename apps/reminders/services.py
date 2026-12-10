@@ -135,17 +135,22 @@ def remindable_reviewers(task, *, exclude_user=None) -> list[tuple]:
     awaiting = parts_awaiting_review(task)
     if not awaiting:
         return []
-    assigned = task.part_reviewers_by_member()
+    from apps.tasks.models import resolve_part_reviewers
+
+    by_part = task.part_reviewers_by_part()
+    # Each waiting part's reviewers: its own, a duplicate's original's, or
+    # none (open to every reviewer).
+    assigned = {
+        log.pk: resolve_part_reviewers(by_part, log.assigned_to_id, log.copy_no)[0]
+        for log in awaiting
+    }
     result = []
     for member in task.reviewers.filter(deleted=False).order_by("id"):
         theirs = [
             log
             for log in awaiting
             if log.assigned_to_id != member.pk
-            and (
-                not assigned.get(log.assigned_to_id)
-                or member.pk in assigned[log.assigned_to_id]
-            )
+            and (not assigned[log.pk] or member.pk in assigned[log.pk])
         ]
         if not theirs:
             continue

@@ -584,16 +584,23 @@
       return {
         member: "", name: "", reason: "", hasOwn: false, error: "",
         day: "", time: "", follows: false,
+        // Which of the member's parts ("1", the original; "2" and up, a
+        // duplicate), its name for the title, and the date it follows when
+        // it has none of its own: a duplicate's original's, else the task's.
+        copy: "1", part: "", followValue: cfg.taskValue,
         open: function (detail) {
           this.member = detail.member || "";
           this.name = detail.name || "";
+          this.copy = detail.copy || "1";
+          this.part = detail.part || "";
+          this.followValue = detail.followValue != null ? detail.followValue : cfg.taskValue;
           this.reason = detail.reason || "";
           this.hasOwn = !!detail.hasOwn;
           this.error = "";
           var value = detail.value || "";
           this.day = value.slice(0, 10);
           this.time = value ? (value.slice(11, 16) || fallback) : "";
-          this.follows = !value && cfg.taskValue != null;
+          this.follows = !value && this.followValue != null;
           // The timezone picker applies its zone on the same event, so the
           // task's date is read in it once it has.
           var self = this;
@@ -611,7 +618,7 @@
         },
         refill: function () {
           if (!this.follows) return;
-          var p = wall(cfg.taskValue, this.zone());
+          var p = wall(this.followValue, this.zone());
           this.day = p[0]; this.time = p[1];
         },
       };

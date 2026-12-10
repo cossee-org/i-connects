@@ -38,6 +38,8 @@ from apps.tasks.models import (
     MAX_PARTS_PER_MEMBER,
     ActivityEvent,
     AssigneeContributionType,
+    AssigneeDeadline,
+    AssigneeReviewer,
     PartDuplicate,
     PartDuplicateOrigin,
     PartDuplicateStatus,
@@ -148,8 +150,12 @@ def duplicate_part(
     contribution_type: str | None = None,
     note: str = "",
     request: PartDuplicate | None = None,
+    deadline=None,
 ) -> PartDuplicate:
     """Give ``member`` ``copies`` more parts on ``task``.
+
+    ``deadline``, when given, is every new part's own due date (in the
+    task's zone); without one they follow the original's (``Task.part_date``).
 
     Each new part is seeded with an entry of its own, not done, so it shows
     in the Completion section and waits on its own Done, review and
@@ -174,6 +180,18 @@ def duplicate_part(
         )
     if request is not None and not request.is_pending:
         raise DuplicateRefused("That request has already been decided.")
+    if deadline is not None:
+        # A start of the member's own (which the new parts follow) must not
+        # fall after it.
+        start, start_zone, source = task.part_date(member, "start_date", 1)
+        if source != "task" and start is not None and start > deadline:
+            from apps.tasks.timezones import format_when
+
+            raise DuplicateRefused(
+                f"The due date ({format_when(deadline, task.timezone)}) must be on "
+                f"or after {member.display_name}'s start date "
+                f"({format_when(start, start_zone)})."
+            )
 
     first = _next_copy_no(task, member)
     copy_nos = list(range(first, first + copies))
@@ -188,6 +206,11 @@ def duplicate_part(
                 member=member,
                 copy_no=copy_no,
                 contribution_type=contribution_type,
+                set_by=lead,
+            )
+        if deadline is not None:
+            AssigneeDeadline.objects.create(
+                task=task, member=member, copy_no=copy_no, deadline=deadline,
                 set_by=lead,
             )
 
@@ -227,6 +250,7 @@ def duplicate_part(
             "copy_nos": copy_nos,
             "contribution_type": contribution_type,
             "note": note,
+            "deadline": deadline.isoformat() if deadline is not None else None,
         },
     )
     TaskActivity.objects.create(
@@ -303,9 +327,9 @@ def remove_part_copy(
     else:
         comments.update(task_log=None, task=task)
     withdraw_member_contributions(task, member, copy_no=copy_no)
-    AssigneeContributionType.objects.filter(
-        task=task, member=member, copy_no=copy_no
-    ).delete()
+    # The part's own settings go with it.
+    for model in (AssigneeContributionType, AssigneeDeadline, AssigneeReviewer):
+        model.objects.filter(task=task, member=member, copy_no=copy_no).delete()
     TaskLog.objects.filter(pk__in=[log.pk for log in logs]).delete()
     sync_reviewer_contribution(task, reviewer)
 
@@ -458,8 +482,10 @@ def decide_request(
     copies: int | None = None,
     contribution_type: str | None = None,
     note: str = "",
+    deadline=None,
 ) -> PartDuplicate:
-    """A Lead approves or declines a pending request.
+    """A Lead approves or declines a pending request. ``deadline``, on
+    approval, is the new parts' own due date (see :func:`duplicate_part`).
 
     Approving makes the duplicates (:func:`duplicate_part`), ``copies`` of
     them (the number asked for, by default) with ``contribution_type`` (the
@@ -480,6 +506,7 @@ def decide_request(
             ),
             note=note,
             request=record,
+            deadline=deadline,
         )
     note = _clean_text(note)
     record.status = PartDuplicateStatus.DECLINED

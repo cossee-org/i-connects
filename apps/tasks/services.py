@@ -1016,8 +1016,11 @@ def set_member_dates(
     start_reason: str | None = None,
     deadline_reason: str | None = None,
     batch: str | None = None,
+    copy_no: int = 1,
 ) -> AssigneeDeadline | None:
-    """A Lead sets one assignee's own dates on ``task``.
+    """A Lead sets one assignee's own dates on ``task``, for their part
+    ``copy_no``: 1, the original, or a duplicate. A duplicate's date left
+    unset follows its original's (``Task.part_date``).
 
     Each own date has a zone of its own: ``start_timezone`` governs the
     member's own start date and ``deadline_timezone`` their own deadline.
@@ -1041,7 +1044,9 @@ def set_member_dates(
     A no-op, with nothing written, when nothing changes. ``batch`` names the
     bulk action this came from, for the audit row.
     """
-    existing = AssigneeDeadline.objects.filter(task=task, member=member).first()
+    existing = AssigneeDeadline.objects.filter(
+        task=task, member=member, copy_no=copy_no
+    ).first()
     old_start = existing.start_date if existing else None
     old_deadline = existing.deadline if existing else None
     old_start_zone = existing.start_timezone if existing else ""
@@ -1080,7 +1085,9 @@ def set_member_dates(
     if new_deadline is None:
         new_deadline_reason = ""
     if new_start is None and new_deadline is None:
-        clear_member_dates(task=task, member=member, actor=lead, batch=batch)
+        clear_member_dates(
+            task=task, member=member, actor=lead, batch=batch, copy_no=copy_no
+        )
         return None
     if existing and (
         new_start, new_deadline, new_start_zone, new_deadline_zone,
@@ -1090,7 +1097,7 @@ def set_member_dates(
         old_start_reason, old_deadline_reason,
     ):
         return existing
-    entry = existing or AssigneeDeadline(task=task, member=member)
+    entry = existing or AssigneeDeadline(task=task, member=member, copy_no=copy_no)
     entry.start_date = new_start
     entry.deadline = new_deadline
     entry.start_timezone = new_start_zone
@@ -1115,8 +1122,11 @@ def set_member_dates(
         start_reason=new_start_reason,
         deadline_reason=new_deadline_reason,
         batch=batch,
+        copy_no=copy_no,
     )
-    _notify_member_dates(task=task, member=member, entry=entry, lead=lead)
+    _notify_member_dates(
+        task=task, member=member, entry=entry, lead=lead, copy_no=copy_no
+    )
     return entry
 
 
@@ -1130,21 +1140,50 @@ def set_pending_dates(
     timezone=UNSET,
     reason: str | None = None,
 ) -> list[ProjectMember]:
-    """Give every assignee not yet done the same own start date and/or
-    deadline, and the same zone for their own dates. A date passed as
-    ``UNSET`` is left as each member has it (the same moment, shown in the
-    new zone), and a None ``reason`` keeps each member's notes; one given
+    """Give every part not yet done the same own start date and/or
+    deadline, and the same zone for its own dates. A date passed as
+    ``UNSET`` is left as each part has it (the same moment, shown in the
+    new zone), and a None ``reason`` keeps each part's notes; one given
     goes on both dates.
 
-    Members who have marked their part done are left as they are. Returns
-    the members it covered.
+    Each member's original takes it, while not done. A duplicate not done
+    takes it too where it holds a date of its own of that kind, or where
+    its original is done (so it no longer follows a date being changed);
+    otherwise it goes on following its original's. Parts marked done are
+    left as they are. Returns the members it covered.
     """
     members = pending_members(task)
+    current = current_parts_of(task.task_logs.all())
+    entries = task.date_entries()
+    fields = [
+        f for f, v in (("start_date", start_date), ("deadline", deadline))
+        if v is not UNSET
+    ]
+
+    def is_open(member, copy_no):
+        log = current.get((member.pk, copy_no))
+        return log is None or log.status != TaskStatus.COMPLETED
+
     for member in members:
-        set_member_dates(
-            task=task, member=member, lead=lead, start_date=start_date,
-            deadline=deadline, timezone=timezone, reason=reason, batch="pending",
-        )
+        original_open = is_open(member, 1)
+        if original_open:
+            set_member_dates(
+                task=task, member=member, lead=lead, start_date=start_date,
+                deadline=deadline, timezone=timezone, reason=reason,
+                batch="pending",
+            )
+        copies = sorted(n for (mid, n) in current if mid == member.pk and n > 1)
+        for copy_no in copies:
+            if not is_open(member, copy_no):
+                continue
+            own = entries.get((member.pk, copy_no))
+            if original_open and not (own and any(getattr(own, f) for f in fields)):
+                continue
+            set_member_dates(
+                task=task, member=member, lead=lead, start_date=start_date,
+                deadline=deadline, timezone=timezone, reason=reason,
+                batch="pending", copy_no=copy_no,
+            )
     return members
 
 
@@ -1155,10 +1194,14 @@ def clear_member_dates(
     member: ProjectMember,
     actor: ProjectMember | None,
     batch: str | None = None,
+    copy_no: int = 1,
 ) -> bool:
-    """Remove ``member``'s own dates, putting them back on the task's.
-    Returns False, writing nothing, when they had none."""
-    existing = AssigneeDeadline.objects.filter(task=task, member=member).first()
+    """Remove the own dates of ``member``'s part ``copy_no``, putting it
+    back on the task's (a duplicate: back on its original's). Returns
+    False, writing nothing, when it had none."""
+    existing = AssigneeDeadline.objects.filter(
+        task=task, member=member, copy_no=copy_no
+    ).first()
     if existing is None:
         return False
     existing.delete()
@@ -1176,8 +1219,11 @@ def clear_member_dates(
         deadline_timezone=None,
         previous_deadline_timezone=existing.deadline_timezone,
         batch=batch,
+        copy_no=copy_no,
     )
-    _notify_member_dates(task=task, member=member, entry=None, lead=actor)
+    _notify_member_dates(
+        task=task, member=member, entry=None, lead=actor, copy_no=copy_no
+    )
     return True
 
 
@@ -1315,10 +1361,12 @@ def set_part_reviewers(
     reviewers: Iterable[ProjectMember],
     lead: ProjectMember | None,
     assigned_by=None,
+    copy_no: int = 1,
 ) -> set[int]:
-    """A Lead assigns ``reviewers`` to ``member``'s part of ``task``,
-    replacing whoever was assigned before. An empty ``reviewers`` opens the
-    part to every one of the task's reviewers again.
+    """A Lead assigns ``reviewers`` to ``member``'s part ``copy_no`` of
+    ``task``, replacing whoever was assigned before. An empty ``reviewers``
+    opens the part to every one of the task's reviewers again -- or, on a
+    duplicate, puts it back on its original's reviewers.
 
     Only the reviewers assigned to a part may review it, besides Leads
     (``Task.may_review_part``). They have to be reviewers on the task
@@ -1346,7 +1394,7 @@ def set_part_reviewers(
             f"{member.display_name} can't review their own part. Choose "
             "other reviewers."
         )
-    rows = AssigneeReviewer.objects.filter(task=task, member=member)
+    rows = AssigneeReviewer.objects.filter(task=task, member=member, copy_no=copy_no)
     current = set(rows.values_list("reviewer_id", flat=True))
     if wanted == current:
         return current
@@ -1355,7 +1403,10 @@ def set_part_reviewers(
     rows.filter(reviewer_id__in=removed).delete()
     AssigneeReviewer.objects.bulk_create(
         [
-            AssigneeReviewer(task=task, member=member, reviewer_id=pk, set_by=lead)
+            AssigneeReviewer(
+                task=task, member=member, copy_no=copy_no, reviewer_id=pk,
+                set_by=lead,
+            )
             for pk in sorted(added)
         ]
     )
@@ -1371,19 +1422,22 @@ def set_part_reviewers(
         metadata={
             "task_name": task.name,
             "assignee_member_id": member.pk,
+            "copy_no": copy_no,
             "reviewer_member_ids": sorted(wanted),
             "added_member_ids": sorted(added),
             "removed_member_ids": sorted(removed),
         },
     )
     _notify_part_reviewers(
-        task=task, member=member, reviewer_ids=added, assigned_by=assigned_by
+        task=task, member=member, reviewer_ids=added, assigned_by=assigned_by,
+        copy_no=copy_no,
     )
     return wanted
 
 
 def _notify_part_reviewers(
-    *, task: Task, member: ProjectMember, reviewer_ids: Iterable[int], assigned_by=None
+    *, task: Task, member: ProjectMember, reviewer_ids: Iterable[int], assigned_by=None,
+    copy_no: int = 1,
 ) -> None:
     """Tell reviewers they were just assigned to review ``member``'s part,
     in-app and by email (the review-assignment email, which names the parts
@@ -1394,9 +1448,10 @@ def _notify_part_reviewers(
     if not user_ids:
         return
     whose = member.name or member.display_name
+    part = "part" if copy_no == 1 else f"Duplicate {copy_no}"
     create_notification(
         users=list(user_ids),
-        title=f"Assigned to review {whose}'s part: {task.name}",
+        title=f"Assigned to review {whose}'s {part}: {task.name}",
         body=(
             f"In project {task.project.name}. You review and sign off "
             f"{whose}'s submission."
@@ -1456,6 +1511,7 @@ def rezone_following_members(
         set_member_dates(
             task=task, member=entry.member, lead=actor,
             start_date=start, deadline=deadline, batch="task_timezone",
+            copy_no=entry.copy_no,
         )
         changed.append(entry)
     return changed
@@ -1516,13 +1572,14 @@ def apply_task_date_change(
                 task=task, member=entry.member, lead=actor,
                 **{field: shifted},
                 batch=f"task_{field}_shift",
+                copy_no=entry.copy_no,
             )
         return entries
     if choice == TaskDateChange.CLEAR:
         for entry in entries:
             set_member_dates(
                 task=task, member=entry.member, lead=actor, **{field: None},
-                batch=f"task_{field}_clear",
+                batch=f"task_{field}_clear", copy_no=entry.copy_no,
             )
         return entries
     return []
@@ -1560,8 +1617,10 @@ def _log_dates_action(
     start_reason: str = "",
     deadline_reason: str = "",
     batch: str | None = None,
+    copy_no: int = 1,
 ) -> None:
-    """Append an audit row for a member's own dates set or removed.
+    """Append an audit row for a member's own dates set or removed, on
+    their part ``copy_no``.
 
     ``start_timezone`` / ``deadline_timezone`` and their ``previous_`` pair
     are the zones of the member's own dates after and before ("" when a
@@ -1569,6 +1628,7 @@ def _log_dates_action(
     metadata = {
         "task_name": task.name,
         "assignee_member_id": member.pk,
+        "copy_no": copy_no,
         "start_date": _iso(start_date),
         "previous_start_date": _iso(previous_start_date),
         "deadline": _iso(deadline),
@@ -1610,8 +1670,10 @@ def _notify_member_dates(
     member: ProjectMember,
     entry: AssigneeDeadline | None,
     lead: ProjectMember | None,
+    copy_no: int = 1,
 ) -> None:
-    """Tell the member their dates on ``task`` changed (in-app)."""
+    """Tell the member the dates of their part ``copy_no`` on ``task``
+    changed (in-app)."""
     try:
         from apps.notifications.services import create_notification
     except Exception:  # pragma: no cover
@@ -1622,27 +1684,32 @@ def _notify_member_dates(
         user_ids.difference_update(lead.users.values_list("id", flat=True))
     if not user_ids:
         return
-    own_start = entry.start_date if entry else None
-    own_deadline = entry.deadline if entry else None
-    start = own_start or task.start_date
-    deadline = own_deadline or task.deadline
+    entries = task.date_entries()
     parts = []
+    start, start_zone, _ = task.part_date(member, "start_date", copy_no, entries=entries)
+    deadline, deadline_zone, _ = task.part_date(member, "deadline", copy_no, entries=entries)
     if start:
-        zone = entry.zone_name("start_date") if own_start else task.timezone
-        parts.append(f"starts {_when(start, zone)}")
+        parts.append(f"starts {_when(start, start_zone)}")
     if deadline:
-        zone = entry.zone_name("deadline") if own_deadline else task.timezone
-        parts.append(f"is due {_when(deadline, zone)}")
+        parts.append(f"is due {_when(deadline, deadline_zone)}")
     dates = " and ".join(parts)
+    whose = "Your part" if copy_no == 1 else f"Your duplicate {copy_no}"
     if entry is not None:
         title = f"Your dates changed: {task.name}"
-        body = f"Your part now {dates}." if dates else ""
-    else:
+        body = f"{whose} now {dates}." if dates else ""
+    elif copy_no == 1:
         title = f"Your individual dates were removed: {task.name}"
         body = (
             f"The task's dates apply to you again: it {dates}."
             if dates
             else "The task has no dates."
+        )
+    else:
+        title = f"Your duplicate's own dates were removed: {task.name}"
+        body = (
+            f"Your duplicate {copy_no} follows your original part's dates again: it {dates}."
+            if dates
+            else f"Your duplicate {copy_no} has no dates."
         )
     create_notification(
         users=list(user_ids),

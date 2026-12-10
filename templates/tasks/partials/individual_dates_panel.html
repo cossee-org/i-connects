@@ -50,9 +50,9 @@
   </p>
   <ul class="mt-2 flex flex-col gap-1 text-sm" data-individual-date-members>
     {% load task_tags %}
-    {% for member, own, own_zone, own_input in rows %}
+    {% for member, own, own_zone, own_input, part in rows %}
       <li class="flex flex-wrap items-baseline gap-x-2">
-        <span class="text-brand-navy">{{ member.display_name }}</span>
+        <span class="text-brand-navy">{{ member.display_name }}{% if part %} <span class="text-brand-text/60">&middot; {{ part }}</span>{% endif %}</span>
         <span class="text-brand-text/70" title="{{ own|in_zone:own_zone|date:"M j, Y g:i A T" }}">{{ own|in_zone:own_zone|date:"M j, Y" }}</span>
         <span class="text-brand-text/70" x-show="choice === 'shift' && canShift" x-cloak>&rarr; <span class="font-medium text-brand-navy" x-text="shifted('{{ own_input }}')"></span></span>
         <span class="text-brand-text/70" x-show="choice === 'clear'" x-cloak>&rarr; <span class="font-medium text-brand-navy">follows the task's</span></span>

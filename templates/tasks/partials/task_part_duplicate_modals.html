@@ -27,9 +27,9 @@
 <dialog id="part-duplicate-modal-{{ task.pk }}" class="modal"
         aria-labelledby="part-duplicate-modal-title-{{ task.pk }}"
         data-part-duplicate-modal
-        x-data="{ member: '', name: '', type: '', error: '',
+        x-data="{ member: '', name: '', type: '', error: '', dueDay: '', dueTime: '',
                   url() { return '{% url 'tasks:part_duplicate' pk=task.pk member_pk=0 %}'.replace('/members/0/', '/members/' + this.member + '/') } }"
-        @open-part-duplicate.window="Object.assign($data, { type: '' }, $event.detail, { error: '' }); $el.showModal()">
+        @open-part-duplicate.window="Object.assign($data, { type: '', dueDay: '', dueTime: '' }, $event.detail, { error: '' }); $el.showModal()">
   <div class="modal-box">
     <div class="relative flex items-center gap-1.5">
       <h3 id="part-duplicate-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
@@ -57,6 +57,20 @@
           {% endfor %}
         </select>
       </label>
+      {# Optional: the new parts' own due date, in the task's zone. Empty, they follow the original's. #}
+      <div class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">Due date <span class="font-normal text-brand-text/60">(optional, {{ task.timezone }})</span></span>
+        <div class="grid grid-cols-[minmax(0,1fr)_8.5rem] gap-2">
+          <input type="date" name="deadline_0" aria-label="Due date for the duplicates"
+                 class="input input-bordered w-full px-3"
+                 x-model="dueDay" @change="if (!dueDay) dueTime = ''; else if (!dueTime) dueTime = '17:00'"
+                 data-duplicate-due-day>
+          <input type="time" name="deadline_1" aria-label="Due time for the duplicates"
+                 class="input input-bordered w-full px-3"
+                 x-model="dueTime" data-duplicate-due-time>
+        </div>
+        <span class="text-xs text-brand-text/60">Leave empty and they follow <span x-text="name"></span>'s due date. Each can be changed later.</span>
+      </div>
       <label class="flex flex-col gap-1 text-sm">
         <span class="font-medium text-brand-navy">Note to the assignee <span class="font-normal text-brand-text/60">(optional)</span></span>
         <textarea name="note" rows="2" maxlength="1000" class="textarea textarea-bordered w-full"
@@ -127,14 +141,14 @@
 <dialog id="duplicate-decide-modal-{{ task.pk }}" class="modal"
         aria-labelledby="duplicate-decide-modal-title-{{ task.pk }}"
         data-duplicate-decide-modal
-        x-data="{ request: '', name: '', copies: '1', type: '', reason: '', error: '', busy: false,
+        x-data="{ request: '', name: '', copies: '1', type: '', reason: '', error: '', busy: false, dueDay: '', dueTime: '',
                   url() { return '{% url 'tasks:duplicate_decide' pk=task.pk request_pk=0 %}'.replace('/duplicate-requests/0/', '/duplicate-requests/' + this.request + '/') },
                   send(decision) {
                     this.busy = true; this.error = ''
                     htmx.ajax('POST', this.url(), { source: this.$refs.form, target: '#task-status-block', swap: 'outerHTML', values: { decision: decision } })
                       .finally(() => { this.busy = false })
                   } }"
-        @open-duplicate-decide.window="Object.assign($data, $event.detail, { error: '', busy: false }); $el.showModal()"
+        @open-duplicate-decide.window="Object.assign($data, { dueDay: '', dueTime: '' }, $event.detail, { error: '', busy: false }); $el.showModal()"
         @htmx:response-error.camel="error = $event.detail.xhr.responseText">
   <div class="modal-box">
     <h3 id="duplicate-decide-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
@@ -157,6 +171,20 @@
           {% endfor %}
         </select>
       </label>
+      {# Optional: the new parts' own due date, in the task's zone. Empty, they follow the original's. #}
+      <div class="flex flex-col gap-1 text-sm">
+        <span class="font-medium text-brand-navy">Due date <span class="font-normal text-brand-text/60">(optional, {{ task.timezone }})</span></span>
+        <div class="grid grid-cols-[minmax(0,1fr)_8.5rem] gap-2">
+          <input type="date" name="deadline_0" aria-label="Due date for the duplicates"
+                 class="input input-bordered w-full px-3"
+                 x-model="dueDay" @change="if (!dueDay) dueTime = ''; else if (!dueTime) dueTime = '17:00'"
+                 data-decide-due-day>
+          <input type="time" name="deadline_1" aria-label="Due time for the duplicates"
+                 class="input input-bordered w-full px-3"
+                 x-model="dueTime" data-decide-due-time>
+        </div>
+        <span class="text-xs text-brand-text/60">Leave empty and they follow <span x-text="name"></span>'s due date. Each can be changed later.</span>
+      </div>
       <label class="flex flex-col gap-1 text-sm">
         <span class="font-medium text-brand-navy">Note to the assignee <span class="font-normal text-brand-text/60">(optional)</span></span>
         <textarea name="note" rows="2" maxlength="1000" class="textarea textarea-bordered w-full"></textarea>

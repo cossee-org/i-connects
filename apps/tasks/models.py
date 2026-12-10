@@ -135,17 +135,42 @@ class TaskQuerySet(models.QuerySet):
 
     @staticmethod
     def _deadline_states(now):
+        """``(has_pending, has_uncovered)``: whether the task has a part not
+        done, and whether one of those has no deadline of its own still to
+        come -- its own, or for a duplicate its original's
+        (``Task.part_date``)."""
+        through = Task.assigned_members.through
         pending = pending_assignments().filter(task_id=OuterRef("pk"))
-        uncovered = pending.filter(
+        # Each part not done, held to its effective own deadline.
+        open_parts = (
+            TaskLog.objects.filter(
+                task_id=OuterRef("pk"), assigned_to__assigned_tasks=OuterRef("pk")
+            )
+            .filter(~newer_log_exists())
+            .exclude(status=TaskStatus.COMPLETED)
+            .annotate(part_deadline=part_deadline_expression())
+        )
+        uncovered_part = open_parts.filter(
+            Q(part_deadline__isnull=True) | Q(part_deadline__lt=now)
+        )
+        # A member with no entry yet: their original, by its own deadline.
+        unseeded = through.objects.filter(task_id=OuterRef("pk")).filter(
+            ~Exists(
+                TaskLog.objects.filter(
+                    task_id=OuterRef("task_id"),
+                    assigned_to_id=OuterRef("projectmember_id"),
+                )
+            ),
             ~Exists(
                 AssigneeDeadline.objects.filter(
                     task_id=OuterRef("task_id"),
                     member_id=OuterRef("projectmember_id"),
+                    copy_no=1,
                     deadline__gte=now,
                 )
-            )
+            ),
         )
-        return Exists(pending), Exists(uncovered)
+        return Exists(pending), Exists(uncovered_part) | Exists(unseeded)
 
     def overdue(self, now=None):
         now = now or timezone.now()
@@ -194,8 +219,13 @@ class TaskQuerySet(models.QuerySet):
         # A part a Lead assigned reviewers to waits only on them; one with no
         # assigned reviewers waits on every reviewer (``AssigneeReviewer``,
         # ``Task.may_review_part``).
-        part_rows = AssigneeReviewer.objects.filter(
-            task=OuterRef("task"), member=OuterRef("assigned_to")
+        # A duplicate with none of its own follows its original's.
+        own_rows = AssigneeReviewer.objects.filter(
+            task=OuterRef("task"), member=OuterRef("assigned_to"),
+            copy_no=OuterRef("copy_no"),
+        )
+        original_rows = AssigneeReviewer.objects.filter(
+            task=OuterRef("task"), member=OuterRef("assigned_to"), copy_no=1
         )
         to_review = done_parts.filter(
             reviewed_at__isnull=True,
@@ -206,7 +236,14 @@ class TaskQuerySet(models.QuerySet):
             # Nobody reviews their own part (``Task.may_review_part``).
             assigned_to__users=user,
         ).filter(
-            ~Exists(part_rows) | Exists(part_rows.filter(reviewer__users=user))
+            Exists(own_rows.filter(reviewer__users=user))
+            | (
+                ~Exists(own_rows)
+                & (
+                    ~Exists(original_rows)
+                    | Exists(original_rows.filter(reviewer__users=user))
+                )
+            )
         ).filter(
             ~Q(task__status=TaskStatus.COMPLETED)
             | Q(
@@ -417,23 +454,51 @@ class TaskQuerySet(models.QuerySet):
         )
 
     def with_my_deadline(self, user):
-        """Annotate ``my_deadline``: ``user``'s individual deadline on each
-        task where a Lead set one, else the task's own deadline — and
-        ``my_deadline_tz``, the zone that governs it: the member's own zone
-        where they have one with their own deadline, else the task's."""
-        from django.db.models import F, Value
+        """Annotate ``my_deadline``: what ``user`` is due on next on each
+        task -- the earliest effective deadline among their parts not yet
+        done (each part's own, a duplicate's original's, or the task's;
+        ``Task.part_date``), or once every part is done their original's
+        own deadline, else the task's -- and ``my_deadline_tz``, the zone
+        that governs it."""
+        from django.db.models import Case, Value, When
         from django.db.models.functions import Coalesce, NullIf
 
+        open_parts = (
+            TaskLog.objects.filter(
+                task_id=OuterRef("pk"),
+                assigned_to__users=user,
+                assigned_to__assigned_tasks=OuterRef("pk"),
+            )
+            .filter(~newer_log_exists())
+            .exclude(status=TaskStatus.COMPLETED)
+            .annotate(
+                part_deadline=part_deadline_expression(with_task=True),
+                part_tz=part_deadline_expression(zone=True),
+            )
+            .order_by(F("part_deadline").asc(nulls_last=True))
+        )
         personal = AssigneeDeadline.objects.filter(
-            task_id=OuterRef("pk"), member__users=user, deadline__isnull=False
+            task_id=OuterRef("pk"), member__users=user, copy_no=1,
+            deadline__isnull=False,
         ).order_by("deadline")
         return self.annotate(
             my_deadline=Coalesce(
-                Subquery(personal.values("deadline")[:1]), F("deadline")
+                Subquery(open_parts.values("part_deadline")[:1]),
+                Subquery(personal.values("deadline")[:1]),
+                F("deadline"),
             ),
-            my_deadline_tz=Coalesce(
-                NullIf(Subquery(personal.values("deadline_timezone")[:1]), Value("")),
-                F("timezone"),
+            my_deadline_tz=Case(
+                When(
+                    Exists(open_parts),
+                    then=Coalesce(
+                        NullIf(Subquery(open_parts.values("part_tz")[:1]), Value("")),
+                        F("timezone"),
+                    ),
+                ),
+                default=Coalesce(
+                    NullIf(Subquery(personal.values("deadline_timezone")[:1]), Value("")),
+                    F("timezone"),
+                ),
             ),
         )
 
@@ -446,6 +511,39 @@ class TaskQuerySet(models.QuerySet):
             .filter(my_deadline__lt=now)
             .exclude(status=TaskStatus.COMPLETED)
         )
+
+
+def part_deadline_expression(*, with_task: bool = False, zone: bool = False):
+    """For a TaskLog queryset: the effective own deadline of the log's part
+    -- the part's own (``AssigneeDeadline`` for its ``copy_no``), else its
+    original's own -- and with ``with_task`` the task's after that. With
+    ``zone``, instead the zone name governing it ("" where the task's
+    governs). The SQL form of ``Task.part_date``."""
+    from django.db.models import Case, Value, When
+    from django.db.models.functions import Coalesce
+
+    def own(copy_no):
+        return AssigneeDeadline.objects.filter(
+            task_id=OuterRef("task_id"),
+            member_id=OuterRef("assigned_to_id"),
+            copy_no=copy_no,
+            deadline__isnull=False,
+        )
+
+    own_part, original = own(OuterRef("copy_no")), own(1)
+    if zone:
+        return Case(
+            When(Exists(own_part), then=Subquery(own_part.values("deadline_timezone")[:1])),
+            When(Exists(original), then=Subquery(original.values("deadline_timezone")[:1])),
+            default=Value(""),
+        )
+    values = [
+        Subquery(own_part.values("deadline")[:1]),
+        Subquery(original.values("deadline")[:1]),
+    ]
+    if with_task:
+        values.append(F("task__deadline"))
+    return Coalesce(*values)
 
 
 def pending_assignments():
@@ -730,15 +828,19 @@ class Task(models.Model):
         if not self.is_past_due:
             return None
         now = timezone.now()
-        personal = self.personal_deadlines()
-        # A member is pending while any of their parts is not done.
+        entries = self.date_entries()
+        # Every part not done, each held to its own effective deadline: an
+        # own one, its original's, or the task's (which has passed).
         pending = [
-            member_id
-            for member_id, logs in self._parts_by_member().items()
-            if any(log is None or log.status != TaskStatus.COMPLETED for log in logs)
+            (member, copy_no)
+            for member, copy_no, log in self.parts()
+            if log is None or log.status != TaskStatus.COMPLETED
         ]
         extended = bool(pending) and all(
-            (d := personal.get(mid)) is not None and d >= now for mid in pending
+            (d := self.part_date(member, "deadline", copy_no, entries=entries)[0])
+            is not None
+            and d >= now
+            for member, copy_no in pending
         )
         return "extended" if extended else "overdue"
 
@@ -762,68 +864,102 @@ class Task(models.Model):
         return self._deadline_state() == "extended"
 
     def personal_deadlines(self) -> dict:
-        """Each member's individual deadline on this task, keyed by member id
-        (members with only an individual start date are left out)."""
+        """Each member's individual deadline on their original part, keyed
+        by member id (members with only an individual start date are left
+        out). A duplicate's own dates are in :meth:`part_date`."""
         return {
             d.member_id: d.deadline
             for d in self.assignee_deadlines.all()
-            if d.deadline is not None
+            if d.deadline is not None and d.copy_no == 1
         }
 
     def personal_start_dates(self) -> dict:
-        """Each member's individual start date on this task, keyed by member id."""
+        """Each member's individual start date on their original part,
+        keyed by member id."""
         return {
             d.member_id: d.start_date
             for d in self.assignee_deadlines.all()
-            if d.start_date is not None
+            if d.start_date is not None and d.copy_no == 1
         }
+
+    def date_entries(self) -> dict:
+        """Every part's own dates (``AssigneeDeadline``), keyed by
+        ``(member id, copy_no)``. Reads ``assignee_deadlines.all()``, so a
+        prefetch serves it; pass the result to :meth:`part_date` to resolve
+        many parts off one read."""
+        return {(d.member_id, d.copy_no): d for d in self.assignee_deadlines.all()}
+
+    def part_date(self, member, field: str, copy_no: int = 1, *, entries=None):
+        """``(value, zone name, source)`` of ``field`` ("start_date" or
+        "deadline") for ``member``'s part ``copy_no``: the part's own date
+        (source ``"own"``), else for a duplicate its original's own date
+        (``"original"``), else the task's (``"task"``). Each own date comes
+        with its own zone; the task's with the task's zone."""
+        entries = self.date_entries() if entries is None else entries
+        member_id = getattr(member, "pk", member)
+        if member_id is not None:
+            for n, source in ((copy_no, "own"), (1, "original"))[: 1 if copy_no == 1 else 2]:
+                entry = entries.get((member_id, n))
+                if entry is not None and getattr(entry, field) is not None:
+                    return getattr(entry, field), entry.zone_name(field), source
+        return getattr(self, field), self.timezone, "task"
 
     @property
     def tz(self):
         """The ``ZoneInfo`` governing the task's own dates."""
         return get_zone(self.timezone)
 
-    def _own_entry(self, member):
+    def _own_entry(self, member, copy_no: int = 1):
         if member is None or member.pk is None:
             return None
-        for entry in self.assignee_deadlines.all():
-            if entry.member_id == member.pk:
-                return entry
-        return None
+        return self.date_entries().get((member.pk, copy_no))
 
-    def start_zone_for(self, member):
-        """The zone governing ``member``'s start date: the zone of their own
-        start date when they have one, else the task's."""
-        entry = self._own_entry(member)
-        if entry is not None and entry.start_date is not None:
-            return entry.start_tz
-        return self.tz
+    def start_zone_for(self, member, copy_no: int = 1):
+        """The zone governing the start date of ``member``'s part
+        ``copy_no`` (see :meth:`part_date`)."""
+        return get_zone(self.part_date(member, "start_date", copy_no)[1])
 
-    def deadline_zone_for(self, member):
-        """The zone governing ``member``'s deadline: the zone of their own
-        deadline when they have one, else the task's."""
-        entry = self._own_entry(member)
-        if entry is not None and entry.deadline is not None:
-            return entry.deadline_tz
-        return self.tz
+    def deadline_zone_for(self, member, copy_no: int = 1):
+        """The zone governing the deadline of ``member``'s part ``copy_no``
+        (see :meth:`part_date`)."""
+        return get_zone(self.part_date(member, "deadline", copy_no)[1])
 
-    def start_date_for(self, member):
-        """``member``'s effective start date: their individual one, if a Lead
-        set it, else the task's. None when neither exists."""
-        if member is not None and member.pk is not None:
-            personal = self.personal_start_dates().get(member.pk)
-            if personal is not None:
-                return personal
-        return self.start_date
+    def start_date_for(self, member, copy_no: int = 1):
+        """The effective start date of ``member``'s part ``copy_no``: its
+        own, else (a duplicate) its original's own, else the task's. None
+        when none exists."""
+        return self.part_date(member, "start_date", copy_no)[0]
 
-    def deadline_for(self, member):
-        """``member``'s effective deadline: their individual one, if a Lead set
-        it, else the task's. None when neither exists."""
-        if member is not None and member.pk is not None:
-            personal = self.personal_deadlines().get(member.pk)
-            if personal is not None:
-                return personal
-        return self.deadline
+    def deadline_for(self, member, copy_no: int = 1):
+        """The effective deadline of ``member``'s part ``copy_no``: its own,
+        else (a duplicate) its original's own, else the task's. None when
+        none exists."""
+        return self.part_date(member, "deadline", copy_no)[0]
+
+    def next_deadline_for(self, member):
+        """``(deadline, zone name, copy_no, source)``: the earliest effective
+        deadline among ``member``'s parts not yet done -- what they are due
+        on next -- or their original's once every part is done. The
+        deadline is None when neither they nor the task has one; ``source``
+        is as :meth:`part_date` gives it ("task" when it is the task's)."""
+        entries = self.date_entries()
+        current = self.current_parts()
+        copies = sorted(
+            {n for (mid, n) in current if mid == member.pk} | {1}
+        )
+        open_parts = [
+            n for n in copies
+            if (log := current.get((member.pk, n))) is None
+            or log.status != TaskStatus.COMPLETED
+        ]
+        best = None
+        for n in open_parts or [1]:
+            value, zone, source = self.part_date(member, "deadline", n, entries=entries)
+            if best is None or (
+                value is not None and (best[0] is None or value < best[0])
+            ):
+                best = (value, zone, n, source)
+        return best
 
     def personal_contribution_types(self) -> dict:
         """Each part's own contribution type on this task, keyed by
@@ -964,29 +1100,47 @@ class Task(models.Model):
             return False
         return self.reviewers.filter(pk=member.pk).exists()
 
-    def part_reviewers_by_member(self) -> dict[int, set[int]]:
-        """``{assignee id: {reviewer id, ...}}`` for every part a Lead
-        assigned reviewers to (``AssigneeReviewer``). A part missing from
-        the map is open to all the task's reviewers.
+    def part_reviewers_by_part(self) -> dict[tuple[int, int], set[int]]:
+        """``{(assignee id, copy_no): {reviewer id, ...}}`` for every part a
+        Lead assigned reviewers to of its own (``AssigneeReviewer``). Read
+        it through :func:`resolve_part_reviewers`, which lets a duplicate
+        with none of its own follow its original's.
 
         Reads ``assignee_reviewers.all()``, so a prefetch serves it.
         """
-        result: dict[int, set[int]] = {}
+        result: dict[tuple[int, int], set[int]] = {}
         for row in self.assignee_reviewers.all():
-            result.setdefault(row.member_id, set()).add(row.reviewer_id)
+            result.setdefault((row.member_id, row.copy_no), set()).add(row.reviewer_id)
         return result
 
-    def part_reviewer_ids(self, assignee) -> set[int]:
-        """The reviewers a Lead assigned to ``assignee``'s part, as
-        ``ProjectMember`` ids. Empty when none were: the part is then open to
-        every one of the task's reviewers."""
+    def part_reviewers_by_member(self) -> dict[int, set[int]]:
+        """``{assignee id: {reviewer id, ...}}`` for every original part a
+        Lead assigned reviewers to. A part missing from the map is open to
+        all the task's reviewers. Duplicates: :meth:`part_reviewers_by_part`.
+        """
+        return {
+            member_id: ids
+            for (member_id, copy_no), ids in self.part_reviewers_by_part().items()
+            if copy_no == 1
+        }
+
+    def part_reviewer_ids(self, assignee, copy_no: int = 1) -> set[int]:
+        """The reviewers a Lead assigned to ``assignee``'s part ``copy_no``,
+        as ``ProjectMember`` ids: its own, else (a duplicate) its
+        original's. Empty when none were: the part is then open to every
+        one of the task's reviewers."""
         if assignee is None:
             return set()
         assignee_id = getattr(assignee, "pk", assignee)
-        return self.part_reviewers_by_member().get(assignee_id, set())
+        return resolve_part_reviewers(
+            self.part_reviewers_by_part(), assignee_id, copy_no
+        )[0]
 
-    def may_review_part(self, member, assignee, *, is_lead: bool = False) -> bool:
-        """True when ``member`` may review ``assignee``'s part of this task.
+    def may_review_part(
+        self, member, assignee, *, copy_no: int = 1, is_lead: bool = False
+    ) -> bool:
+        """True when ``member`` may review ``assignee``'s part ``copy_no`` of
+        this task.
 
         Nobody reviews on a task that asks for no review, and nobody reviews
         their own part -- not even a Lead: a submission is reviewed by
@@ -1007,9 +1161,22 @@ class Task(models.Model):
             return True
         if not self.is_reviewer(member):
             return False
-        assigned = self.part_reviewer_ids(assignee)
+        assigned = self.part_reviewer_ids(assignee, copy_no)
         return not assigned or member.pk in assigned
 
+
+
+def resolve_part_reviewers(by_part, member_id, copy_no=1):
+    """``(reviewer ids, source)`` for ``member_id``'s part ``copy_no``, from
+    :meth:`Task.part_reviewers_by_part`'s map: the part's own (source
+    ``"own"``), else for a duplicate its original's (``"original"``), else
+    none -- open to every reviewer (``"task"``)."""
+    own = by_part.get((member_id, copy_no))
+    if own:
+        return set(own), "own"
+    if copy_no != 1 and by_part.get((member_id, 1)):
+        return set(by_part[(member_id, 1)]), "original"
+    return set(), "task"
 
 
 def is_own_part(member, assignee) -> bool:
@@ -1238,8 +1405,14 @@ class TaskAttachment(models.Model):
 
 
 class AssigneeDeadline(models.Model):
-    """Individual dates a Lead set for one assignee on a task: their own
-    start date, their own deadline, or both.
+    """Individual dates a Lead set for one assignee's part on a task: its
+    own start date, its own deadline, or both.
+
+    ``copy_no`` says which part: 1 for the member's original, 2 and up for
+    a duplicate (``TaskLog.copy_no``). A duplicate's date follows its
+    original's own date until a Lead gives the duplicate one of its own,
+    and the task's when the original has none either
+    (``Task.part_date``); each date resolves on its own.
 
     The task's own ``start_date`` and ``deadline`` still hold for the task and
     for every other assignee; each date set here replaces the task's for
@@ -1257,6 +1430,10 @@ class AssigneeDeadline(models.Model):
         "projects.ProjectMember",
         on_delete=models.CASCADE,
         related_name="individual_deadlines",
+    )
+    copy_no = models.PositiveSmallIntegerField(
+        default=1,
+        help_text="Which of the member's parts: 1 for the original, 2 and up for a duplicate.",
     )
     start_date = models.DateTimeField(null=True, blank=True)
     deadline = models.DateTimeField(null=True, blank=True)
@@ -1302,13 +1479,17 @@ class AssigneeDeadline(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["task", "member"], name="unique_assignee_deadline"
+                fields=["task", "member", "copy_no"],
+                name="unique_assignee_part_deadline",
             )
         ]
         indexes = [models.Index(fields=["member", "deadline"])]
 
     def __str__(self) -> str:
-        return f"Individual dates for member {self.member_id} on task {self.task_id}"
+        return (
+            f"Individual dates for member {self.member_id} part {self.copy_no} "
+            f"on task {self.task_id}"
+        )
 
     ZONE_FIELDS = {"start_date": "start_timezone", "deadline": "deadline_timezone"}
     REASON_FIELDS = {"start_date": "start_reason", "deadline": "deadline_reason"}
@@ -1389,6 +1570,10 @@ class AssigneeContributionType(models.Model):
 class AssigneeReviewer(models.Model):
     """One reviewer a Lead assigned to one assignee's part of a task.
 
+    ``copy_no`` says which part: 1 for the original, 2 and up for a
+    duplicate. A duplicate with no rows of its own follows its original's
+    (``Task.part_reviewer_ids``).
+
     A part with any of these rows may be reviewed only by the reviewers they
     name (and by Leads, who review any part); a part with none is open to
     every one of the task's reviewers, as before. The reviewers named here
@@ -1413,6 +1598,10 @@ class AssigneeReviewer(models.Model):
         related_name="part_reviewer_rows",
         help_text="The assignee whose part this reviewer reviews.",
     )
+    copy_no = models.PositiveSmallIntegerField(
+        default=1,
+        help_text="Which of the member's parts: 1 for the original, 2 and up for a duplicate.",
+    )
     reviewer = models.ForeignKey(
         "projects.ProjectMember",
         on_delete=models.CASCADE,
@@ -1432,8 +1621,8 @@ class AssigneeReviewer(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["task", "member", "reviewer"],
-                name="unique_assignee_reviewer",
+                fields=["task", "member", "copy_no", "reviewer"],
+                name="unique_assignee_part_reviewer",
             )
         ]
         indexes = [models.Index(fields=["reviewer"])]
