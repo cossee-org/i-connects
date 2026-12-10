@@ -1,19 +1,17 @@
 {% comment %}
-  Contributions → Overall: one card, headed by its summary — every
-  contribution under the project filter, and how many of them were
-  verified in the past year — over the totals by role.
+  Contributions → Overall: one card, headed by the total ("142
+  contributions in total"), over the totals by role.
 
-  The totals are the tiles of _components/contribution_card.html (the
-  researcher profile's card, left as it is there), drawn here without
-  that card's own box, "Contributions" heading and "Total:" line (the
-  total is in this card's heading).
+  The tiles of _components/contribution_card.html (the researcher
+  profile's card, left as it is there), drawn here without that card's
+  "Contributions" heading and "Total:" line: the total is this card's
+  heading instead.
 
-  Needs contribution_tiles, contribution_total and past_year_total.
+  Needs contribution_tiles and contribution_total.
 {% endcomment %}
 <div class="brand-card p-5">
   <h2 class="text-base font-semibold text-brand-navy mb-4">
-    {{ contribution_total }} contribution{{ contribution_total|pluralize }} in total,
-    {{ past_year_total }} in the past year
+    {{ contribution_total }} contribution{{ contribution_total|pluralize }} in total
   </h2>
 
   <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">

@@ -102,8 +102,8 @@ Two pages show it:
   member.
 - **Contributions** in the sidebar (`/contributions/`) — your own credit
   across every project, filterable by project, in three views picked like
-  the Tasks views: **Overall** — one card headed by its summary ("142
-  contributions in total, 129 in the past year") over your totals by role;
+  the Tasks views: **Overall** — one card headed by your total ("142
+  contributions in total") over your totals by role;
   **Projects** — your projects down the side, every CRediT role
   across the top; and **List** — one row per contribution.
 

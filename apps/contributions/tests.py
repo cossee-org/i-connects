@@ -2517,16 +2517,6 @@ def test_reviewer_credit_is_marked_on_the_pages_and_in_the_list_csv(
 # ---------------------------------------------------------------------------
 
 
-def _set_closed_at(task, when):
-    """Move a task's credit to the day ``when`` falls on."""
-    from datetime import datetime, time
-
-    from django.utils import timezone as dj_timezone
-
-    at = dj_timezone.make_aware(datetime.combine(when, time(12, 0)))
-    ContributionRecord.objects.filter(task=task).update(closed_at=at)
-
-
 @pytest.mark.django_db
 def test_module_ships_its_three_views(client, user):
     project_a, col_a, pm_a = _make_project(user, name="Alpha")
@@ -2547,8 +2537,8 @@ def test_module_ships_its_three_views(client, user):
     assert rows["Alpha"]["counts"][ContributionType.SOFTWARE] == 2
     assert rows["Beta"]["counts"][ContributionType.METHODOLOGY] == 1
 
-    # Three views: Overall (one card: its summary over the totals by
-    # role), Projects (the matrix) and List.
+    # Three views: Overall (one card: the total over the totals by role),
+    # Projects (the matrix) and List.
     for view in ("overall", "projects", "list"):
         assert f"setView('{view}')" in body
     assert 'id="my-contribution-overall"' in body
@@ -2556,20 +2546,15 @@ def test_module_ships_its_three_views(client, user):
     assert 'id="my-contribution-list"' in body
     overall = body.index('id="my-contribution-overall"')
     overall_html = body[overall : body.index('id="my-contribution-matrix"')]
-    # One card, headed by its summary: the total, then the past year's.
     assert overall_html.count('class="brand-card') == 1
+    assert "Software" in overall_html
+    # Headed by the total alone: no past-year count, and none of the
+    # shared card's "Contributions" heading or "Total:" line.
     heading = re.search(r"<h2[^>]*>(.*?)</h2>", overall_html, re.S).group(1)
-    assert " ".join(heading.split()) == (
-        "3 contributions in total, 3 in the past year"
-    )
-    # The shared card's own heading and "Total:" line aren't drawn, and
-    # there is no calendar.
+    assert " ".join(heading.split()) == "3 contributions in total"
+    assert "past year" not in overall_html
     assert ">Contributions</h2>" not in overall_html
     assert "Total:" not in overall_html
-    assert "Software" in overall_html
-    assert "<table" not in overall_html
-    assert "year=" not in overall_html
-    assert "calendar" not in resp.context
 
 
 @pytest.mark.django_db
@@ -2584,24 +2569,4 @@ def test_module_matrix_follows_the_project_filter(client, user):
         reverse("contributions:contributions"), {"project": project_b.pk}
     )
     assert [row["project"] for row in resp.context["matrix"]["rows"]] == [project_b]
-    assert resp.context["past_year_total"] == 1
-
-
-@pytest.mark.django_db
-def test_past_year_count_is_the_365_days_ending_today(user):
-    from datetime import date
-
-    from apps.contributions.services import count_user_contributions_past_year
-
-    project, col, pm = _make_project(user)
-    other, col_o, pm_o = _make_project(user, name="Other")
-    today = date(2026, 12, 10)
-    for when in (date(2025, 12, 11), today):  # the first and last day in
-        _set_closed_at(_credit(project, col, pm, pm, ContributionType.SOFTWARE), when)
-    _set_closed_at(  # a day too early
-        _credit(project, col, pm, pm, ContributionType.SOFTWARE), date(2025, 12, 10)
-    )
-    _set_closed_at(_credit(other, col_o, pm_o, pm_o, ContributionType.SOFTWARE), today)
-
-    assert count_user_contributions_past_year(user, today=today) == 3
-    assert count_user_contributions_past_year(user, project=project, today=today) == 2
+    assert resp.context["contribution_total"] == 1

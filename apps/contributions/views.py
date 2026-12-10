@@ -35,7 +35,6 @@ from .forms import ContributionAddForm, ContributionEditForm
 from .models import ContributionRecord
 from .services import (
     add_contribution,
-    count_user_contributions_past_year,
     get_project_contributions,
     get_project_contributions_matrix,
     get_contribution_tiles,
@@ -74,17 +73,13 @@ class ContributionsView(LoginRequiredMixin, TemplateView):
         context["current_project"] = str(selected.pk) if selected else ""
         context["records"] = records
         # The page's three views ship in the first render, so the switch is
-        # instant. Overall: the summary, then the tiles the researcher
-        # profile's card shows, over the same numbers, narrowed by the
-        # project filter. Projects: the matrix, the same grid the
+        # instant. Overall: the tiles the researcher profile's card shows,
+        # over the same numbers, narrowed by the project filter. Projects: the matrix, the same grid the
         # "Matrix (CSV)" download writes, so it takes every role. List: the
         # records above.
         tiles = get_contribution_tiles(user, project=selected)
         context["contribution_tiles"] = tiles
         context["contribution_total"] = sum(count for _label, count in tiles)
-        context["past_year_total"] = count_user_contributions_past_year(
-            user, project=selected
-        )
         context["matrix"] = get_user_contributions_matrix(
             user, project=selected, all_types=True
         )

@@ -40,7 +40,7 @@
 
   {% comment %}
     Three views, picked the way the Tasks page picks Kanban, List and
-    Calendar: Overall (one card: the summary over the totals by role),
+    Calendar: Overall (one card: the total over the totals by role),
     Projects (your projects x CRediT roles, the grid "Matrix (CSV)"
     writes) and List (one row per contribution, which "List (CSV)"
     writes). All three ship in the first render, so the switch is
@@ -131,13 +131,14 @@
 
         {% if contribution_total > 0 %}
           {% comment %}
-            Downloads carry the filter, so the sheet matches what is on screen.
+            The Export menu's downloads carry the filter, so the sheet
+            matches what is on screen.
           {% endcomment %}
           {% url 'contributions:my_contributions_csv' as csv_url %}
           {% if selected_project %}
-            {% include "contributions/_download_buttons.html" with matrix_url=csv_url|add:"?format=matrix&project="|add:current_project list_url=csv_url|add:"?format=list&project="|add:current_project %}
+            {% include "contributions/partials/_my_export_menu.html" with matrix_url=csv_url|add:"?format=matrix&project="|add:current_project list_url=csv_url|add:"?format=list&project="|add:current_project %}
           {% else %}
-            {% include "contributions/_download_buttons.html" with matrix_url=csv_url|add:"?format=matrix" list_url=csv_url|add:"?format=list" %}
+            {% include "contributions/partials/_my_export_menu.html" with matrix_url=csv_url|add:"?format=matrix" list_url=csv_url|add:"?format=list" %}
           {% endif %}
         {% endif %}
       </div>
@@ -150,7 +151,7 @@
         {% include "_components/empty_state.html" with title="No contributions yet" body="Credit appears here when a lead verifies a part you have marked done." %}
       {% endif %}
     {% else %}
-      {# ── Overall: one card, the summary over the totals by role ── #}
+      {# ── Overall: one card, the total over the totals by role ── #}
       <div x-show="view === 'overall'" id="my-contribution-overall">
         {% include "contributions/partials/my_overall.html" %}
       </div>

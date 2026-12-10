@@ -18,7 +18,6 @@ withdrawing one never touches the other.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, timedelta
 from typing import Optional
 
 from django.contrib.auth import get_user_model
@@ -450,25 +449,6 @@ def get_user_contributions_matrix(
 
     column_totals["grand_total"] = grand_total
     return {"types": type_choices, "rows": rows, "totals": column_totals}
-
-
-def count_user_contributions_past_year(
-    user: User,
-    *,
-    project: Optional[Project] = None,
-    today: Optional[date] = None,
-) -> int:
-    """How many of a user's contributions were verified in the past year.
-
-    The past year is the 365 days ending today, counted by the day each
-    contribution was verified (``closed_at``, in the site's time zone).
-    """
-    today = today or timezone.localdate()
-    return (
-        get_user_contributions(user, project=project)
-        .filter(closed_at__date__gte=today - timedelta(days=364))
-        .count()
-    )
 
 
 def project_member_users(project: Project) -> list[User]:
