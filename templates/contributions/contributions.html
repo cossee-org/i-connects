@@ -40,13 +40,11 @@
 
   {% comment %}
     Three views, picked the way the Tasks page picks Kanban, List and
-    Calendar: Overall (one card: the totals by role over the calendar —
-    a square per day, GitHub-style), Projects (your projects x CRediT
-    roles, the grid "Matrix (CSV)" writes) and List (one row per
-    contribution, which "List (CSV)" writes). All three ship in the first
-    render, so the switch is instant; the choice is remembered in
-    localStorage. A ?year= in the address comes from the calendar's year
-    links, so it opens on Overall, where the calendar is.
+    Calendar: Overall (one card: the summary over the totals by role),
+    Projects (your projects x CRediT roles, the grid "Matrix (CSV)"
+    writes) and List (one row per contribution, which "List (CSV)"
+    writes). All three ship in the first render, so the switch is
+    instant; the choice is remembered in localStorage.
 
     One toolbar, as on Tasks: the views on the left; the project filter
     and the downloads on the right, which every view follows.
@@ -54,9 +52,6 @@
   <div x-data="{
          view: ['overall', 'projects', 'list'].indexOf(localStorage.getItem('myCreditView')) >= 0
            ? localStorage.getItem('myCreditView') : 'overall',
-         init() {
-           if (new URLSearchParams(window.location.search).has('year')) this.view = 'overall';
-         },
          setView(next) { this.view = next; localStorage.setItem('myCreditView', next); }
        }">
     <form method="get" id="contribution-filter-form" class="flex flex-wrap gap-3 items-center justify-between mb-6">
@@ -155,7 +150,7 @@
         {% include "_components/empty_state.html" with title="No contributions yet" body="Credit appears here when a lead verifies a part you have marked done." %}
       {% endif %}
     {% else %}
-      {# ── Overall: one card, the totals by role over the calendar ── #}
+      {# ── Overall: one card, the summary over the totals by role ── #}
       <div x-show="view === 'overall'" id="my-contribution-overall">
         {% include "contributions/partials/my_overall.html" %}
       </div>

@@ -2547,8 +2547,8 @@ def test_module_ships_its_three_views(client, user):
     assert rows["Alpha"]["counts"][ContributionType.SOFTWARE] == 2
     assert rows["Beta"]["counts"][ContributionType.METHODOLOGY] == 1
 
-    # Three views: Overall (one card: its summary, then the totals by role
-    # over the calendar), Projects (the matrix) and List.
+    # Three views: Overall (one card: its summary over the totals by
+    # role), Projects (the matrix) and List.
     for view in ("overall", "projects", "list"):
         assert f"setView('{view}')" in body
     assert 'id="my-contribution-overall"' in body
@@ -2556,18 +2556,20 @@ def test_module_ships_its_three_views(client, user):
     assert 'id="my-contribution-list"' in body
     overall = body.index('id="my-contribution-overall"')
     overall_html = body[overall : body.index('id="my-contribution-matrix"')]
-    # One card, headed by its summary: the total, then the calendar's span.
+    # One card, headed by its summary: the total, then the past year's.
     assert overall_html.count('class="brand-card') == 1
     heading = re.search(r"<h2[^>]*>(.*?)</h2>", overall_html, re.S).group(1)
     assert " ".join(heading.split()) == (
         "3 contributions in total, 3 in the past year"
     )
-    # The shared card's own heading and "Total:" line aren't drawn; the
-    # tiles come before the calendar.
+    # The shared card's own heading and "Total:" line aren't drawn, and
+    # there is no calendar.
     assert ">Contributions</h2>" not in overall_html
     assert "Total:" not in overall_html
-    assert overall_html.index("Software") < overall_html.index("<table")
-    assert resp.context["calendar"]["total"] == 3
+    assert "Software" in overall_html
+    assert "<table" not in overall_html
+    assert "year=" not in overall_html
+    assert "calendar" not in resp.context
 
 
 @pytest.mark.django_db
@@ -2582,155 +2584,24 @@ def test_module_matrix_follows_the_project_filter(client, user):
         reverse("contributions:contributions"), {"project": project_b.pk}
     )
     assert [row["project"] for row in resp.context["matrix"]["rows"]] == [project_b]
-    assert resp.context["calendar"]["total"] == 1
+    assert resp.context["past_year_total"] == 1
 
 
 @pytest.mark.django_db
-def test_calendar_counts_each_day_and_shades_by_the_busiest(user):
+def test_past_year_count_is_the_365_days_ending_today(user):
     from datetime import date
 
-    from apps.contributions.services import get_user_contribution_calendar
+    from apps.contributions.services import count_user_contributions_past_year
 
     project, col, pm = _make_project(user)
-    today = date(2026, 12, 9)  # a Wednesday
-    busy = date(2026, 6, 3)
-    for _ in range(4):
-        _set_closed_at(_credit(project, col, pm, pm, ContributionType.SOFTWARE), busy)
-    _set_closed_at(_credit(project, col, pm, pm, ContributionType.SOFTWARE), today)
-    # Too old for the past year, so left out of it.
-    _set_closed_at(
-        _credit(project, col, pm, pm, ContributionType.SOFTWARE), date(2025, 1, 2)
-    )
-
-    cal = get_user_contribution_calendar(user, today=today)
-    assert cal["start"] == date(2025, 12, 10)
-    assert cal["end"] == today
-    assert cal["total"] == 5
-    assert cal["busiest"] == 4
-    assert cal["active_days"] == 2
-    assert cal["years"] == [2026, 2025]
-
-    cells = {c["date"]: c for week in cal["weeks"] for c in week if c}
-    assert len(cells) == 365
-    assert cells[busy]["count"] == 4 and cells[busy]["level"] == 4
-    assert cells[today]["count"] == 1 and cells[today]["level"] == 1
-    assert cells[date(2026, 6, 4)]["level"] == 0
-
-    # Weeks run Sunday to Saturday; days outside the range are padding.
-    assert all(len(week) == 7 for week in cal["weeks"])
-    assert cal["weeks"][0][0] is None  # Sun Dec 7, 2025: before the start
-    assert cal["weeks"][0][3]["date"] == date(2025, 12, 10)
-    assert cal["weeks"][-1][3]["date"] == today
-    assert cal["weeks"][-1][4] is None
-    assert [r["label"] for r in cal["rows"]][:2] == ["Sun", "Mon"]
-    assert sum(m["span"] for m in cal["months"]) == len(cal["weeks"])
-
-    assert [d["date"] for d in cal["days"]] == [today, busy]
-    assert len(cal["days"][1]["records"]) == 4
-
-
-@pytest.mark.django_db
-def test_calendar_shows_one_calendar_year(user):
-    from datetime import date
-
-    from apps.contributions.services import get_user_contribution_calendar
-
-    project, col, pm = _make_project(user)
-    _set_closed_at(
-        _credit(project, col, pm, pm, ContributionType.SOFTWARE), date(2025, 1, 2)
-    )
-    _set_closed_at(
-        _credit(project, col, pm, pm, ContributionType.SOFTWARE), date(2026, 3, 1)
-    )
-
-    cal = get_user_contribution_calendar(user, year=2025, today=date(2026, 12, 9))
-    assert (cal["start"], cal["end"]) == (date(2025, 1, 1), date(2025, 12, 31))
-    assert cal["total"] == 1
-    assert cal["year"] == 2025
-
-    # The current year stops at today; a year in the future is ignored.
-    cal = get_user_contribution_calendar(user, year=2026, today=date(2026, 12, 9))
-    assert cal["end"] == date(2026, 12, 9)
-    cal = get_user_contribution_calendar(user, year=2999, today=date(2026, 12, 9))
-    assert cal["year"] is None
-
-
-@pytest.mark.django_db
-def test_calendar_year_comes_from_the_address(client, user):
-    from django.utils import timezone as dj_timezone
-
-    project, col, pm = _make_project(user)
-    _credit(project, col, pm, pm, ContributionType.SOFTWARE)
-    this_year = dj_timezone.localdate().year
-
-    client.force_login(user)
-    resp = client.get(reverse("contributions:contributions"), {"year": this_year})
-    assert resp.context["calendar"]["year"] == this_year
-    body = resp.content.decode()
-    assert f"in {this_year}" in body
-    # A shaded day is a button naming its count.
-    assert 'aria-label="1 contribution on ' in body
-
-    resp = client.get(reverse("contributions:contributions"), {"year": "soon"})
-    assert resp.context["calendar"]["year"] is None
-
-
-def test_calendar_level_steps():
-    from apps.contributions.services import calendar_level
-    from apps.contributions.templatetags.contribution_tags import (
-        calendar_level_class,
-    )
-
-    assert calendar_level(0, 8) == 0
-    assert calendar_level(1, 8) == 1
-    assert calendar_level(3, 8) == 2
-    assert calendar_level(8, 8) == 4
-    assert calendar_level(1, 1) == 4
-    assert calendar_level_class(0) == "bg-brand-lighter"
-    assert calendar_level_class(4) == "bg-brand-navy"
-    assert calendar_level_class(99) == "bg-brand-navy"
-
-
-@pytest.mark.django_db
-def test_calendar_all_covers_every_year_with_credit(user):
-    from datetime import date
-
-    from apps.contributions.services import get_user_contribution_calendar
-
-    project, col, pm = _make_project(user)
-    for when in (date(2024, 5, 6), date(2026, 3, 1)):
+    other, col_o, pm_o = _make_project(user, name="Other")
+    today = date(2026, 12, 10)
+    for when in (date(2025, 12, 11), today):  # the first and last day in
         _set_closed_at(_credit(project, col, pm, pm, ContributionType.SOFTWARE), when)
-
-    today = date(2026, 12, 9)
-    cal = get_user_contribution_calendar(
-        user, year=2025, all_time=True, today=today
+    _set_closed_at(  # a day too early
+        _credit(project, col, pm, pm, ContributionType.SOFTWARE), date(2025, 12, 10)
     )
-    assert cal["all_time"] is True and cal["year"] is None
-    assert (cal["start"], cal["end"]) == (date(2024, 1, 1), today)
-    assert cal["total"] == 2
-    # Each January column is named for its year.
-    labels = [m["label"] for m in cal["months"]]
-    assert "2025" in labels and "2026" in labels and "Jan" not in labels
+    _set_closed_at(_credit(other, col_o, pm_o, pm_o, ContributionType.SOFTWARE), today)
 
-    # With no credit at all, All still shows a whole past year.
-    cal = get_user_contribution_calendar(
-        user, project=_make_project(user, name="Q")[0], all_time=True, today=today
-    )
-    assert cal["start"] == date(2025, 12, 10)
-
-
-@pytest.mark.django_db
-def test_calendar_all_from_the_address(client, user):
-    project, col, pm = _make_project(user)
-    _credit(project, col, pm, pm, ContributionType.SOFTWARE)
-
-    client.force_login(user)
-    resp = client.get(reverse("contributions:contributions"), {"year": "all"})
-    assert resp.context["calendar"]["all_time"] is True
-    body = resp.content.decode()
-    heading = re.search(
-        r"<h2 class=\"text-base[^>]*>(.*?)</h2>", body, re.S
-    ).group(1)
-    # Under All the summary is the one number.
-    assert " ".join(heading.split()) == "1 contribution in total"
-    assert 'aria-current="page">All</a>' in body
+    assert count_user_contributions_past_year(user, today=today) == 3
+    assert count_user_contributions_past_year(user, project=project, today=today) == 2

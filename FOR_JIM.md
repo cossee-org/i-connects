@@ -103,11 +103,8 @@ Two pages show it:
 - **Contributions** in the sidebar (`/contributions/`) — your own credit
   across every project, filterable by project, in three views picked like
   the Tasks views: **Overall** — one card headed by its summary ("142
-  contributions in total, 129 in the past year"), with your totals by role
-  and, under them, a GitHub-style **calendar**, a square per day shaded by
-  how much credit was verified that day (All — every year you have credit
-  in, `?year=all` — the past year, or one calendar year, picked beside the
-  heading; click a shaded day to list its contributions); **Projects** — your projects down the side, every CRediT role
+  contributions in total, 129 in the past year") over your totals by role;
+  **Projects** — your projects down the side, every CRediT role
   across the top; and **List** — one row per contribution.
 
 ### 3. Audit log
@@ -403,8 +400,7 @@ section and use **Assign reviewers** (**Change reviewers** once set) beside
    - Download "Matrix (CSV)" and "List (CSV)" from the same page.
    - Open **Contributions** in the sidebar — the same credit from your side,
      filterable by project, with both downloads carrying the filter.
-     Switch between **Overall**, **Projects** and **List**; on Overall, pick
-     a calendar year and click a shaded day to see what it holds.
+     Switch between **Overall**, **Projects** and **List**.
 4. **Audit log**
    - Open `/my/activity/` — see your login, signup, project-created, task-created, task-completed, task-approved.
    - As the PM, open `/projects/<id>/activity/` — project-scoped view.

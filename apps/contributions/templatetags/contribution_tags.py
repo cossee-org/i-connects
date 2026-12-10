@@ -56,29 +56,6 @@ def closed_by(record) -> str:
     return display_name(record.verified_by)
 
 
-#: The calendar's shading, from an empty day (0) to the busiest (4). Kept
-#: here as whole class names so Tailwind's scanner (which reads apps/**/*.py)
-#: generates every one of them.
-CALENDAR_LEVEL_CLASSES = (
-    "bg-brand-lighter",
-    "bg-brand-navy/25",
-    "bg-brand-navy/50",
-    "bg-brand-navy/75",
-    "bg-brand-navy",
-)
-
-
-@register.filter
-def calendar_level_class(level) -> str:
-    """The background class for a contribution calendar square's shade."""
-    try:
-        level = int(level)
-    except (TypeError, ValueError):
-        level = 0
-    level = max(0, min(level, len(CALENDAR_LEVEL_CLASSES) - 1))
-    return CALENDAR_LEVEL_CLASSES[level]
-
-
 @register.inclusion_tag("projects/partials/matrix_sort_header.html")
 def matrix_sort_header(matrix, key, label, project_pk, only_used, align="right"):
     """One sortable column header of the contributions matrix.

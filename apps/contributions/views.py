@@ -35,10 +35,10 @@ from .forms import ContributionAddForm, ContributionEditForm
 from .models import ContributionRecord
 from .services import (
     add_contribution,
+    count_user_contributions_past_year,
     get_project_contributions,
     get_project_contributions_matrix,
     get_contribution_tiles,
-    get_user_contribution_calendar,
     get_user_contributions,
     get_user_contributions_matrix,
     get_user_credit_projects,
@@ -46,11 +46,6 @@ from .services import (
     update_contribution,
     user_display_name,
 )
-
-
-#: ``?year=`` for the calendar's whole history. A year in digits picks that
-#: year; anything else means the past year.
-CALENDAR_ALL_TIME = "all"
 
 
 class ContributionsView(LoginRequiredMixin, TemplateView):
@@ -78,24 +73,20 @@ class ContributionsView(LoginRequiredMixin, TemplateView):
         context["selected_project"] = selected
         context["current_project"] = str(selected.pk) if selected else ""
         context["records"] = records
-        # The same card the researcher profile shows, over the same
-        # numbers, narrowed by the project filter above it.
+        # The page's three views ship in the first render, so the switch is
+        # instant. Overall: the summary, then the tiles the researcher
+        # profile's card shows, over the same numbers, narrowed by the
+        # project filter. Projects: the matrix, the same grid the
+        # "Matrix (CSV)" download writes, so it takes every role. List: the
+        # records above.
         tiles = get_contribution_tiles(user, project=selected)
         context["contribution_tiles"] = tiles
         context["contribution_total"] = sum(count for _label, count in tiles)
-        # The two views the page switches between, both in the first render
-        # so the switch is instant: the matrix (projects x CRediT roles, or
-        # the calendar beside it) and the list above. The matrix is the same
-        # grid the "Matrix (CSV)" download writes, so it takes every role.
+        context["past_year_total"] = count_user_contributions_past_year(
+            user, project=selected
+        )
         context["matrix"] = get_user_contributions_matrix(
             user, project=selected, all_types=True
-        )
-        raw_year = (self.request.GET.get("year") or "").lower()
-        context["calendar"] = get_user_contribution_calendar(
-            user,
-            project=selected,
-            year=int(raw_year) if raw_year.isdigit() else None,
-            all_time=raw_year == CALENDAR_ALL_TIME,
         )
         return context
 

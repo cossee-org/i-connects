@@ -17,7 +17,6 @@ withdrawing one never touches the other.
 
 from __future__ import annotations
 
-import math
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Optional
@@ -453,175 +452,23 @@ def get_user_contributions_matrix(
     return {"types": type_choices, "rows": rows, "totals": column_totals}
 
 
-#: The calendar's shading steps: 0 is an empty day, 4 the busiest.
-CALENDAR_LEVELS = 4
-
-#: Row labels for the calendar, in its order — weeks start on Sunday.
-CALENDAR_WEEKDAYS = [
-    ("Sun", "Sunday"),
-    ("Mon", "Monday"),
-    ("Tue", "Tuesday"),
-    ("Wed", "Wednesday"),
-    ("Thu", "Thursday"),
-    ("Fri", "Friday"),
-    ("Sat", "Saturday"),
-]
-
-
-def calendar_level(count: int, busiest: int) -> int:
-    """Shade a day 0–4 by its share of the busiest day in view.
-
-    Zero is its own step, so a day with any credit never reads as empty;
-    the rest split the busiest day's count into quarters, rounding up.
-    """
-    if count <= 0 or busiest <= 0:
-        return 0
-    return min(CALENDAR_LEVELS, math.ceil(count * CALENDAR_LEVELS / busiest))
-
-
-def get_user_contribution_years(
-    user: User, *, project: Optional[Project] = None
-) -> list[int]:
-    """The years this user holds credit in, newest first."""
-    qs = ContributionRecord.objects.filter(user=user)
-    if project is not None:
-        qs = qs.filter(project=project)
-    return sorted(
-        {timezone.localtime(at).year for at in qs.values_list("closed_at", flat=True)},
-        reverse=True,
-    )
-
-
-def get_user_contribution_calendar(
+def count_user_contributions_past_year(
     user: User,
     *,
     project: Optional[Project] = None,
-    year: Optional[int] = None,
-    all_time: bool = False,
     today: Optional[date] = None,
-) -> dict:
-    """A GitHub-style calendar of one user's credit, a square per day.
+) -> int:
+    """How many of a user's contributions were verified in the past year.
 
-    Each contribution falls on the day it was verified (``closed_at``, in
-    the site's time zone). With no ``year`` it covers the past year, ending
-    today; with one, that calendar year, up to today. ``all_time`` covers
-    every year there is credit in, from the first one's January to today
-    (``year`` is then ignored). Columns are weeks,
-    Sunday to Saturday, so the first and last weeks are padded with
-    ``None`` for days outside the range.
-
-    Returns:
-
-    - ``weeks``: a list of seven-day lists of cells (``None`` or
-      ``{"date", "count", "level"}``), oldest week first;
-    - ``rows``: the same cells turned on their side — one entry per weekday,
-      ``{"label", "name", "cells"}`` — the order a table draws them in;
-    - ``months``: ``{"label", "span"}`` per run of week columns, for the
-      header — a run under two columns keeps its span but drops its label,
-      so neighbouring names never overlap;
-    - ``days``: ``{"date", "records"}`` for each day with credit, newest
-      first, for the list under the calendar;
-    - ``total``, ``busiest``, ``active_days``, ``start``, ``end``, ``year``,
-      ``all_time`` and ``years`` (the years there is credit in, for the
-      year picker).
-
-    Under ``all_time``, a January column is labelled with its year rather
-    than "Jan", so the header says where each year begins.
+    The past year is the 365 days ending today, counted by the day each
+    contribution was verified (``closed_at``, in the site's time zone).
     """
     today = today or timezone.localdate()
-    years = get_user_contribution_years(user, project=project)
-    if all_time:
-        year = None
-    if year is not None and not (1 <= year <= today.year):
-        year = None
-
-    if all_time:
-        first_year = min([*years, today.year])
-        start = min(date(first_year, 1, 1), today - timedelta(days=364))
-        end = today
-    elif year is None:
-        end = today
-        start = today - timedelta(days=364)
-    else:
-        start = date(year, 1, 1)
-        end = min(date(year, 12, 31), today)
-
-    qs = get_user_contributions(user, project=project).filter(
-        closed_at__date__gte=start - timedelta(days=1),
-        closed_at__date__lte=end + timedelta(days=1),
+    return (
+        get_user_contributions(user, project=project)
+        .filter(closed_at__date__gte=today - timedelta(days=364))
+        .count()
     )
-    by_day: dict[date, list[ContributionRecord]] = defaultdict(list)
-    for rec in qs.order_by("-closed_at", "-id"):
-        day = timezone.localtime(rec.closed_at).date()
-        if start <= day <= end:
-            by_day[day].append(rec)
-
-    busiest = max((len(recs) for recs in by_day.values()), default=0)
-
-    # Sunday on or before the first day; Saturday on or after the last.
-    first = start - timedelta(days=(start.weekday() + 1) % 7)
-    last = end + timedelta(days=(5 - end.weekday()) % 7)
-
-    weeks: list[list[Optional[dict]]] = []
-    day = first
-    while day <= last:
-        week = []
-        for _ in range(7):
-            if start <= day <= end:
-                count = len(by_day.get(day, ()))
-                week.append(
-                    {
-                        "date": day,
-                        "count": count,
-                        "level": calendar_level(count, busiest),
-                    }
-                )
-            else:
-                week.append(None)
-            day += timedelta(days=1)
-        weeks.append(week)
-
-    rows = [
-        {"label": short, "name": name, "cells": [week[i] for week in weeks]}
-        for i, (short, name) in enumerate(CALENDAR_WEEKDAYS)
-    ]
-
-    # A week column belongs to the month its first in-range day falls in;
-    # consecutive columns of one month share a header cell.
-    months: list[dict] = []
-    for week in weeks:
-        first_day = next(cell["date"] for cell in week if cell is not None)
-        key = (first_day.year, first_day.month)
-        if months and months[-1]["key"] == key:
-            months[-1]["span"] += 1
-        else:
-            label = first_day.strftime("%b")
-            if all_time and first_day.month == 1:
-                label = str(first_day.year)
-            months.append({"key": key, "label": label, "span": 1})
-    for month in months:
-        if month["span"] < 2:
-            month["label"] = ""
-        del month["key"]
-
-    days = [
-        {"date": d, "records": by_day[d]} for d in sorted(by_day, reverse=True)
-    ]
-    return {
-        "weeks": weeks,
-        "rows": rows,
-        "months": months,
-        "days": days,
-        "total": sum(len(recs) for recs in by_day.values()),
-        "busiest": busiest,
-        "active_days": len(by_day),
-        "start": start,
-        "end": end,
-        "year": year,
-        "all_time": all_time,
-        "years": years,
-        "levels": list(range(CALENDAR_LEVELS + 1)),
-    }
 
 
 def project_member_users(project: Project) -> list[User]:
