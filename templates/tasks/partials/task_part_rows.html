@@ -26,9 +26,10 @@
                   <div class="flex items-start gap-2 min-w-0">
                     <span class="w-6 h-6 rounded-full bg-brand-navy/80 text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0" aria-hidden="true">{{ s.member.display_name|slice:":1"|upper }}</span>
                     {# The name opens the person's public profile. #}
-                    {% if s.profile_url %}<a href="{{ s.profile_url }}" class="text-sm font-medium text-brand-navy hover:text-brand-coral break-words min-w-0 pt-0.5" data-assignee-name>{{ s.member.display_name }}</a>{% else %}<span class="text-sm font-medium text-brand-navy break-words min-w-0 pt-0.5" data-assignee-name>{{ s.member.display_name }}</span>{% endif %}
-                    {% if s.is_viewer %}<span class="text-xs text-brand-text/60 shrink-0 pt-1">(you)</span>{% endif %}
-                    {% if s.pending_duplicate %}<span class="shrink-0 mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-warning/10 text-brand-navy text-[10px] font-semibold leading-none" data-duplicate-pending>Duplicate requested</span>{% endif %}
+                    <div class="min-w-0 pt-0.5 leading-snug">
+                      <p class="break-words">{% if s.profile_url %}<a href="{{ s.profile_url }}" class="text-sm font-medium text-brand-navy hover:text-brand-coral break-words" data-assignee-name>{{ s.member.display_name }}</a>{% else %}<span class="text-sm font-medium text-brand-navy break-words" data-assignee-name>{{ s.member.display_name }}</span>{% endif %}{% if s.is_viewer %}&nbsp;<span class="text-xs font-normal text-brand-text/60">(you)</span>{% endif %}</p>
+                      {% if s.pending_duplicate %}<span class="mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-warning/10 text-brand-navy text-[10px] font-semibold leading-none" data-duplicate-pending>Duplicate requested</span>{% endif %}
+                    </div>
                   </div>
                 {% endif %}
               </td>
