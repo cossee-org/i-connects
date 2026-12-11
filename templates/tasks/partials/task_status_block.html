@@ -335,6 +335,11 @@
         .completion-table tr.completion-sub { border-bottom-width: 0; }
         .completion-table tr.completion-sub > td { padding-top: 0; }
         .completion-under { padding-left: 2rem; font-size: 0.75rem; line-height: 1.45; }
+        /* The name cell spans both rows, with the custom values right under
+           the name (however tall the ticks beside it), so it keeps a whole
+           cell's padding at the foot. */
+        .completion-table tr.completion-has-sub > td.cc-name { padding-bottom: 0.5rem; }
+        .completion-table td.cc-name .completion-under { margin-top: 0.15rem; }
         /* Under the "date · by", past the 22px tick and its gap. */
         .completion-sub-done { padding-left: calc(22px + 0.625rem); font-size: 0.75rem; line-height: 1.45; }
         .completion-details > td { background: #eaeff8; padding: 0.75rem 0.9rem 0.9rem; }
@@ -383,6 +388,7 @@
           /* No rules inside a card: the table's rule between people sits on its cells. */
           .completion-table tbody.completion-person + tbody.completion-person > tr > td { border-top: 0; }
           .completion-table tbody.completion-person td.cc-name { grid-area: name; }
+          .completion-table tbody.completion-person tr.completion-has-sub > td.cc-name { padding-bottom: 0.3rem; }
           .completion-table tbody.completion-person td.cc-toggle { grid-area: toggle; padding-left: 0; }
           .completion-table tbody.completion-person td.cc-under { grid-area: under; padding-top: 0; padding-bottom: 0.3rem; }
           .completion-table tbody.completion-person td.cc-done { grid-area: done; }

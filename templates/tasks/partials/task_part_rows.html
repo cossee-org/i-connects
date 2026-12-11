@@ -13,8 +13,10 @@
 {% endcomment %}
 {% load task_tags %}
             {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers or s.shows_attachments_link or s.review_view or s.verify_view or s.review_add or s.verify_add or s.remindable and not s.is_duplicate and not nested %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
+            {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers %}{% firstof "1" as has_under %}{% else %}{% firstof "" as has_under %}{% endif %}
             <tr data-assignee-row="{{ s.key }}"{% if has_sub %} class="completion-has-sub"{% endif %}>
-              <td class="cc-name">
+              {# Spans the line beneath too, so what is under the name sits right under it however tall the ticks beside it are. #}
+              <td class="cc-name"{% if has_sub %} rowspan="2"{% endif %}>
                 {% if nested %}
                   {# Under the person's summary row: which of their parts this is. #}
                   <div class="completion-part-name flex items-center gap-2 min-w-0">
@@ -30,6 +32,24 @@
                       <p class="break-words">{% if s.profile_url %}<a href="{{ s.profile_url }}" class="text-sm font-medium text-brand-navy hover:text-brand-coral break-words" data-assignee-name>{{ s.member.display_name }}</a>{% else %}<span class="text-sm font-medium text-brand-navy break-words" data-assignee-name>{{ s.member.display_name }}</span>{% endif %}{% if s.is_viewer %}&nbsp;<span class="text-xs font-normal text-brand-text/60">(you)</span>{% endif %}</p>
                       {% if s.pending_duplicate %}<span class="mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-warning/10 text-brand-navy text-[10px] font-semibold leading-none" data-duplicate-pending>Duplicate requested</span>{% endif %}
                     </div>
+                  </div>
+                {% endif %}
+                {% if has_under %}
+                  {# One line, the parts joined by a middle dot; it wraps between parts when narrow. #}
+                  <div class="completion-under text-brand-text/70">
+                    {% if s.start_differs %}<span class="whitespace-nowrap" data-member-start-line>Starts {{ s.start_date|in_zone:s.start_tz|date:"M j" }}</span>{% endif %}
+                    {% if s.deadline_differs %}
+                      {% if s.start_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
+                      <span class="whitespace-nowrap" data-member-dates><span class="{% if s.overdue %}text-error font-medium{% endif %}">Due {{ s.deadline|in_zone:s.deadline_tz|date:"M j" }}</span>{% if s.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
+                    {% endif %}
+                    {% if s.tracks_credit and s.type_differs %}
+                      {% if s.start_differs or s.deadline_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
+                      <span class="break-words" data-member-type-line>{{ s.contribution_type_label }}</span>
+                    {% endif %}
+                    {% if show_review and s.part_reviewers %}
+                      {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
+                      <span class="break-words" data-part-reviewers-line>Reviewer{{ s.part_reviewers|length|pluralize }}: {% for r in s.part_reviewers %}{{ r.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
+                    {% endif %}
                   </div>
                 {% endif %}
               </td>
@@ -89,37 +109,17 @@
               </td>
             </tr>
             {% comment %}
-              The line under the name, as a row of its own so whatever sits
+              The line under the ticks, as a row of its own so whatever sits
               in it lines up across the columns, however tall the row above
-              grew (a "date · by" that wraps): the custom values under the
-              Assignee column — Starts, Due and the custom task type, joined
-              by middle dots — View attachments under Done, and under Reviewed
-              and Verified, once ticked, Add comment (for whoever may comment)
-              or View comment (once there is one, for those who may read it),
-              all level with them.
+              grew (a "date · by" that wraps): View attachments under Done,
+              and under Reviewed and Verified, once ticked, Add comment (for
+              whoever may comment) or View comment (once there is one, for
+              those who may read it). The name cell spans it, with the custom
+              values right under the name: Starts, Due, the custom type and
+              reviewers, joined by middle dots.
             {% endcomment %}
             {% if has_sub %}
               <tr class="completion-sub" data-assignee-sub="{{ s.key }}">
-                <td class="cc-under">
-                  {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers %}
-                    {# One line, the parts joined by a middle dot; it wraps between parts when narrow. #}
-                    <div class="completion-under text-brand-text/70">
-                      {% if s.start_differs %}<span class="whitespace-nowrap" data-member-start-line>Starts {{ s.start_date|in_zone:s.start_tz|date:"M j" }}</span>{% endif %}
-                      {% if s.deadline_differs %}
-                        {% if s.start_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
-                        <span class="whitespace-nowrap" data-member-dates><span class="{% if s.overdue %}text-error font-medium{% endif %}">Due {{ s.deadline|in_zone:s.deadline_tz|date:"M j" }}</span>{% if s.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
-                      {% endif %}
-                      {% if s.tracks_credit and s.type_differs %}
-                        {% if s.start_differs or s.deadline_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
-                        <span class="break-words" data-member-type-line>{{ s.contribution_type_label }}</span>
-                      {% endif %}
-                      {% if show_review and s.part_reviewers %}
-                        {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
-                        <span class="break-words" data-part-reviewers-line>Reviewer{{ s.part_reviewers|length|pluralize }}: {% for r in s.part_reviewers %}{{ r.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
-                      {% endif %}
-                    </div>
-                  {% endif %}
-                </td>
                 <td class="cc-sub cc-done-sub">
                   {% if s.shows_attachments_link %}
                     <div class="completion-sub-done">{% include "tasks/partials/task_attachments_line.html" with s=s %}</div>

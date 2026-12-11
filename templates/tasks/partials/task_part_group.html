@@ -26,14 +26,16 @@
        data-sort-done="{{ g.sort_done }}"
        data-sort-reviewed="{{ g.sort_reviewed }}"
        data-sort-verified="{{ g.sort_verified }}">
-  {% if g.next_due_differs or g.overdue or s.remindable %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
+  {% if s.remindable %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
   <tr data-assignee-summary="{{ g.key }}"{% if has_sub %} class="completion-has-sub"{% endif %}>
-    <td class="cc-name">
+    {# Spans the Remind line beneath too, so the name's own lines stay together. #}
+    <td class="cc-name"{% if has_sub %} rowspan="2"{% endif %}>
       <div class="flex items-start gap-2 min-w-0">
         <span class="w-6 h-6 rounded-full bg-brand-navy/80 text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0" aria-hidden="true">{{ g.member.display_name|slice:":1"|upper }}</span>
         <div class="min-w-0 pt-0.5 leading-snug">
           <p class="break-words">{% if s.profile_url %}<a href="{{ s.profile_url }}" class="text-sm font-medium text-brand-navy hover:text-brand-coral break-words" data-assignee-name>{{ g.member.display_name }}</a>{% else %}<span class="text-sm font-medium text-brand-navy break-words" data-assignee-name>{{ g.member.display_name }}</span>{% endif %}{% if s.is_viewer %}&nbsp;<span class="text-xs font-normal text-brand-text/60">(you)</span>{% endif %}</p>
-          <p class="text-xs text-brand-text/60" title="The original and {{ g.part_count|add:'-1' }} duplicate{{ g.part_count|add:'-1'|pluralize }}" data-part-count="{{ g.part_count }}">{{ g.part_count }} parts</p>
+          {# How many parts, then when they are next due (the earliest due date among their parts not done, when it isn't the task's), joined by a middle dot. #}
+          <p class="text-xs text-brand-text/70"><span class="text-brand-text/60" title="The original and {{ g.part_count|add:'-1' }} duplicate{{ g.part_count|add:'-1'|pluralize }}" data-part-count="{{ g.part_count }}">{{ g.part_count }} parts</span>{% if g.next_due_differs or g.overdue %} <span aria-hidden="true">&middot;</span> <span class="whitespace-nowrap" data-next-due>{% if g.next_due_differs %}<span class="{% if g.overdue %}text-error font-medium{% endif %}">Next due {{ g.next_due.deadline|in_zone:g.next_due.deadline_tz|date:"M j" }}</span>{% endif %}{% if g.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>{% endif %}</p>
           {% if s.pending_duplicate %}<span class="mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-warning/10 text-brand-navy text-[10px] font-semibold leading-none" data-duplicate-pending>Duplicate requested</span>{% endif %}
         </div>
       </div>
@@ -73,15 +75,8 @@
     </td>
   </tr>
   {% if has_sub %}
-    {# What is about the person rather than one part: when they are next due, and Remind. #}
+    {# Remind the person, under Done. #}
     <tr class="completion-sub" data-assignee-sub="{{ g.key }}">
-      <td class="cc-under">
-        {% if g.next_due_differs or g.overdue %}
-          <div class="completion-under text-brand-text/70">
-            <span class="whitespace-nowrap" data-next-due>{% if g.next_due_differs %}<span class="{% if g.overdue %}text-error font-medium{% endif %}">Next due {{ g.next_due.deadline|in_zone:g.next_due.deadline_tz|date:"M j" }}</span>{% endif %}{% if g.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
-          </div>
-        {% endif %}
-      </td>
       <td class="cc-sub cc-done-sub">
         {% if s.remindable %}
           <div class="completion-sub-done">
