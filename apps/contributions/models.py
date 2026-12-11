@@ -6,6 +6,11 @@ part must be marked done; a review is not required. Withdrawing the
 verification, or the assignee undoing their done mark, takes it back. The
 task being closed or reopened plays no part.
 
+A Lead can duplicate an assignee's part (``tasks.PartDuplicate``) for work
+done more than once: each duplicate is marked done, reviewed and verified
+on its own, and each verified duplicate writes one more record, told apart
+by ``copy_no`` and filed under that part's own type.
+
 The task's assigned reviewers are credited too: one Validation record per
 reviewer per task, once a part they marked reviewed has been verified by a
 Lead (``source`` is ``REVIEWER`` on those rows). A review of one's own part
@@ -92,6 +97,15 @@ class ContributionRecord(models.Model):
             "assigned reviewer earns once a part they reviewed is verified."
         ),
     )
+    copy_no = models.PositiveSmallIntegerField(
+        default=1,
+        help_text=(
+            "Which of the assignee's parts earned this credit: 1 for the part "
+            "they were assigned (and every hand-entered or reviewer record), "
+            "2 and up for a duplicate a Lead added. Each verified part earns "
+            "its own record, so a duplicate is one more contribution."
+        ),
+    )
     added_by_hand = models.BooleanField(
         default=False,
         help_text=(
@@ -117,9 +131,12 @@ class ContributionRecord(models.Model):
         ]
         constraints = [
             # One credit per person per task for each thing they can be
-            # credited for there: their own part, and reviewing others'. The
-            # role comes from the task (or is Validation, for a review), so
-            # a second row of the same source would only double-count.
+            # credited for there: each of their own parts (the original and
+            # every duplicate, told apart by ``copy_no``), and reviewing
+            # others'. Within one part the role comes from the task or the
+            # part (or is Validation, for a review), so a second row would
+            # only double-count. A reviewer's credit is always copy 1: it is
+            # one per task however many parts they reviewed.
             # Keyed on the task rather than the submission because a
             # hand-entered record has no submission behind it, and a
             # reviewer's credit rests on whichever reviewed part stands. A
@@ -127,10 +144,15 @@ class ContributionRecord(models.Model):
             # so a person can hold several credits for work done outside
             # any task.
             models.UniqueConstraint(
-                fields=["task", "user", "source"],
-                name="contribution_unique_per_task_user_source",
+                fields=["task", "user", "source", "copy_no"],
+                name="contribution_unique_per_task_user_source_copy",
             ),
         ]
+
+    @property
+    def is_duplicate_credit(self) -> bool:
+        """True for credit a duplicate part earned (``copy_no`` 2 and up)."""
+        return self.copy_no > 1
 
     @property
     def is_review_credit(self) -> bool:

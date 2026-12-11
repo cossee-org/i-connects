@@ -414,6 +414,8 @@ class TaskForm(forms.ModelForm):
                             getattr(e, date_field),
                             getattr(e, AssigneeDeadline.ZONE_FIELDS[date_field]) or self.original_zone_name,
                         ),
+                        # Which of the member's parts: "" for the original.
+                        f"Duplicate {e.copy_no}" if e.copy_no > 1 else "",
                     )
                     for e in entries
                     if getattr(e, date_field) is not None
@@ -529,6 +531,15 @@ class TaskForm(forms.ModelForm):
         assigned = cleaned.get("assigned_members")
         assigned_ids = None if assigned is None else {m.pk for m in assigned}
         rows = []
+        # A duplicate with no deadline of its own follows its original's.
+        original_deadlines = {
+            e.member_id: (
+                self._resulting_own_date(e, "deadline", deadline),
+                e.deadline_timezone,
+            )
+            for e in self.individual_entries
+            if e.copy_no == 1
+        }
         for entry in self.individual_entries:
             if assigned_ids is not None and entry.member_id not in assigned_ids:
                 continue  # taken off the task: their own dates go with them
@@ -536,11 +547,16 @@ class TaskForm(forms.ModelForm):
             if own_start is None:
                 continue  # follows the task's start: nothing to check
             own_deadline = self._resulting_own_date(entry, "deadline", deadline)
+            own_deadline_zone = entry.deadline_timezone
+            if own_deadline is None and entry.copy_no > 1:
+                own_deadline, own_deadline_zone = original_deadlines.get(
+                    entry.member_id, (None, "")
+                )
             # Each shown in the zone that governs it: the own date's zone,
             # else the task's.
             start_zone = entry.start_timezone or self.new_zone_name
             deadline_zone = (
-                entry.deadline_timezone or self.new_zone_name
+                own_deadline_zone or self.new_zone_name
                 if own_deadline is not None
                 else self.new_zone_name
             )
@@ -888,13 +904,20 @@ class AssigneeDateForm(forms.Form):
     timezone = TimezoneField()
     reason = forms.CharField(required=False, max_length=500)
 
-    def __init__(self, *args, task, field, current=None, member=None, **kwargs):
+    def __init__(
+        self, *args, task, field, current=None, member=None, follows=None, **kwargs
+    ):
         super().__init__(*args, **kwargs)
         assert field in self.LABELS
         self.task = task
         self.field = field
-        self.current = current  # the member's AssigneeDeadline, if any
+        self.current = current  # the part's AssigneeDeadline, if any
         self.member = member
+        # What the part follows where it has no date of its own: for a
+        # duplicate, {field: (value, zone, source)} of its original
+        # (``Task.part_date``); None for an original, which follows the
+        # task's.
+        self.follows = follows
         if field == "deadline":
             self.fields["date"].widget = DateTimeSplitWidget(DEFAULT_DUE_TIME)
         submitted = canonical(self.data.get(self.add_prefix("timezone")))
@@ -912,14 +935,24 @@ class AssigneeDateForm(forms.Form):
         value = getattr(self.current, other, None) if self.current else None
         if value is not None:
             return value, self.current.zone_name(other)
+        # A duplicate following its original's own date holds that one.
+        if self.follows and self.follows[other][2] != "task":
+            return self.follows[other][0], self.follows[other][1]
         return None, self.task.timezone
+
+    def _followed(self):
+        """The value this part's date follows when it has none of its own:
+        a duplicate's original's, else the task's."""
+        if self.follows:
+            return self.follows[self.field][0]
+        return getattr(self.task, self.field)
 
     def clean(self):
         cleaned = super().clean()
         if self.errors:
             return cleaned
         value = cleaned.get("date")
-        task_value = getattr(self.task, self.field)
+        task_value = self._followed()
         if (
             value is not None
             and task_value is not None
@@ -956,6 +989,22 @@ class AssigneeDateForm(forms.Form):
                 + _when(other, other_zone) + ").",
             )
         return cleaned
+
+
+class DuplicateDueForm(forms.Form):
+    """The optional due date in the Duplicate part and Review request
+    dialogs (``views.TaskPartDuplicateView``, ``TaskDuplicateDecideView``):
+    a day and a time, read in the task's zone. Empty leaves the new parts
+    following their original's due date."""
+
+    deadline = ZonedDateTimeField(
+        required=False, input_formats=_DATE_INPUT_FORMATS,
+        widget=DateTimeSplitWidget(DEFAULT_DUE_TIME),
+    )
+
+    def __init__(self, *args, task, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["deadline"].zone = get_zone(task.timezone)
 
 
 class AttachmentLinkForm(forms.Form):

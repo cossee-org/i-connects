@@ -54,6 +54,10 @@
               <p class="font-bold whitespace-nowrap"
                  title="Validation earned for reviewing a part of this task that a lead has verified">Reviewer credit</p>
             {% endif %}
+            {% if record.is_duplicate_credit %}
+              <p class="font-bold whitespace-nowrap"
+                 title="Earned on a duplicate of your part: work you did on the task more than once">Duplicate {{ record.copy_no }}</p>
+            {% endif %}
           </td>
         </tr>
       {% endfor %}

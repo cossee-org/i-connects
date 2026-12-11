@@ -7,6 +7,12 @@
 
     member    the assignee's ProjectMember id
     name      their display name, for the title
+    copy      which of their parts: "1" (the default) for the original, "2"
+              and up for a duplicate
+    part      the part's name for the title ("Duplicate 2"), "" for the
+              original
+    follows   for a duplicate with no reviewers of its own: the names of its
+              original's, which it follows until it has its own
     selected  the ids (as strings) of the reviewers assigned to their part
     hasOwn    whether any are, which offers "Let any reviewer review"
 
@@ -22,15 +28,15 @@
 <dialog id="member-reviewers-modal-{{ task.pk }}" class="modal"
         aria-labelledby="member-reviewers-modal-title-{{ task.pk }}"
         data-member-reviewers-modal
-        x-data="{ member: '', name: '', selected: [], hasOwn: false, error: '' }"
-        @open-part-reviewers.window="Object.assign($data, $event.detail, { error: '' }); $el.showModal()">
+        x-data="{ member: '', name: '', selected: [], hasOwn: false, copy: '1', part: '', follows: '', error: '' }"
+        @open-part-reviewers.window="Object.assign($data, { copy: '1', part: '', follows: '' }, $event.detail, { error: '' }); $el.showModal()">
   <div class="modal-box">
     {# What assigning reviewers to a part does, behind the (i) beside the title. #}
     <div class="relative flex items-center gap-1.5">
       <h3 id="member-reviewers-modal-title-{{ task.pk }}" class="text-lg font-semibold text-brand-navy">
-        Reviewers for <span x-text="name"></span>'s part
+        Reviewers for <span x-text="name"></span>'s <span x-text="part || 'part'"></span>
       </h3>
-      {% infobox "About a part's reviewers" %}Pick which of the task's reviewers review this person's part. Only the reviewers you pick, and Leads, can review it then. With none picked, any of the task's reviewers can review it. Nobody reviews their own part, so its assignee is not offered. A review already given stays whoever gave it, and the reviewer who gave it can still withdraw it.{% endinfobox %}
+      {% infobox "About a part's reviewers" %}Pick which of the task's reviewers review this person's part. Only the reviewers you pick, and Leads, can review it then. With none picked, any of the task's reviewers can review it. A duplicate with none picked follows its original's reviewers. Nobody reviews their own part, so its assignee is not offered. A review already given stays whoever gave it, and the reviewer who gave it can still withdraw it.{% endinfobox %}
     </div>
     <form method="post"
           action="{% url 'tasks:member_reviewers' pk=task.pk %}"
@@ -42,6 +48,7 @@
           class="mt-4 flex flex-col gap-3">
       {% csrf_token %}
       <input type="hidden" name="member" :value="member">
+      <input type="hidden" name="copy" :value="copy">
       <fieldset class="flex flex-col gap-2">
         <legend class="text-sm font-medium text-brand-navy mb-1">The task's reviewers</legend>
         {% for r in choices %}
@@ -56,8 +63,11 @@
           </label>
         {% endfor %}
       </fieldset>
-      <p class="text-xs text-brand-text/60" x-show="!selected.length" x-cloak>
+      <p class="text-xs text-brand-text/60" x-show="!selected.length && !follows" x-cloak>
         None picked: any of the task's reviewers can review this part.
+      </p>
+      <p class="text-xs text-brand-text/60" x-show="!selected.length && follows" x-cloak>
+        None picked: it follows its original's reviewers (<span x-text="follows"></span>).
       </p>
       <p class="text-sm text-error" role="alert" x-show="error" x-text="error" x-cloak data-member-reviewers-error></p>
       <div class="flex flex-wrap gap-2 justify-end mt-2">
@@ -67,7 +77,7 @@
                 hx-vals='{"pane_mode": "1", "action": "clear"}'
                 hx-target="#task-status-block"
                 hx-swap="outerHTML"
-                data-member-reviewers-clear>Let any reviewer review</button>
+                data-member-reviewers-clear><span x-text="copy !== '1' ? 'Follow the original\'s' : 'Let any reviewer review'">Let any reviewer review</span></button>
         <button type="button" class="btn btn-ghost"
                 @click="$el.closest('dialog').close()">Cancel</button>
         <button type="submit" class="btn bg-brand-coral hover:bg-brand-coral/90 text-white border-0">Save reviewers</button>

@@ -99,6 +99,23 @@ class AuditAction(models.TextChoices):
         "task.part_reviewers_set",
         "Reviewers assigned to a task part",
     )
+    TASK_PART_DUPLICATED = "task.part_duplicated", "Task part duplicated"
+    TASK_PART_DUPLICATE_REMOVED = (
+        "task.part_duplicate_removed",
+        "Duplicate task part removed",
+    )
+    TASK_PART_DUPLICATE_REQUESTED = (
+        "task.part_duplicate_requested",
+        "Duplicate of a task part requested",
+    )
+    TASK_PART_DUPLICATE_REQUEST_CANCELLED = (
+        "task.part_duplicate_request_cancelled",
+        "Request to duplicate a task part withdrawn",
+    )
+    TASK_PART_DUPLICATE_DECLINED = (
+        "task.part_duplicate_declined",
+        "Request to duplicate a task part declined",
+    )
 
     # ---- Wiki ---------------------------------------------------------------
     WIKI_PAGE_CREATED = "wiki.page_created", "Wiki page created"

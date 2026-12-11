@@ -3069,10 +3069,10 @@ def test_the_matrix_hides_its_later_rows_and_keeps_them_open_across_a_swap(
         TaskLog.objects.create(task=task, assigned_to=m)
     client.force_login(user)
 
-    # People past the third are hidden by position (CSS nth-of-type over
+    # People past the third are hidden by position (CSS nth-child over
     # each person's own tbody), so the hidden ones follow a header sort; the
     # table opens them all when rowsExpanded is on.
-    hide_rule = ".completion-table:not(.rows-expanded) tbody:nth-of-type(n+4) { display: none; }"
+    hide_rule = ".completion-table:not(.rows-expanded) tbody.completion-group:nth-child(n+4 of .completion-group) ~ tbody { display: none; }"
     for name, url in _task_surfaces(project, task).items():
         html = client.get(url).content.decode()
         assert html.count("data-assignee-row=") == 5, f"{name} dropped a row"

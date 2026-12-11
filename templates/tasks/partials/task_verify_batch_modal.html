@@ -32,7 +32,7 @@
           {% if scope != "reviewed" or s.reviewed %}
             <li class="flex items-center gap-2">
               <span class="w-5 h-5 rounded-full bg-brand-navy/80 text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0" aria-hidden="true">{{ s.member.display_name|slice:":1"|upper }}</span>
-              <span>{{ s.member.display_name }}</span>
+              <span>{{ s.member.display_name }}{% if s.is_duplicate %} <span class="text-xs text-brand-text/60">({{ s.part_label }})</span>{% endif %}</span>
               {% if s.tracks_credit and s.own_type %}<span class="text-xs text-brand-text/60" data-verify-own-type>(as {{ s.contribution_type_label }})</span>{% endif %}
             </li>
           {% endif %}

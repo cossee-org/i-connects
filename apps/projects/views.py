@@ -223,7 +223,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         )
         from django.utils import timezone
         from apps.core.enums import TaskStatus, MemberPrivileges
-        from apps.tasks.models import Task, TaskLog, TaskQuerySet
+        from apps.tasks.models import Task, TaskLog, TaskQuerySet, own_part_status
         from apps.notifications.models import Notification
 
         # --- "Active tasks and requests" controls --------------------------
@@ -267,14 +267,9 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         # --- Task querysets ------------------------------------------------
         user_member_qs = ProjectMember.objects.filter(users=user)
 
-        latest_log_status = Subquery(
-            TaskLog.objects.filter(
-                task=OuterRef("pk"),
-                assigned_to__in=user_member_qs,
-            )
-            .order_by("-created_at")
-            .values("status")[:1]
-        )
+        # The user's own parts on each task: NOT_COMPLETED while any of
+        # them (the original or a duplicate) is not done.
+        latest_log_status = own_part_status(user_member_qs)
 
         assigned_tasks = (
             Task.objects.filter(

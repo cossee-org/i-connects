@@ -1,0 +1,16 @@
+{% comment %}
+  A person's count at one stage, on their summary row in the Completion table
+  (task_part_group.html): a round box filled as far as their parts are along
+  — full, with a tick, once every one is — and "2 of 5 parts done". ``count``
+  of ``total``; ``kind`` is done, review or verify, for the colour; ``word``
+  ends the line. ``dash`` shows a dash instead, for a stage no part has
+  reached.
+{% endcomment %}
+<div class="completion-mark">
+  <span class="completion-tally completion-tally-{{ kind }}{% if count == total %} is-all{% elif count %} is-some{% endif %}" style="--p: {% widthratio count total 100 %}" aria-hidden="true"></span>
+  {% if dash %}
+    <span class="completion-mark-note text-brand-text/60" aria-hidden="true">&mdash;</span>
+  {% else %}
+    <span class="completion-mark-note completion-tally-note {% if count %}text-brand-text/80{% else %}text-brand-text/60{% endif %}">{{ count }} of {{ total }}<span class="completion-by">{{ word }}</span></span>
+  {% endif %}
+</div>

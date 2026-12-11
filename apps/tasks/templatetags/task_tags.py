@@ -144,13 +144,17 @@ def due_hint(task, member=None):
     own_start = own_deadline = None
     if member and getattr(member, "pk", None):
         own_start = task.personal_start_dates().get(member.pk)
-        own_deadline = task.personal_deadlines().get(member.pk)
+        # What they are due on next: the earliest deadline among their parts
+        # not done (a duplicate can have its own), when it is not the task's.
+        next_deadline, next_zone, _copy_no, source = task.next_deadline_for(member)
+        if source != "task":
+            own_deadline = next_deadline
     parts = []
     if own_start is not None:
         start_zone = task.start_zone_for(member)
         parts.append(f"Your start {own_start.astimezone(start_zone):%b %-d}")
     if own_deadline is not None:
-        zone = task.deadline_zone_for(member)
+        zone = get_zone(next_zone)
         date = f"{own_deadline.astimezone(zone):%b %-d}"
         if own_deadline < timezone.now():
             parts.append(f"Your deadline passed {date}")
@@ -221,7 +225,7 @@ def sample_task_state(state, percent=0):
     from apps.tasks.models import TaskProgress
 
     return TaskProgress(
-        state=state, percent=int(percent), assignees=0, done=0, reviewed=0, verified=0,
+        state=state, percent=int(percent), assignees=0, parts=0, done=0, reviewed=0, verified=0,
         counts_review=False,
     )
 

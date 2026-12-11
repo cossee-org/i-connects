@@ -5,6 +5,9 @@
     {% elif activity.event == 'MEMBER_ADDED' %}bg-brand-coral
     {% elif activity.event == 'MEMBER_DONE' %}bg-blue-600
     {% elif activity.event == 'MEMBER_UNDONE' %}bg-warning
+    {% elif activity.event == 'PART_DUPLICATED' %}bg-success
+    {% elif activity.event == 'PART_DUPLICATE_REMOVED' or activity.event == 'DUPLICATE_DECLINED' %}bg-error
+    {% elif activity.event == 'DUPLICATE_REQUESTED' %}bg-warning
     {% endif %}"></div>
 
   <div class="flex-1 brand-card p-3 text-sm text-brand-text">
@@ -31,6 +34,21 @@
         {% if activity.member %}{{ activity.member.display_name }}{% else %}A member{% endif %}
       </span>
       undid their completion
+    {% elif activity.event == 'PART_DUPLICATED' %}
+      <span class="font-medium text-brand-navy">{% if activity.actor %}{{ activity.actor.display_name }}{% else %}A Lead{% endif %}</span>
+      duplicated
+      <span class="font-medium text-brand-navy">{% if activity.member %}{{ activity.member.display_name }}{% else %}a member{% endif %}</span>'s part{% if activity.detail %} ({{ activity.detail }}){% endif %}
+    {% elif activity.event == 'PART_DUPLICATE_REMOVED' %}
+      <span class="font-medium text-brand-navy">{% if activity.actor %}{{ activity.actor.display_name }}{% else %}A Lead{% endif %}</span>
+      removed
+      <span class="font-medium text-brand-navy">{% if activity.member %}{{ activity.member.display_name }}{% else %}a member{% endif %}</span>'s {% if activity.detail %}{{ activity.detail }}{% else %}duplicate part{% endif %}
+    {% elif activity.event == 'DUPLICATE_REQUESTED' %}
+      <span class="font-medium text-brand-navy">{% if activity.member %}{{ activity.member.display_name }}{% else %}A member{% endif %}</span>
+      asked to duplicate their part{% if activity.detail %} ({{ activity.detail }}){% endif %}
+    {% elif activity.event == 'DUPLICATE_DECLINED' %}
+      <span class="font-medium text-brand-navy">{% if activity.actor %}{{ activity.actor.display_name }}{% else %}A Lead{% endif %}</span>
+      declined
+      <span class="font-medium text-brand-navy">{% if activity.member %}{{ activity.member.display_name }}{% else %}a member{% endif %}</span>'s request to duplicate their part
     {% endif %}
     <time class="text-xs text-brand-text/50 ml-2">{{ activity.created_at|date:"M j, Y H:i" }}</time>
   </div>

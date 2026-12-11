@@ -87,13 +87,19 @@ def _parts_reviewed_by(task, user) -> list[str]:
     """The names of the assignees whose parts ``user`` reviews on ``task``:
     those a Lead assigned no reviewer to, and those assigned to one of the
     reviewer memberships ``user`` stands behind."""
+    from .models import resolve_part_reviewers
+
     own_member_ids = set(task.reviewers.filter(users=user).values_list("pk", flat=True))
-    assigned = task.part_reviewers_by_member()
-    return [
-        member.name or member.display_name
-        for member in task.assigned_members.order_by("id")
-        if not assigned.get(member.pk) or assigned[member.pk] & own_member_ids
-    ]
+    by_part = task.part_reviewers_by_part()
+    names = []
+    # A person is listed once, when any of their parts -- the original or a
+    # duplicate, which may have reviewers of its own -- is open to ``user``.
+    for member, copy_no, _log in task.parts():
+        assigned = resolve_part_reviewers(by_part, member.pk, copy_no)[0]
+        name = member.name or member.display_name
+        if (not assigned or assigned & own_member_ids) and name not in names:
+            names.append(name)
+    return names
 
 
 @shared_task(name="tasks.send_review_assigned_email")

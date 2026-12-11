@@ -361,6 +361,72 @@ section and use **Assign reviewers** (**Change reviewers** once set) beside
   last chosen reviewer goes is open to every reviewer again.
 - A review already given stays, and whoever gave it can still withdraw it.
 
+### 23. Duplicate parts: more than one contribution for one task
+Not everyone does a task's work once. Someone who ran a second round of
+data collection, or wrote a second draft, can now be credited for each
+time: their part is **duplicated**, and each duplicate is a part of its own.
+It is marked done, reviewed (where the task asks for review) and verified
+on its own, and each verified duplicate is one more contribution in the
+ledger.
+
+- **Duplicate part** (a Lead): expand the person's row in the Completion
+  section and click **Duplicate part** under Duplicates. Choose how many (1
+  to 5 at a time), the contribution type the duplicates are credited under
+  (the task's, or any CRediT role), optionally a due date for them, and an
+  optional note to the assignee. The person still shows once in the table, under their name, with
+  "N parts" beside it.
+- **One row per person.** Someone with duplicates is a single row that sums
+  their parts: "2 of 5 parts done", "1 of 5 verified", each with a round box
+  filled as far as they are along. **Expand** lists the parts under them,
+  Original, Duplicate 2, Duplicate 3, …, each with its own ticks and its
+  own Expand for its details, so each is still marked, reviewed and
+  verified on its own. The summary row shows when the person is next due
+  (the earliest due date among their parts not done, when it isn't the
+  task's), Overdue if any part is late, and Remind.
+- **Request to duplicate** (the assignee): the link in their own row's
+  details, beside Duplicates. They say how many, why (required) and, if they like,
+  the type they suggest. Leads are notified and see the request above the
+  table; **Review request** opens it to **Approve** (as asked, or with fewer
+  duplicates or another type) or **Decline**, with an optional note to the
+  assignee. One request at a time per person; they can withdraw it.
+- **A type for each part.** A duplicate is credited under the type it was
+  made with, or the task's; each part's type can be changed afterwards with
+  **Change type** in its details, moving that part's credit alone.
+- **Removing a duplicate** (a Lead): **Remove duplicate** in its details,
+  while it is not verified (withdraw the verification first). Comments left
+  on it move to the person's original part; its number is never reused.
+- **Dates and reviewers for each part.** A duplicate follows its
+  original's start date, due date and assigned reviewers until a Lead gives
+  it its own: its details say "Same as original: …", with **Set custom due
+  date** / **Assign reviewers** to change that duplicate alone. Removing a
+  duplicate's own date or reviewers puts it back on the original's, and
+  changing the original's moves every duplicate still following it.
+  Overdue, the "Your deadline" hint, the Tasks page's deadline and sort,
+  deadline reminders and **Extend due date** for everyone not done all go
+  part by part. Reminders themselves still go to the person.
+- **Attachments on a duplicate** are added when it's marked done, and can
+  be changed afterwards from its row (**Add attachment** / **View
+  attachment** → **Edit**) until it is reviewed or verified, as on the
+  original.
+- Only on projects tracking CRediT, and only while the task is open.
+
+**The record.** Every duplication is kept as a `PartDuplicate` row (who
+asked, why, who decided, which parts it made and any later removed; also
+in Django admin, read-only), in the audit log
+(`task.part_duplicate_requested`, `task.part_duplicated`,
+`task.part_duplicate_declined`, `task.part_duplicate_request_cancelled`,
+`task.part_duplicate_removed`) and in the task's activity feed. In the
+ledger, a duplicate's credit says "Duplicate N" under Notes, and the List
+CSV has a new `part` column: 1 for the original, 2 and up for a duplicate,
+empty on a reviewer's credit.
+
+Reviewers still earn one Validation per task, however many parts they
+reviewed. Under the hood a part is a `(member, TaskLog.copy_no)` pair;
+`ContributionRecord` and `AssigneeContributionType` carry the same
+`copy_no`, and every place that read "a member's current part" now reads
+each of their parts (progress, overdue, To do / To review / To verify / To
+close, the dashboard, batch verify, reminders).
+
 ---
 
 ## Golden-path test checklist
@@ -450,6 +516,23 @@ section and use **Assign reviewers** (**Change reviewers** once set) beside
      and clicking it says who reviews it; the other part reviews as usual.
      Their **To review** tab no longer lists that part.
    - Sign in as the chosen reviewer: the part reviews as before.
+11. **Duplicate parts**
+   - As a lead on a CRediT project, expand an assignee's row and click
+     **Duplicate part**: 2 duplicates, type Formal analysis, a note. The
+     person is still one row, now "3 parts" and "0 of 3 parts done";
+     **Expand** lists Original, Duplicate 2 and Duplicate 3, the two
+     duplicates showing Formal analysis.
+   - Give the Original a custom due date: Duplicate 2 and 3 say "Same as
+     original". Give Duplicate 3 its own earlier one: only it changes, and
+     the person's row reads "Next due" that date.
+   - Tick Done on Duplicate 2 for them, then Verified: Contribution Tracking
+     shows one more Formal analysis for that person, marked "Duplicate 2",
+     and the List CSV's `part` column reads 2 on that row.
+   - Try **Remove duplicate** on Duplicate 2: refused while verified.
+     Remove Duplicate 3 instead: the row goes, and the task's activity says so.
+   - Sign in as another assignee: expand their row, **Request to duplicate**, with a
+     reason. Back as the lead, the request shows above the table; **Review
+     request** → **Approve**: their Duplicate 2 row appears.
 
 
 ---

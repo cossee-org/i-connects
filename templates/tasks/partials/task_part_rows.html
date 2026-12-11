@@ -1,0 +1,300 @@
+{% comment %}
+  One part's rows in the Completion table (task_status_block.html): the
+  part's own row — its name, Done / Reviewed / Verified ticks and Expand —
+  the line under it, and its details. ``s`` is the part's state
+  (views._task_status_context).
+
+  ``nested`` is set for a part listed under its person's summary row, when
+  the person has duplicates (task_part_group.html): the name cell then says
+  which part it is (Original, Duplicate 2, …), and Remind sits on the
+  summary row instead. Each part has its own dates, reviewers and type; a
+  duplicate follows its original's dates and reviewers until a Lead gives
+  it its own, and its details say so ("Same as original").
+{% endcomment %}
+{% load task_tags %}
+            {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers or s.shows_attachments_link or s.review_view or s.verify_view or s.review_add or s.verify_add or s.remindable and not s.is_duplicate and not nested %}{% firstof "1" as has_sub %}{% else %}{% firstof "" as has_sub %}{% endif %}
+            {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs or show_review and s.part_reviewers %}{% firstof "1" as has_under %}{% else %}{% firstof "" as has_under %}{% endif %}
+            <tr data-assignee-row="{{ s.key }}"{% if has_sub %} class="completion-has-sub"{% endif %}>
+              {# Spans the line beneath too, so what is under the name sits right under it however tall the ticks beside it are. #}
+              <td class="cc-name"{% if has_sub %} rowspan="2"{% endif %}>
+                {% if nested %}
+                  {# Under the person's summary row: which of their parts this is. #}
+                  <div class="completion-part-name flex items-center gap-2 min-w-0">
+                    <span class="w-6 inline-flex justify-center shrink-0" aria-hidden="true"><span class="completion-part-dot"></span></span>
+                    {% if s.is_duplicate %}<span class="text-sm font-medium text-brand-navy" data-part-label>{{ s.part_label }}</span>{% else %}<span class="text-sm font-medium text-brand-navy" data-part-original>Original</span>{% endif %}
+                  </div>
+                {% else %}
+                  {# The name wraps beside the avatar, never below it. #}
+                  <div class="flex items-start gap-2 min-w-0">
+                    <span class="w-6 h-6 rounded-full bg-brand-navy/80 text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0" aria-hidden="true">{{ s.member.display_name|slice:":1"|upper }}</span>
+                    {# The name opens the person's public profile. #}
+                    <div class="min-w-0 pt-0.5 leading-snug">
+                      <p class="break-words">{% if s.profile_url %}<a href="{{ s.profile_url }}" class="text-sm font-medium text-brand-navy hover:text-brand-coral break-words" data-assignee-name>{{ s.member.display_name }}</a>{% else %}<span class="text-sm font-medium text-brand-navy break-words" data-assignee-name>{{ s.member.display_name }}</span>{% endif %}{% if s.is_viewer %}&nbsp;<span class="text-xs font-normal text-brand-text/60">(you)</span>{% endif %}</p>
+                      {% if s.pending_duplicate %}<span class="mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 bg-warning/10 text-brand-navy text-[10px] font-semibold leading-none" data-duplicate-pending>Duplicate requested</span>{% endif %}
+                    </div>
+                  </div>
+                {% endif %}
+                {% if has_under %}
+                  {# One line, the parts joined by a middle dot; it wraps between parts when narrow. #}
+                  <div class="completion-under text-brand-text/70">
+                    {% if s.start_differs %}<span class="whitespace-nowrap" data-member-start-line>Starts {{ s.start_date|in_zone:s.start_tz|date:"M j" }}</span>{% endif %}
+                    {% if s.deadline_differs %}
+                      {% if s.start_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
+                      <span class="whitespace-nowrap" data-member-dates><span class="{% if s.overdue %}text-error font-medium{% endif %}">Due {{ s.deadline|in_zone:s.deadline_tz|date:"M j" }}</span>{% if s.overdue %} <span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none align-middle" data-member-overdue>Overdue</span>{% endif %}</span>
+                    {% endif %}
+                    {% if s.tracks_credit and s.type_differs %}
+                      {% if s.start_differs or s.deadline_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
+                      <span class="break-words" data-member-type-line>{{ s.contribution_type_label }}</span>
+                    {% endif %}
+                    {% if show_review and s.part_reviewers %}
+                      {% if s.start_differs or s.deadline_differs or s.tracks_credit and s.type_differs %}<span aria-hidden="true">&middot;</span>{% endif %}
+                      <span class="break-words" data-part-reviewers-line>Reviewer{{ s.part_reviewers|length|pluralize }}: {% for r in s.part_reviewers %}{{ r.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
+                    {% endif %}
+                  </div>
+                {% endif %}
+              </td>
+              <td class="cc-stage cc-done" data-label="Done" data-done-cell data-mark="{% if s.done %}yes{% else %}no{% endif %}">
+                <div class="completion-mark">
+                  {% include "tasks/partials/task_done_tick.html" with s=s task=task %}
+                  {% if s.done %}
+                    {% firstof s.member.display_name as self_name %}
+                    <span class="completion-mark-note text-brand-text/80" data-done-line>{% if s.done_at %}{{ s.done_at|date:"M j" }}{% endif %}<span class="completion-by{% if not s.done_at %} completion-by-first{% endif %}" title="by {% if s.done_by_self %}{{ self_name }}{% elif s.done_by %}{{ s.done_by.display_name }}{% else %}a former member{% endif %}">by {% if s.done_by_self %}{{ self_name }}{% elif s.done_by %}{{ s.done_by.display_name }}{% else %}a former member{% endif %}</span></span>
+                  {% else %}
+                    <span class="completion-mark-note text-brand-text/60"><span class="cs-short">Not yet</span><span class="cs-long">Not done yet</span></span>
+                  {% endif %}
+                </div>
+              </td>
+              {% if show_review %}
+                <td class="cc-stage cc-review" data-label="Reviewed" data-review-cell data-mark="{% if s.reviewed %}yes{% elif s.done %}pending{% else %}none{% endif %}">
+                  <div class="completion-mark">
+                    {% include "tasks/partials/task_review_tick.html" with s=s task=task %}
+                    {% if s.reviewed %}
+                      <span class="completion-mark-note text-brand-text/80" data-review-line>{% if s.reviewed_at %}{{ s.reviewed_at|date:"M j" }}{% endif %}<span class="completion-by{% if not s.reviewed_at %} completion-by-first{% endif %}" title="by {% if s.reviewed_by %}{{ s.reviewed_by.display_name }}{% else %}a former member{% endif %}">by {% if s.reviewed_by %}{{ s.reviewed_by.display_name }}{% else %}a former member{% endif %}</span></span>
+                    {% elif s.review_closed %}
+                      <span class="completion-mark-note text-brand-text/60">Not reviewed</span>
+                    {% elif s.done %}
+                      <span class="completion-mark-note text-brand-text/60"><span class="cs-short">Awaiting</span><span class="cs-long">Awaiting review</span></span>
+                    {% else %}
+                      <span class="completion-mark-note text-brand-text/60" aria-hidden="true">&mdash;</span>
+                    {% endif %}
+                  </div>
+                </td>
+              {% endif %}
+              <td class="cc-stage cc-verify" data-label="Verified" data-verify-cell data-mark="{% if s.verified %}yes{% elif s.done %}pending{% else %}none{% endif %}">
+                <div class="completion-mark">
+                  {% include "tasks/partials/task_verify_tick.html" with s=s task=task %}
+                  {% if s.verified %}
+                    <span class="completion-mark-note text-brand-text/80" data-verify-line>{% if s.verified_at %}{{ s.verified_at|date:"M j" }}{% endif %}<span class="completion-by{% if not s.verified_at %} completion-by-first{% endif %}" title="by {% if s.verified_by %}{{ s.verified_by.display_name }}{% else %}a former member{% endif %}">by {% if s.verified_by %}{{ s.verified_by.display_name }}{% else %}a former member{% endif %}</span></span>
+                  {% elif s.done %}
+                    <span class="completion-mark-note text-brand-text/60"><span class="cs-short">Awaiting</span><span class="cs-long">Awaiting verification</span></span>
+                  {% else %}
+                    <span class="completion-mark-note text-brand-text/60" aria-hidden="true">&mdash;</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td class="cc-toggle px-1 text-right">
+                <button type="button" style="margin-top: -2px"
+                        class="inline-flex items-center gap-0.5 h-7 px-1.5 rounded-md text-xs font-medium text-brand-text/70 hover:text-brand-navy hover:bg-brand-navy/10 transition-colors whitespace-nowrap"
+                        @click="toggleDetails('{{ s.key }}')"
+                        :aria-expanded="openDetails['{{ s.key }}'] ? 'true' : 'false'"
+                        aria-expanded="false"
+                        aria-controls="completion-details-{{ task.pk }}-{{ s.key }}"
+                        data-details-toggle="{{ s.key }}">
+                  <span class="completion-toggle-word" x-text="openDetails['{{ s.key }}'] ? 'Collapse' : 'Expand'">Expand</span><span class="sr-only"> details for {{ s.member.display_name }}{% if s.is_duplicate %}'s {{ s.part_label }}{% elif nested %}'s original part{% endif %}</span>
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 transition-transform" aria-hidden="true"
+                       :class="{ 'rotate-180': openDetails['{{ s.key }}'] }">
+                    <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
+                  </svg>
+                </button>
+              </td>
+            </tr>
+            {% comment %}
+              The line under the ticks, as a row of its own so whatever sits
+              in it lines up across the columns, however tall the row above
+              grew (a "date · by" that wraps): View attachments under Done,
+              and under Reviewed and Verified, once ticked, Add comment (for
+              whoever may comment) or View comment (once there is one, for
+              those who may read it). The name cell spans it, with the custom
+              values right under the name: Starts, Due, the custom type and
+              reviewers, joined by middle dots.
+            {% endcomment %}
+            {% if has_sub %}
+              <tr class="completion-sub" data-assignee-sub="{{ s.key }}">
+                <td class="cc-sub cc-done-sub">
+                  {% if s.shows_attachments_link %}
+                    <div class="completion-sub-done">{% include "tasks/partials/task_attachments_line.html" with s=s %}</div>
+                  {% endif %}
+                  {% if s.remindable and not s.is_duplicate and not nested %}
+                    <div class="completion-sub-done">
+                      <button type="button"
+                              class="font-medium text-left text-brand-navy no-underline hover:text-brand-coral"
+                              @click="$dispatch('open-remind', { audience: 'assignees', scope: 'individual', member: '{{ s.member.pk }}' })"
+                              aria-haspopup="dialog"
+                              data-remind-member="{{ s.member.pk }}">Remind<span class="sr-only"> {{ s.member.display_name }}</span></button>
+                    </div>
+                  {% endif %}
+                </td>
+                {% if show_review %}
+                  <td class="cc-sub cc-review-sub">
+                    {% if s.review_view or s.review_add %}
+                      <div class="completion-sub-done">{% include "tasks/partials/task_comments_link.html" with view=s.review_view|default:s.review_add kind="review" %}</div>
+                    {% endif %}
+                  </td>
+                {% endif %}
+                <td class="cc-sub cc-verify-sub">
+                  {% if s.verify_view or s.verify_add %}
+                    <div class="completion-sub-done">{% include "tasks/partials/task_comments_link.html" with view=s.verify_view|default:s.verify_add kind="verify" %}</div>
+                  {% endif %}
+                </td>
+                <td class="cc-empty"></td>
+              </tr>
+            {% endif %}
+            {% comment %}
+              No id on the row x-show hides: when HTMX swaps the block after a
+              tick it puts an id'd element's old style attribute back, then
+              settles to the new markup's, which has none — wiping Alpine's
+              display:none and opening every closed panel. The id the chevron
+              points at sits on the list inside instead.
+            {% endcomment %}
+            <tr class="completion-details"
+                x-show="openDetails['{{ s.key }}']" x-cloak
+                data-member-details="{{ s.key }}">
+              <td class="cc-details" colspan="{% if show_review %}5{% else %}4{% endif %}">
+                {% if s.verified and s.verified_blocked %}
+                  {# A verified part is frozen; say so above what can no longer change. #}
+                  <p class="mb-2 flex items-start gap-1.5 text-xs text-brand-text/75" data-verified-note>
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" class="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+                    </svg>
+                    <span>{{ s.verified_blocked }}</span>
+                  </p>
+                {% endif %}
+                <dl id="completion-details-{{ task.pk }}-{{ s.key }}">
+                  <dt class="text-brand-text/60 font-medium">Done</dt>
+                  <dd>
+                    {% if s.done %}
+                      <span>{% if s.done_at %}{{ s.done_at|date:"M j" }} &middot; {% endif %}by {% if s.done_by_self %}{{ s.member.display_name }}{% elif s.done_by %}{{ s.done_by.display_name }}{% else %}a former member{% endif %}</span>
+                      {% include "tasks/partials/task_attachments_line.html" with s=s details=True %}
+                    {% else %}
+                      <span class="text-brand-text/60">Not done yet</span>
+                    {% endif %}
+                  </dd>
+                  {% comment %}
+                    Reminders to finish the part: for Leads, and for the
+                    assignee on their own row (``reminders`` is None for
+                    everyone else). A Lead can send one from here too.
+                  {% endcomment %}
+                  {% if s.reminders and not s.is_duplicate or s.remindable and not s.is_duplicate %}
+                    <dt class="text-brand-text/60 font-medium">Reminders</dt>
+                    <dd data-member-reminders="{{ s.member.pk }}">
+                      {% if s.reminders %}{% include "tasks/partials/task_reminder_history.html" with summary=s.reminders inline=True %}{% endif %}
+                      {% if s.remindable %}
+                        <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                                @click="$dispatch('open-remind', { audience: 'assignees', scope: 'individual', member: '{{ s.member.pk }}' })"
+                                aria-haspopup="dialog"
+                                data-send-reminder="{{ s.member.pk }}">Send reminder<span class="sr-only"> to {{ s.member.display_name }}</span></button>
+                      {% endif %}
+                    </dd>
+                  {% endif %}
+                  {% comment %}
+                    Who reviews this part: the reviewers a Lead assigned to
+                    it, who alone may review it (Leads aside), or any of the
+                    task's reviewers when none were. A Lead assigns them
+                    from here (task_member_reviewers_modal.html).
+                  {% endcomment %}
+                  {% if needs_review %}
+                    <dt class="text-brand-text/60 font-medium">Reviewers</dt>
+                    <dd data-part-reviewers="{% if s.reviewers_source == 'own' %}assigned{% elif s.reviewers_source == 'original' %}original{% else %}any{% endif %}">
+                      {% if s.reviewers_source == "original" %}
+                        <span class="text-brand-text/60" data-follows-original>Same as original: {{ s.part_reviewer_names }}</span>
+                      {% else %}
+                        <span{% if not s.part_reviewers %} class="text-brand-text/60"{% endif %}>{% if s.part_reviewers %}{{ s.part_reviewer_names }}{% else %}Any reviewer{% endif %}</span>
+                      {% endif %}
+                      {% if s.can_set_part_reviewers %}
+                        <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                                @click="$dispatch('open-part-reviewers', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', selected: [{% if s.reviewers_source == 'own' %}{% for pk in s.part_reviewer_ids %}'{{ pk }}'{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}], hasOwn: {% if s.reviewers_source == 'own' %}true{% else %}false{% endif %}, copy: '{{ s.copy_no }}', part: '{{ s.part_label|escapejs }}', follows: '{% if s.reviewers_source == 'original' %}{{ s.part_reviewer_names|escapejs }}{% endif %}' })"
+                                aria-haspopup="dialog"
+                                data-set-part-reviewers="{{ s.member.pk }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}>{% if s.reviewers_source == 'own' %}Change reviewers{% else %}Assign reviewers{% endif %}<span class="sr-only"> for {{ s.member.display_name }}'s {% if s.is_duplicate %}{{ s.part_label }}{% else %}part{% endif %}</span></button>
+                      {% endif %}
+                    </dd>
+                  {% endif %}
+                  {% if show_review %}
+                    <dt class="text-brand-text/60 font-medium">Reviewed</dt>
+                    <dd>
+                      {% if s.reviewed %}
+                        <span>{% if s.reviewed_at %}{{ s.reviewed_at|date:"M j" }} &middot; {% endif %}by {% if s.reviewed_by %}{{ s.reviewed_by.display_name }}{% else %}a former member{% endif %}</span>
+                        {% if s.review_view or s.review_add %}{% include "tasks/partials/task_comments_link.html" with view=s.review_view|default:s.review_add kind="review" details=True %}{% endif %}
+                      {% elif s.review_closed %}
+                        <span class="text-brand-text/60">Not reviewed</span>
+                      {% elif s.done %}
+                        <span class="text-brand-text/60">Awaiting review</span>
+                      {% else %}
+                        <span class="text-brand-text/60">&mdash;</span>
+                      {% endif %}
+                    </dd>
+                  {% endif %}
+                  <dt class="text-brand-text/60 font-medium">Verified</dt>
+                  <dd>
+                    {% if s.verified %}
+                      <span>{% if s.verified_at %}{{ s.verified_at|date:"M j" }} &middot; {% endif %}by {% if s.verified_by %}{{ s.verified_by.display_name }}{% else %}a former member{% endif %}</span>
+                      {% if s.verify_view or s.verify_add %}{% include "tasks/partials/task_comments_link.html" with view=s.verify_view|default:s.verify_add kind="verify" details=True %}{% endif %}
+                    {% elif s.done %}
+                      <span class="text-brand-text/60">Awaiting verification</span>
+                    {% else %}
+                      <span class="text-brand-text/60">&mdash;</span>
+                    {% endif %}
+                  </dd>
+                  <dt class="text-brand-text/60 font-medium">Custom start date</dt>
+                  <dd data-member-start="{% if s.own_start %}own{% elif s.start_source == 'original' %}original{% elif s.start_date %}task{% else %}none{% endif %}">
+                    {% if s.own_start %}
+                      <span data-own-start>{{ s.own_start|in_zone:s.start_tz|date:"M j, Y g:i A T" }} &middot; <span data-member-timezone="start">{{ s.start_zone_label }}</span>{% if s.start_reason %} &middot; <span data-date-reason="start">{{ s.start_reason }}</span>{% endif %}</span>
+                    {% elif s.start_source == "original" %}
+                      {# A duplicate following its original's own start date. #}
+                      <span class="text-brand-text/60" data-follows-original>Same as original: {{ s.start_date|in_zone:s.start_tz|date:"M j, Y g:i A T" }}</span>
+                    {% endif %}
+                    {% if not s.own_start and s.start_source != "original" and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
+                    {% if s.can_set_dates %}
+                      <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                              @click="$dispatch('open-start-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_start_input }}', reason: '{{ s.start_reason|escapejs }}', hasOwn: {% if s.own_start %}true{% else %}false{% endif %}, timezone: {% if s.own_start_timezone is None %}null{% else %}'{{ s.own_start_timezone|escapejs }}'{% endif %}, copy: '{{ s.copy_no }}', part: '{{ s.part_label|escapejs }}'{% if s.is_duplicate %}, followValue: {% if s.follow_start_ms is None %}null{% else %}{{ s.follow_start_ms }}{% endif %}{% endif %} })"
+                              aria-haspopup="dialog"
+                              data-set-start-date="{{ s.member.pk }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}>{% if s.own_start %}Change start date{% else %}Set custom start date{% endif %}<span class="sr-only"> for {{ s.member.display_name }}{% if s.is_duplicate %}'s {{ s.part_label }}{% endif %}</span></button>
+                    {% endif %}
+                  </dd>
+                  <dt class="text-brand-text/60 font-medium">Custom due date</dt>
+                  <dd data-member-deadline="{% if s.own_deadline %}own{% elif s.deadline_source == 'original' %}original{% elif s.deadline %}task{% else %}none{% endif %}">
+                    {% if s.own_deadline %}
+                      <span class="flex flex-wrap items-center gap-x-1.5" data-own-deadline>
+                        <span class="{% if s.overdue %}text-error font-medium{% endif %}">{{ s.own_deadline|in_zone:s.deadline_tz|date:"M j, Y g:i A T" }} &middot; <span data-member-timezone="deadline">{{ s.deadline_zone_label }}</span>{% if s.deadline_reason %} &middot; <span data-date-reason="deadline">{{ s.deadline_reason }}</span>{% endif %}</span>
+                        {% if s.overdue %}<span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none">Overdue</span>{% endif %}
+                      </span>
+                    {% elif s.deadline_source == "original" %}
+                      {# A duplicate following its original's own due date. #}
+                      <span class="flex flex-wrap items-center gap-x-1.5" data-follows-original>
+                        <span class="{% if s.overdue %}text-error font-medium{% else %}text-brand-text/60{% endif %}">Same as original: {{ s.deadline|in_zone:s.deadline_tz|date:"M j, Y g:i A T" }}</span>
+                        {% if s.overdue %}<span class="inline-flex items-center rounded px-1 py-0.5 bg-error/10 text-error text-[10px] font-semibold leading-none">Overdue</span>{% endif %}
+                      </span>
+                    {% endif %}
+                    {% if not s.own_deadline and s.deadline_source != "original" and not s.can_set_dates %}<span class="text-brand-text/60" data-no-own-date>&mdash;</span>{% endif %}
+                    {% if s.can_set_dates %}
+                      <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                              @click="$dispatch('open-due-date', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{{ s.own_deadline_input }}', reason: '{{ s.deadline_reason|escapejs }}', hasOwn: {% if s.own_deadline %}true{% else %}false{% endif %}, timezone: {% if s.own_deadline_timezone is None %}null{% else %}'{{ s.own_deadline_timezone|escapejs }}'{% endif %}, copy: '{{ s.copy_no }}', part: '{{ s.part_label|escapejs }}'{% if s.is_duplicate %}, followValue: {% if s.follow_deadline_ms is None %}null{% else %}{{ s.follow_deadline_ms }}{% endif %}{% endif %} })"
+                              aria-haspopup="dialog"
+                              data-set-dates="{{ s.member.pk }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}>{% if s.own_deadline %}Change due date{% else %}Set custom due date{% endif %}<span class="sr-only"> for {{ s.member.display_name }}{% if s.is_duplicate %}'s {{ s.part_label }}{% endif %}</span></button>
+                    {% endif %}
+                  </dd>
+                  {% if s.tracks_credit %}
+                    <dt class="text-brand-text/60 font-medium">Custom task type</dt>
+                    <dd data-member-type="{% if s.own_type %}own{% else %}task{% endif %}" data-member-type-value="{{ s.contribution_type }}">
+                      {% if s.own_type %}<span>{{ s.contribution_type_label }}</span>{% elif not s.can_set_type %}<span class="text-brand-text/60">&mdash;</span>{% endif %}
+                      {% if s.can_set_type %}
+                        <button type="button" class="text-xs font-medium text-brand-navy hover:text-brand-coral"
+                                @click="$dispatch('open-member-type', { member: '{{ s.member.pk }}', name: '{{ s.member.display_name|escapejs }}', value: '{% if s.own_type %}{{ s.own_type.contribution_type }}{% endif %}', hasOwn: {% if s.own_type %}true{% else %}false{% endif %}, copy: '{{ s.copy_no }}', part: '{{ s.part_label|escapejs }}' })"
+                                aria-haspopup="dialog"
+                                data-set-type="{{ s.member.pk }}"{% if s.is_duplicate %} data-copy="{{ s.copy_no }}"{% endif %}>{% if s.own_type %}Change type{% else %}Set custom task type{% endif %}<span class="sr-only"> for {{ s.member.display_name }}</span></button>
+                      {% endif %}
+                    </dd>
+                  {% endif %}
+                  {% include "tasks/partials/task_part_duplicates.html" with s=s %}
+                </dl>
+              </td>
+            </tr>

@@ -43,6 +43,29 @@ def drop_deadlines_of_unassigned(sender, instance, action, reverse, pk_set, **kw
                 model.objects.filter(task=instance).delete()
 
 
+@receiver(m2m_changed, sender=Task.assigned_members.through)
+def cancel_duplicate_requests_of_unassigned(
+    sender, instance, action, reverse, pk_set, **kwargs
+):
+    """A member taken off the task has no part left to duplicate: their
+    pending request to duplicate it is cancelled. The record of duplicates
+    already made stays (``PartDuplicate``)."""
+    from apps.tasks.models import PartDuplicate, PartDuplicateStatus
+    from django.utils import timezone
+
+    pending = PartDuplicate.objects.filter(status=PartDuplicateStatus.PENDING)
+    if action == "post_remove" and pk_set:
+        if reverse:
+            pending = pending.filter(member=instance, task_id__in=pk_set)
+        else:
+            pending = pending.filter(task=instance, member_id__in=pk_set)
+    elif action == "post_clear":
+        pending = pending.filter(member=instance) if reverse else pending.filter(task=instance)
+    else:
+        return
+    pending.update(status=PartDuplicateStatus.CANCELLED, decided_at=timezone.now())
+
+
 @receiver(m2m_changed, sender=Task.reviewers.through)
 def drop_part_reviews_of_removed_reviewers(
     sender, instance, action, reverse, pk_set, **kwargs
