@@ -177,6 +177,8 @@
                       {% include "tasks/partials/task_attachments_line.html" with s=s details=True %}
                     {% else %}
                       <span class="text-brand-text/60">Not done yet</span>
+                      {# The viewer's own part takes attachments before it is done. #}
+                      {% if s.shows_attachments_link %}{% include "tasks/partials/task_attachments_line.html" with s=s details=True %}{% endif %}
                     {% endif %}
                   </dd>
                   {% comment %}

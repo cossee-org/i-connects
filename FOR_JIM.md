@@ -404,10 +404,10 @@ ledger.
   Overdue, the "Your deadline" hint, the Tasks page's deadline and sort,
   deadline reminders and **Extend due date** for everyone not done all go
   part by part. Reminders themselves still go to the person.
-- **Attachments on a duplicate** are added when it's marked done, and can
-  be changed afterwards from its row (**Add attachment** / **View
-  attachment** → **Edit**) until it is reviewed or verified, as on the
-  original.
+- **Attachments on a duplicate** can be added from its row (**Add
+  attachment** / **View attachment** → **Edit**) before or after it's
+  marked done, and when marking it done, until it is reviewed or verified,
+  as on the original.
 - Only on projects tracking CRediT, and only while the task is open.
 
 **The record.** Every duplication is kept as a `PartDuplicate` row (who

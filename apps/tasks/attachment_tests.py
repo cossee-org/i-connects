@@ -279,12 +279,87 @@ def test_saving_the_same_evidence_writes_nothing(client, setup):
 
 
 @pytest.mark.django_db
-def test_evidence_needs_a_part_marked_done(client, setup):
+def test_attachments_can_be_saved_before_the_part_is_done(client, setup):
+    """Saving attachments does not mark the part done; marking it done later
+    keeps them, and the dialog it goes through can still change them."""
     s = setup
     client.force_login(s["users"]["bob"])
-    response = _set(client, s["task"], **_form([URL]))
-    assert response.status_code == 400
-    assert _evidence(s["task"], s["bob"]) == ([], "")
+    assert _set(client, s["task"], **_form([URL], NOTE)).status_code == 200
+    log = _log(s["task"], s["bob"])
+    assert log.status == TaskStatus.NOT_COMPLETED
+    assert _evidence(s["task"], s["bob"]) == ([URL], NOTE)
+    assert AuditLog.objects.filter(action=AuditAction.TASK_ATTACHMENTS_SET).count() == 1
+    # They can be changed again before the mark, too.
+    assert _set(client, s["task"], **_form(LINKS, NOTE)).status_code == 200
+    assert _evidence(s["task"], s["bob"]) == (LINKS, NOTE)
+    assert _log(s["task"], s["bob"]).status == TaskStatus.NOT_COMPLETED
+    # Marking done with what the dialog shows (changed here) keeps it.
+    assert _complete(client, s["task"], **_form([URL2], NOTE2)).status_code == 200
+    log = _log(s["task"], s["bob"])
+    assert log.status == TaskStatus.COMPLETED
+    assert _evidence(s["task"], s["bob"]) == ([URL2], NOTE2)
+
+
+@pytest.mark.django_db
+def test_attachments_before_done_seed_the_part_entry(client, setup):
+    """An assignee with no entry yet gets one, not done, when they save
+    attachments; nothing else about the part changes."""
+    s = setup
+    TaskLog.objects.filter(task=s["task"], assigned_to=s["bob"]).delete()
+    client.force_login(s["users"]["bob"])
+    assert _set(client, s["task"], **_form([URL])).status_code == 200
+    log = _log(s["task"], s["bob"])
+    assert log.status == TaskStatus.NOT_COMPLETED and log.copy_no == 1
+    assert log.completed_at is None and log.completed_by is None
+    assert _evidence(s["task"], s["bob"]) == ([URL], "")
+
+
+@pytest.mark.django_db
+def test_attachments_before_done_show_only_to_the_assignee(client, setup):
+    """Before the mark, the assignee sees what they attached and can change
+    it from their row; reviewers and Leads see nothing until it is done."""
+    s = setup
+    client.force_login(s["users"]["bob"])
+    # Nothing yet: Add attachment, which saves without marking done.
+    row = _row_for(_pane(client, s), s["bob"])
+    add = row[row.rindex("<button", 0, row.index("data-add-attachments")) : row.index("data-add-attachments")]
+    assert "edit-part-attachments" in add and "open-attachments" not in add
+    assert reverse("tasks:attachments", kwargs={"pk": s["task"].pk}) in add
+    _set(client, s["task"], **_form(LINKS, NOTE))
+    pane = _pane(client, s)
+    row = _row_for(pane, s["bob"])
+    assert "data-view-attachments" in row and "data-can-edit-attachments" in row
+    assert "editUrl" in row and URL in row and NOTE in row
+    # The Done tick still opens the mark-done dialog, seeded with them.
+    assert "data-mark-own-done" in row
+    modal = _modal(pane)
+    assert reverse("tasks:complete", kwargs={"pk": s["task"].pk}) in modal
+    assert URL in modal and NOTE in modal
+    for name in ("alice", "carol", "dave", "eve"):
+        client.force_login(s["users"][name])
+        rows = _rows(_pane(client, s))
+        assert f'data-attachments="{s["bob"].pk}"' not in rows, name
+        if name == "alice":
+            # A Lead's Mark done for Bob starts from what his part holds, as
+            # it always has, so marking it does not wipe them.
+            continue
+        for text in (URL, URL2, NOTE):
+            assert text not in rows, (name, text)
+
+
+@pytest.mark.django_db
+def test_attachments_before_done_are_locked_on_a_closed_task(client, setup):
+    s = setup
+    client.force_login(s["users"]["bob"])
+    _set(client, s["task"], **_form([URL]))
+    s["task"].status = TaskStatus.COMPLETED
+    s["task"].save()
+    assert _set(client, s["task"], **_form([URL2])).status_code != 200
+    assert _evidence(s["task"], s["bob"]) == ([URL], "")
+    pane = _pane(client, s)
+    row = _row_for(pane, s["bob"])
+    assert "data-view-attachments" in row and "data-can-edit-attachments" not in row
+    assert "The task is closed, so these attachments are locked." in _modal(pane)
 
 
 @pytest.mark.django_db

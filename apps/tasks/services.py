@@ -238,15 +238,16 @@ class AttachmentsLocked(Exception):
 def attachments_editable(log: TaskLog | None) -> bool:
     """True when the assignee may set or change the attachments on ``log``.
 
-    Attachments belong to a submission: they can be added once the part is marked
-    done, and changed until a reviewer or a Lead signs that submission off.
-    After that the review or verification stands on what was there, so the
-    attachments freeze with it; the assignee undoes their done mark (which
-    clears both) to change them.
+    Attachments can be added to a part before it is marked done, as the work
+    goes along, and with the mark; they can be changed until a reviewer or a
+    Lead signs the submission off. After that the review or verification
+    stands on what was there, so the attachments freeze with it; the assignee
+    undoes their done mark (which clears both) to change them. ``None`` (a
+    part with no entry yet) is not editable here: :func:`set_own_attachments`
+    seeds the entry first.
     """
     return (
         log is not None
-        and log.status == TaskStatus.COMPLETED
         and not log.is_reviewed
         and not log.is_verified
     )
@@ -298,7 +299,7 @@ def set_attachments(
     attachments: Attachments,
     actor: ProjectMember | None = None,
 ) -> TaskLog:
-    """Replace the attachments on an assignee's done part with ``attachments``.
+    """Replace the attachments on an assignee's part with ``attachments``.
 
     ``attachments.urls`` is the whole list of links in the assignee's order
     (blank ones are dropped; at most ``MAX_ATTACHMENTS``), and
@@ -309,12 +310,39 @@ def set_attachments(
     """
     if not attachments_editable(task_log):
         raise AttachmentsLocked(
-            "Attachments can be changed only on a part marked done and not yet "
-            "reviewed or verified. Untick Done to change it."
+            "Attachments can't be changed once the part is reviewed or "
+            "verified. Untick Done to change them."
         )
     if _replace_attachments(task_log, attachments):
         _log_attachments_action(task_log=task_log, actor_member=actor or task_log.assigned_to)
     return task_log
+
+
+@transaction.atomic
+def set_own_attachments(
+    *,
+    task: Task,
+    member: ProjectMember,
+    attachments: Attachments,
+    actor: ProjectMember | None = None,
+    copy_no: int = 1,
+) -> TaskLog:
+    """Set the attachments on ``member``'s part ``copy_no``, done or not.
+
+    The assignee can attach their work before they mark the part done; the
+    mark-done dialog then opens on what they put there. An original part with
+    no entry yet gets one seeded, not done, as :func:`mark_own_done` would
+    seed it; a duplicate's entry is made with the duplicate, so with none
+    there is no such part. Otherwise as :func:`set_attachments`.
+    """
+    log = _current_log_for(task, member, copy_no)
+    if log is None:
+        if copy_no != 1:
+            raise TaskLog.DoesNotExist(f"No part {copy_no} for this member.")
+        log = TaskLog.objects.create(
+            task=task, assigned_to=member, completed_as=CompletedAs.INDIVIDUAL
+        )
+    return set_attachments(task_log=log, attachments=attachments, actor=actor)
 
 
 def _log_attachments_action(*, task_log: TaskLog, actor_member: ProjectMember | None) -> None:

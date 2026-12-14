@@ -120,7 +120,7 @@ from apps.tasks.services import (
     mark_own_done,
     mark_reviewed,
     set_verdict_comment,
-    set_attachments,
+    set_own_attachments,
     move_task,
     notify_new_assignees,
     notify_new_reviewers,
@@ -1961,9 +1961,11 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
         is_viewer = bool(project_member and member.id == project_member.id)
         # Attachments are shown on a part marked done, and only to its audience;
         # everyone else gets empty strings, so the markup has nothing of it
-        # to give away — not even that there is any.
+        # to give away — not even that there is any. The assignee also sees
+        # their own before marking it done: they can attach their work as it
+        # goes, and the mark-done dialog opens on it.
         sees_attachments = bool(log is not None and (viewer_sees_all_attachments or is_viewer))
-        shown_attachments = sees_attachments and done
+        shown_attachments = sees_attachments and (done or is_viewer)
         # The part's attachments as the attachments dialog takes them (JSON): its
         # links in order and its one note.
         own_attachments = {
@@ -1971,6 +1973,12 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
             "note": log.attachment_note if log is not None else "",
         }
         shown = own_attachments if shown_attachments else {"links": [], "note": ""}
+        # An original part with no entry yet takes attachments too: saving
+        # them seeds its entry (services.set_own_attachments).
+        can_edit_attachments = bool(
+            is_viewer and not locked
+            and (attachments_editable(log) or (log is None and not is_duplicate))
+        )
         individual = date_entries.get((member.id, copy_no))
         own_type = own_types.get((member.id, copy_no))
         effective_type = (
@@ -2225,9 +2233,11 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # Whether the row offers View attachment: a part marked done
                 # with attachments this viewer may see — or Add attachment on
                 # the viewer's own done part (switched off once it is signed
-                # off).
+                # off). On the viewer's own part not yet done, it is there
+                # while they may add to it or have added something.
                 "shows_attachments_link": bool(
-                    done and (shown["links"] or shown["note"] or is_viewer)
+                    (done and (shown["links"] or shown["note"] or is_viewer))
+                    or (is_viewer and (shown["links"] or shown["note"] or can_edit_attachments))
                 ),
                 # The assignee's own: what pre-fills their attachments dialog,
                 # kept from an earlier mark they have since undone.
@@ -2243,11 +2253,9 @@ def _task_status_context(task, *, project_member, is_project_manager, viewer=Non
                 # How many items the dialog lets them add.
                 "attachment_limit": MAX_ATTACHMENTS,
                 # Whether the viewer may change it: their own part (original
-                # or duplicate), done, and not yet reviewed or verified
+                # or duplicate), done or not, and not yet reviewed or verified
                 # (services.attachments_editable).
-                "can_edit_attachments": (
-                    is_viewer and not locked and attachments_editable(log)
-                ),
+                "can_edit_attachments": can_edit_attachments,
                 # The entry the review buttons act on. None until the member
                 # has one seeded, in which case there is nothing to review.
                 "log": log,
@@ -2904,10 +2912,13 @@ class TaskCompleteView(
 class TaskAttachmentsView(
     LoginRequiredMixin, TaskMemberAccessMixin, CompletedTaskLockMixin, View
 ):
-    """An assignee sets, changes or clears the attachments on their done part.
+    """An assignee sets, changes or clears the attachments on their part.
 
-    Only on their own part, once it is marked done and until it is reviewed
-    or verified (``services.attachments_editable``); after that the assignee
+    Only on their own part, before or after it is marked done, until it is
+    reviewed or verified (``services.attachments_editable``); a part with no
+    entry yet gets one seeded, not done (``services.set_own_attachments``).
+    Marking the part done later opens the dialog on what is there. After a
+    review or verification the assignee
     unticks Done to change it. The post is the whole list
     (``AttachmentsForm``), which replaces what was there; an empty one
     clears it. Like marking, it is refused while the task is closed.
@@ -2927,11 +2938,12 @@ class TaskAttachmentsView(
         form = AttachmentsForm(request.POST)
         if not form.is_valid():
             return HttpResponseBadRequest(form.error_text())
-        log = self.task.task_logs.filter(
-            assigned_to=self.project_member, copy_no=copy_no
-        ).order_by("-created_at", "-id").first()
         try:
-            set_attachments(task_log=log, attachments=form.attachments, actor=self.project_member)
+            set_own_attachments(
+                task=self.task, member=self.project_member,
+                attachments=form.attachments, actor=self.project_member,
+                copy_no=copy_no,
+            )
         except AttachmentsLocked as exc:
             return HttpResponseBadRequest(str(exc))
         return _respond_status_block(

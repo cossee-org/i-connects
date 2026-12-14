@@ -640,7 +640,7 @@
             {% if s.tracks_credit and s.type_differs %}
               <span class="text-xs text-brand-text/60" data-member-type="own">&middot; {{ s.contribution_type_label }}</span>
             {% endif %}
-            {% if s.done %}{% include "tasks/partials/task_attachments_line.html" with s=s inline=True %}{% endif %}
+            {% if s.shows_attachments_link %}{% include "tasks/partials/task_attachments_line.html" with s=s inline=True %}{% endif %}
             {% if s.start_differs or s.deadline_differs %}
               <span class="text-xs {% if s.overdue %}text-error{% else %}text-brand-text/60{% endif %}">&middot; {% if s.start_differs %}starts {{ s.own_start|in_zone:s.start_tz|date:"M j" }}{% endif %}{% if s.start_differs and s.deadline_differs %}, {% endif %}{% if s.deadline_differs %}due {{ s.own_deadline|in_zone:s.deadline_tz|date:"M j" }}{% endif %}</span>
             {% endif %}

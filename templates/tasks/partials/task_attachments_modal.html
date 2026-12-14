@@ -13,7 +13,11 @@
            updated   when it last changed, as display text, or ""
            own       whether it is the viewer's own part
            canEdit   whether the viewer may change it now (their own part,
-                     done, not yet reviewed or verified)
+                     done or not, not yet reviewed or verified)
+           editUrl, editSeed, partTitle
+                     on a part edited through the other form: the viewer's
+                     duplicate, or their part not yet done, whose attachments
+                     save without marking it done (tasks:attachments)
          When it last changed is shown under the title, in the header.
          The links come first, the note under them.
          Each row of the table numbers a link, shows it in full so the
@@ -42,15 +46,19 @@
          Before the part is done it is titled "Attachments for your part"
          like the edit it becomes, with a line saying links and a note are
          optional; Mark done with every row blank and no note marks it done
-         with no attachments.
+         with no attachments. It starts from whatever the assignee attached
+         before marking it, which they can still change here.
 
   other  A Lead ticking Done on someone else's part (task_done_tick.html)
          sends a ``mark-done-for`` window event: {name, url, seed}, where
          url is that member's tasks:member_done and seed what their part
          already holds. The same form as edit, titled with their name, whose
          Mark done posts done=1 with the attachments to url (htmx.ajax, as
-         the withdraw dialog does). Only rendered for a Lead while the task
-         is open.
+         the withdraw dialog does). Rendered while the task is open.
+         An ``edit-part-attachments`` window event ({url, title, seed})
+         opens it as "Save attachments" for the viewer's own duplicate, or
+         their part not yet done: that saves the attachments to
+         tasks:attachments without marking anything done.
 
          Saving posts the note and one ``attachment_url`` per row, in order,
          with ``attachment_list`` marking the post as carrying attachments even
@@ -199,7 +207,7 @@
           You haven't added any attachments for your part yet. Only this task's reviewers and the project's Leads will see them.
         </p>
         <p x-show="own && !canEdit && (note || links.length)" class="mt-4 text-xs text-brand-text/60" data-attachments-view-locked>
-          Your part has been reviewed or verified, so these attachments are locked. To change them, untick Done (that clears the review and verification) and mark it done again.
+          {% if marks_locked %}The task is closed, so these attachments are locked.{% else %}Your part has been reviewed or verified, so these attachments are locked. To change them, untick Done (that clears the review and verification) and mark it done again.{% endif %}
         </p>
       </div>
       <div class="flex flex-wrap gap-2 justify-end px-6 py-4 border-t border-brand-light/60">
