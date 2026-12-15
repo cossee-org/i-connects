@@ -19,7 +19,8 @@ together they are the link's accessible name.
 Rows share their shape with the task rows so the two read as one list:
 line one at text-sm with the name in semibold navy and a pill cluster at
 the top right, then the project in text-xs grey, then a text-xs meta line
-with the date behind a clock. Keep the two partials in step.
+with the date behind a clock. Keep the two partials in step: on a
+project's Overview (``in_project``) both leave the project line out.
 {% endcomment %}
 <li>
   {% if item.kind == 'join_request' %}
@@ -33,7 +34,9 @@ with the date behind a clock. Keep the two partials in step.
               <span class="text-brand-text/70">requested to join your project.</span>
             </span>
           </p>
-          <p class="text-xs text-brand-text/75 truncate">{{ jr.project.name }}</p>
+          {% if not in_project %}
+            <p class="text-xs text-brand-text/75 truncate">{{ jr.project.name }}</p>
+          {% endif %}
 
           <div class="flex items-center gap-2 text-xs text-brand-text/75 min-w-0">
             <span class="inline-flex items-center gap-1 shrink-0">

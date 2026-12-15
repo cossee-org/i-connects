@@ -1753,14 +1753,15 @@ def test_dashboard_splits_requests_into_join_requests_and_invitations(client, us
     client.force_login(user)
     url = reverse("projects:dashboard")
 
+    # The list alone: both projects' names are in the Project menu too.
     joins = client.get(url, {"type": "join_requests"})
-    content = joins.content.decode()
+    content = _active_task_rows(joins.content.decode())
     assert other_user.name in content
     assert "Invited Here" not in content
     assert joins.context["incoming_request_match_count"] == 1
 
     invites = client.get(url, {"type": "invitations"})
-    content = invites.content.decode()
+    content = _active_task_rows(invites.content.decode())
     assert "Invited Here" in content
     assert f"{other_user.name} requested to join" not in content
     assert invites.context["incoming_request_match_count"] == 1
@@ -3532,3 +3533,330 @@ def test_project_about_links_its_web_addresses(client, user, other_user, as_memb
     assert "https://example.org/data</a>." in content
     assert "&lt;b&gt;this&lt;/b&gt;" in content
     assert "<b>this</b>" not in content
+
+
+# ---------------------------------------------------------------------------
+# Dashboard: the Project control on "Active tasks and requests"
+# ---------------------------------------------------------------------------
+
+
+def _join_as_contributor(project, user):
+    """Make ``user`` a Contributor on ``project``, with a member record
+    tasks can be assigned to; return the member."""
+    ProjectPrivilege.objects.create(
+        project=project, user=user, privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    member = ProjectMember.objects.create(project=project)
+    member.users.add(user)
+    return member
+
+
+def _project_menu(content):
+    """The Project control's options, as (value, label), in menu order."""
+    start = content.index('id="project-filter-open-work"')
+    menu = content[start : content.index('id="type-filter-open-work"', start)]
+    return re.findall(r"pick\('([^']*)'\)[^>]*>([^<]*)<", menu)
+
+
+@pytest.mark.django_db
+def test_dashboard_project_menu_offers_every_project_of_the_user(client, user, other_user):
+    """All projects, then each project the user is in or invited to, by
+    name -- one with nothing waiting included; not a project they have no
+    part in."""
+    zeta = create_project_with_owner(
+        user=user,
+        form_data={"name": "Zeta study", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    alpha = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "alpha review", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    _join_as_contributor(alpha, user)
+    invited = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Mid trial", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    create_invitation(
+        project=invited, email=user.email, privilege=MemberPrivileges.CONTRIBUTOR,
+        added_by=other_user,
+    )
+    create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Not mine", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+
+    client.force_login(user)
+    response = client.get(reverse("projects:dashboard"))
+    content = response.content.decode()
+
+    assert _project_menu(content) == [
+        ("", "All projects"),
+        (str(alpha.pk), "alpha review"),
+        (str(invited.pk), "Mid trial"),
+        (str(zeta.pk), "Zeta study"),
+    ]
+    # Nothing chosen: the button reads "Project" and the list is unfiltered.
+    assert 'aria-label="Project: Project"' in content
+    assert response.context["current_project"] == ""
+    # The Project control comes before Type and Sort, in the one form.
+    form_start = content.index('id="filter-form-open-work"')
+    assert (
+        form_start
+        < content.index('id="project-filter-open-work"')
+        < content.index('id="type-filter-open-work"')
+        < content.index('id="sort-filter-open-work"')
+        < content.index("</form>", form_start)
+    )
+
+
+@pytest.mark.django_db
+def test_dashboard_project_menu_is_left_out_without_projects(client, user):
+    client.force_login(user)
+    content = client.get(reverse("projects:dashboard")).content.decode()
+    assert 'id="project-filter-open-work"' not in content
+    assert 'name="project"' not in content
+
+
+@pytest.mark.django_db
+def test_dashboard_project_filter_narrows_tasks_and_requests(client, user, other_user):
+    """Choosing a project keeps that project's tasks and requests and drops
+    the rest; the stat cards above the list still count everything."""
+    first = create_project_with_owner(
+        user=user,
+        form_data={"name": "First", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    first_member = ProjectMember.objects.filter(project=first, users=user).first()
+    _task(first, first_member, "First task").assigned_members.add(first_member)
+    create_join_request(
+        project=first, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+
+    second = create_project_with_owner(
+        user=user,
+        form_data={"name": "Second", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    second_member = ProjectMember.objects.filter(project=second, users=user).first()
+    _task(second, second_member, "Second task").assigned_members.add(second_member)
+
+    invited = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Invited", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    create_invitation(
+        project=invited, email=user.email, privilege=MemberPrivileges.CONTRIBUTOR,
+        added_by=other_user,
+    )
+
+    client.force_login(user)
+    url = reverse("projects:dashboard")
+
+    everything = client.get(url)
+    assert len(everything.context["open_work"]) == 4
+
+    response = client.get(url, {"project": str(first.pk)})
+    rows = _active_task_rows(response.content.decode())
+    assert "First task" in rows
+    assert f"{other_user.name}</span>" in rows
+    assert "Second task" not in rows
+    assert "Invited" not in rows
+    assert response.context["current_project"] == str(first.pk)
+    assert response.context["active_tasks_match_count"] == 1
+    assert response.context["incoming_request_match_count"] == 1
+    # The button names the project it is on, and the form keeps it.
+    content = response.content.decode()
+    assert 'aria-label="Project: First"' in content
+    assert f'name="project" id="project-input-open-work" value="{first.pk}"' in content
+    # The cards still count every project.
+    assert response.context["incoming_request_count"] == 2
+    assert response.context["active_tasks_total"] == everything.context["active_tasks_total"]
+
+    # An invitation is filed under the project it invites to.
+    invites = client.get(url, {"project": str(invited.pk)})
+    assert [i["kind"] for i in invites.context["open_work"]] == ["invitation"]
+
+
+@pytest.mark.django_db
+def test_dashboard_project_filter_combines_with_type(client, user, other_user):
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Combined", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    _task(project, member, "Combined task").assigned_members.add(member)
+    create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    other = create_project_with_owner(
+        user=user,
+        form_data={"name": "Elsewhere", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    other_member = ProjectMember.objects.filter(project=other, users=user).first()
+    _task(other, other_member, "Elsewhere task").assigned_members.add(other_member)
+
+    client.force_login(user)
+    response = client.get(
+        reverse("projects:dashboard"), {"project": str(project.pk), "type": "tasks"}
+    )
+    assert [i["obj"].name for i in response.context["open_work"]] == ["Combined task"]
+
+    # Nothing of that type in that project: the empty line names both.
+    empty = client.get(
+        reverse("projects:dashboard"), {"project": str(other.pk), "type": "requests"}
+    ).content.decode()
+    assert "No requests in Elsewhere right now." in empty
+    assert "Nothing waiting on you" not in empty
+
+
+@pytest.mark.django_db
+def test_dashboard_project_filter_ignores_projects_outside_the_users(client, user, other_user):
+    """A hand-edited project id the user has no part in, or one that is not
+    a number, is ignored: the list stays unfiltered."""
+    mine = create_project_with_owner(
+        user=user,
+        form_data={"name": "Mine", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=mine, users=user).first()
+    _task(mine, member, "Still listed").assigned_members.add(member)
+    theirs = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Theirs", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+
+    client.force_login(user)
+    for bogus in (str(theirs.pk), "nope", "999999"):
+        response = client.get(reverse("projects:dashboard"), {"project": bogus})
+        assert response.status_code == 200
+        assert response.context["current_project"] == ""
+        assert "Still listed" in _active_task_rows(response.content.decode())
+
+
+# ---------------------------------------------------------------------------
+# Project Overview: the viewer's own active tasks and requests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_project_overview_lists_only_this_projects_work_for_the_viewer(client, user, other_user):
+    """A Contributor sees the tasks in this project waiting on them -- not
+    another project's, and not a task of this one that waits on someone
+    else. There are no request options or rows for them."""
+    project = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Shared", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    lead_member = ProjectMember.objects.filter(project=project, users=other_user).first()
+    member = _join_as_contributor(project, user)
+    _task(project, lead_member, "Mine to do").assigned_members.add(member)
+    _task(project, lead_member, "Not mine").assigned_members.add(lead_member)
+
+    elsewhere = create_project_with_owner(
+        user=user,
+        form_data={"name": "Elsewhere", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    elsewhere_member = ProjectMember.objects.filter(project=elsewhere, users=user).first()
+    _task(elsewhere, elsewhere_member, "Other project task").assigned_members.add(elsewhere_member)
+
+    client.force_login(user)
+    response = client.get(reverse("projects:detail", kwargs={"pk": project.pk}))
+    content = response.content.decode()
+
+    assert response.status_code == 200
+    assert '<ul aria-label="Your active tasks"' in content
+    assert [i["obj"].name for i in response.context["open_work"]] == ["Mine to do"]
+    start = content.index('<ul aria-label="Your active tasks"')
+    rows = content[start : content.index("</ul>", start)]
+    assert ">To Do</span>" in rows
+    # No project line (it is this page's project), and the row opens the
+    # task pane, its link still the task's page.
+    assert "Shared</p>" not in rows
+    assert "open-task-pane" in rows
+    # A Contributor answers no requests here: the Type menu has task options only.
+    values = [v for v, _l in response.context["type_options"]]
+    assert values == ["", "tasks", "todo", "review", "verify", "close", "overdue"]
+    # Nor is there a Project control on a project's own page.
+    assert 'id="project-filter-open-work"' not in content
+
+
+@pytest.mark.django_db
+def test_project_overview_shows_a_lead_this_projects_join_requests(client, user, other_user):
+    """A Lead's list holds this project's join requests beside its tasks;
+    another project's requests and invitations to the Lead stay off it."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Led", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    _task(project, member, "Lead task").assigned_members.add(member)
+    create_join_request(
+        project=project, user=other_user, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    other_led = create_project_with_owner(
+        user=user,
+        form_data={"name": "Other led", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    newcomer = get_user_model().objects.create_user(
+        email="newcomer@test.com", password="password123", name="Newcomer"
+    )
+    create_join_request(
+        project=other_led, user=newcomer, requested_privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    inviting = create_project_with_owner(
+        user=other_user,
+        form_data={"name": "Inviting", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    create_invitation(
+        project=inviting, email=user.email, privilege=MemberPrivileges.CONTRIBUTOR,
+        added_by=other_user,
+    )
+
+    client.force_login(user)
+    url = reverse("projects:detail", kwargs={"pk": project.pk})
+    response = client.get(url)
+    content = response.content.decode()
+
+    assert '<ul aria-label="Your active tasks and requests"' in content
+    kinds = sorted(i["kind"] for i in response.context["open_work"])
+    assert kinds == ["join_request", "task"]
+    assert "Newcomer" not in content
+    values = [v for v, _l in response.context["type_options"]]
+    assert "join_requests" in values and "invitations" not in values
+
+    # The Type control narrows it here as on the Dashboard.
+    requests_only = client.get(url, {"type": "join_requests"})
+    assert [i["kind"] for i in requests_only.context["open_work"]] == ["join_request"]
+    # A type this page does not offer falls back to All.
+    assert client.get(url, {"type": "invitations"}).context["current_type"] == ""
+
+
+@pytest.mark.django_db
+def test_project_overview_says_when_nothing_waits_on_the_viewer(client, user):
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Quiet", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    client.force_login(user)
+    url = reverse("projects:detail", kwargs={"pk": project.pk})
+    content = client.get(url).content.decode()
+    assert 'id="dashboard-open-work-heading"' in content
+    assert "Nothing in this project is waiting on you." in content
+    assert "Nothing waiting on you" not in content
+
+    narrowed = client.get(url, {"type": "review"}).content.decode()
+    assert "No tasks to review for you in this project right now." in narrowed
+
+
+@pytest.mark.django_db
+def test_project_overview_hides_the_list_from_non_members(client, user, other_user):
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Public", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    _task(project, member, "Members only task").assigned_members.add(member)
+
+    client.force_login(other_user)
+    response = client.get(reverse("projects:detail", kwargs={"pk": project.pk}))
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert 'id="dashboard-open-work"' not in content
+    assert "open_work" not in response.context

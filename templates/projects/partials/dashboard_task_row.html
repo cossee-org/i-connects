@@ -16,14 +16,23 @@ The card is as compact as a request card, and as tall: the same padding
 and spacing, the small (compact) icons on the flag-and-date line, and a
 text column at least three lines high -- one text-sm line and two text-xs
 lines with their gaps, the request card's name, project and date -- so a
-task with no due date or flag is not the one short card in the list.
+task with no due date or flag is not the one short card in the list (two
+lines high on the Overview, where neither card has the project line).
+
+On a project's Overview (``in_project``) the project line is left out --
+it would name the page's own project on every row -- and the card opens
+the task in the Overview's task pane, its link still the task's page for
+a new tab or no JavaScript.
 {% endcomment %}
 <li>
   <a href="{% url 'tasks:detail' project_pk=task.project_id pk=task.pk %}"
+     {% if in_project %}@click.prevent="$dispatch('open-task-pane', { url: '{% url "tasks:detail_pane" project_pk=task.project_id pk=task.pk %}' })"{% endif %}
      class="brand-card px-3 py-2 hover:shadow-md transition flex items-start gap-3">
-    <div class="flex-1 min-w-0 flex flex-col gap-0.5 min-h-[calc(0.875rem*1.375+2rem+0.25rem)]">
+    <div class="flex-1 min-w-0 flex flex-col gap-0.5 {% if in_project %}min-h-[calc(0.875rem*1.375+1rem+0.125rem)]{% else %}min-h-[calc(0.875rem*1.375+2rem+0.25rem)]{% endif %}">
       <p class="text-sm font-semibold text-brand-navy leading-snug">{{ task.name }}</p>
-      <p class="text-xs text-brand-text/75 truncate">{{ task.project.name }}</p>
+      {% if not in_project %}
+        <p class="text-xs text-brand-text/75 truncate">{{ task.project.name }}</p>
+      {% endif %}
       {% include "tasks/partials/task_card_meta.html" with hide_assignees=True compact=True %}
     </div>
 

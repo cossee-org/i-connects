@@ -68,7 +68,7 @@
 <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
   <div class="flex items-center gap-2">
     <h2 class="text-lg font-semibold text-brand-navy">Project Overview</h2>
-    {% include "_components/info_popover.html" with label="Project Overview" body="Where this project stands: what the project is about, its key wiki pages and what changed lately. Each number opens its tab." %}
+    {% include "_components/info_popover.html" with label="Project Overview" body="Where this project stands: what in it is waiting on you, what the project is about, its key wiki pages and what changed lately. Each number opens its tab." %}
   </div>
 </div>
 
@@ -95,6 +95,12 @@
     {% include "projects/partials/stat_card.html" with href=members_url label="Contributors" value=contributor_count %}
     {% url 'wiki:list' project_pk=project.pk as wiki_url %}
     {% include "projects/partials/stat_card.html" with href=wiki_url label="Wiki" value=wiki_page_count %}
+  </div>
+
+  {# ── What in this project waits on the viewer: the Dashboard's list, ── #}
+  {# ── scoped to this project (apps/projects/open_work.py). ── #}
+  <div class="mt-6 mb-6">
+    {% include "projects/partials/open_work_section.html" %}
   </div>
 
   {# ── About, the full width ── #}
