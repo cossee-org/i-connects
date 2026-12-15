@@ -427,12 +427,42 @@ def _apply_board_filter(tasks, value: str):
     return tasks
 
 
+def _board_mine(request) -> bool:
+    """True while the board's "Show only my tasks" box is ticked
+    (``?mine=1``). Kanban, List, Table and Calendar all honour it, with the
+    Filter menu's choice on top; board.html adds it to each view's HTMX
+    requests while it is on."""
+    return request.user.is_authenticated and request.GET.get("mine") == "1"
+
+
+def _apply_my_tasks(tasks, user):
+    """Narrow ``tasks`` to the viewer's own: those they are assigned to or
+    review. Subqueries rather than joins, so a task the viewer is on twice
+    is listed once and the Table's assignee and reviewer counts stay
+    right."""
+    members = ProjectMember.objects.filter(users=user)
+    return tasks.filter(
+        Exists(members.filter(assigned_tasks=OuterRef("pk")))
+        | Exists(members.filter(reviewed_tasks=OuterRef("pk")))
+    )
+
+
+def _apply_board_scope(tasks, request):
+    """Narrow ``tasks`` to what the board shows: the Filter menu's choice
+    and, while it is ticked, "Show only my tasks"."""
+    tasks = _apply_board_filter(tasks, _board_filter(request))
+    if _board_mine(request):
+        tasks = _apply_my_tasks(tasks, request.user)
+    return tasks
+
+
 def _kanban_columns(request, project):
     """The board's columns, each with its tasks prefetched (narrowed by the
-    board filter, so a column's count matches its cards)."""
-    tasks = _apply_board_filter(
+    board filter and "Show only my tasks", so a column's count matches its
+    cards)."""
+    tasks = _apply_board_scope(
         Task.objects.prefetch_related("assigned_members", "reviewers", "assignee_deadlines", "task_logs"),
-        _board_filter(request),
+        request,
     )
     return (
         KanbanBoard.objects.filter(project=project)
@@ -451,7 +481,7 @@ def _calendar_context(request, project) -> dict:
         .filter(Q(deadline__isnull=False) | Q(start_date__isnull=False))
         .prefetch_related("assigned_members", "reviewers", "assignee_deadlines", "task_logs")
     )
-    tasks = _apply_board_filter(tasks, _board_filter(request))
+    tasks = _apply_board_scope(tasks, request)
 
     context = {
         "calendar_view": view,
@@ -595,7 +625,7 @@ def _list_view_context(request, project, columns) -> dict:
         tasks = tasks.filter(assigned_members__isnull=True)
     elif assignee:
         tasks = tasks.filter(assigned_members__pk=assignee)
-    tasks = _apply_board_filter(tasks, board_filter)
+    tasks = _apply_board_scope(tasks, request)
 
     tasks = tasks.distinct().order_by(*_list_order_by(sort))
 
@@ -603,7 +633,10 @@ def _list_view_context(request, project, columns) -> dict:
     for task in tasks:
         by_column.setdefault(task.container_id, []).append(task)
 
-    is_filtered = bool(q or column_filter or done or priority or assignee or board_filter)
+    is_filtered = bool(
+        q or column_filter or done or priority or assignee or board_filter
+        or _board_mine(request)
+    )
     groups = []
     for column in columns:
         column_tasks = by_column.get(column.pk, [])
@@ -714,7 +747,7 @@ def _table_view_context(request, project) -> dict:
         )
         .order_by(*ordering)
     )
-    tasks = _apply_board_filter(tasks, _board_filter(request))
+    tasks = _apply_board_scope(tasks, request)
     if key == "status":
         tasks = _sort_by_progress(tasks, descending=descending)
     return {
@@ -735,6 +768,7 @@ class BoardView(LoginRequiredMixin, ProjectContextMixin, TemplateView):
         context["columns"] = columns
         context["board_filter"] = _board_filter(self.request)
         context["board_filters"] = BOARD_FILTERS
+        context["board_mine"] = _board_mine(self.request)
         context.update(_list_view_context(self.request, self.project, columns))
         context.update(_calendar_context(self.request, self.project))
         context.update(_table_view_context(self.request, self.project))
