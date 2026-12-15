@@ -1,12 +1,12 @@
 {# Project section tabs — GitHub-style secondary nav rendered under the topbar. #}
 {# base.html includes this on project-scoped pages for project members.         #}
-{# Tabs: Project (detail), Tasks (Kanban board), Contributors (members),        #}
-{# Contribution Tracking, Wiki, Surveys, and for a lead Communications and    #}
-{# Settings. Surveys is a placeholder, hidden for now. Communications (the    #}
-{# project's team chat) is for Leads only for now, and drawn only when the   #}
-{# project's Settings turn it on; otherwise its pages are reached from       #}
-{# Settings, which then stays marked. The email log under Contributors       #}
-{# shares the communications app but is not one of those pages.             #}
+{# Tabs: Project Overview (detail), Tasks (Kanban board), Contributors       #}
+{# (members), Contribution Tracking, Wiki, Surveys, and for a lead            #}
+{# Communications and Settings. Surveys is a placeholder, hidden for now.     #}
+{# Communications (the project's team chat) is for Leads only for now, and    #}
+{# drawn only when the project's Settings turn it on; otherwise its pages     #}
+{# are reached from Settings, which then stays marked. The email log under    #}
+{# Contributors shares the communications app but is not one of those pages. #}
 {% with am=request.resolver_match.app_name un=request.resolver_match.url_name %}
 <nav class="project-subnav" aria-label="Project sections">
   <div class="project-subnav-inner">
@@ -16,7 +16,7 @@
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" aria-hidden="true">
         <path stroke-linecap="round" stroke-linejoin="round" d="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z" />
       </svg>
-      Project
+      Project Overview
     </a>
     <a href="{% url 'tasks:board' project_pk=project.pk %}"
        class="project-tab{% if am == 'tasks' %} active{% endif %}"

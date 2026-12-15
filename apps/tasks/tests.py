@@ -1348,6 +1348,109 @@ def test_board_filter_menu(client, user):
     assert "Overdue only" not in content
 
 
+def _my_tasks_board(user, other_user):
+    """A board with one task the user is assigned to, one they review, one
+    assigned to someone else, and one with nobody on it. The user's task is
+    overdue and the one they review is closed, so the Filter menu can be
+    combined with "Show only my tasks"."""
+    project, col1, _col2 = _make_project_with_board(user)
+    mine = _primary_member(project, user)
+    ProjectPrivilege.objects.create(
+        project=project, user=other_user, privilege=MemberPrivileges.CONTRIBUTOR
+    )
+    theirs = ProjectMember.objects.create(project=project)
+    theirs.users.add(other_user)
+    now = timezone.now()
+
+    def make(name, order, **kwargs):
+        return Task.objects.create(
+            project=project, created_by=mine, container=col1,
+            container_task_order=order, name=name, **kwargs,
+        )
+
+    make("Assigned to me", 0, deadline=now - timedelta(days=1)).assigned_members.add(mine)
+    reviewed = make("I review this", 1, deadline=now - timedelta(days=1),
+                    status=TaskStatus.COMPLETED)
+    reviewed.assigned_members.add(theirs)
+    reviewed.reviewers.add(mine)
+    make("Their task", 2, deadline=now - timedelta(days=1)).assigned_members.add(theirs)
+    make("Unassigned task", 3, deadline=now - timedelta(days=1))
+    return project
+
+
+@pytest.mark.django_db
+def test_show_only_my_tasks_narrows_every_view(client, user, other_user):
+    """Ticked, every view keeps the tasks the viewer is assigned to or
+    reviews, and the Filter menu narrows them further."""
+    project = _my_tasks_board(user, other_user)
+    client.force_login(user)
+    kwargs = {"project_pk": project.pk}
+    every = {"Assigned to me", "I review this", "Their task", "Unassigned task"}
+    expected = (
+        ({}, every),
+        ({"mine": "1"}, {"Assigned to me", "I review this"}),
+        ({"mine": "1", "filter": "completed"}, {"I review this"}),
+        ({"mine": "1", "filter": "overdue"}, {"Assigned to me"}),
+        ({"mine": "yes"}, every),  # anything but 1 is off
+    )
+    for url in (
+        reverse("tasks:board", kwargs=kwargs),
+        reverse("tasks:board_kanban", kwargs=kwargs),
+        reverse("tasks:board_list", kwargs=kwargs),
+        reverse("tasks:board_table", kwargs=kwargs),
+    ):
+        for params, names in expected:
+            content = client.get(url, params).content.decode()
+            shown = {name for name in every if name in content}
+            assert shown == names, (url, params)
+
+    date = timezone.localdate(timezone.now() - timedelta(days=1)).isoformat()
+    calendar = client.get(
+        reverse("tasks:board_calendar", kwargs=kwargs),
+        {"view": "day", "date": date, "mine": "1"},
+    ).content.decode()
+    assert "Assigned to me" in calendar and "I review this" in calendar
+    assert "Their task" not in calendar and "Unassigned task" not in calendar
+
+    # The Table counts each task's assignees, not the viewer's own rows.
+    table = client.get(reverse("tasks:board_table", kwargs=kwargs), {"mine": "1"})
+    counts = {t.name: t.n_assignees for t in table.context["table_tasks"]}
+    assert counts == {"Assigned to me": 1, "I review this": 1}
+
+
+@pytest.mark.django_db
+def test_show_only_my_tasks_checkbox(client, user, other_user):
+    project = _my_tasks_board(user, other_user)
+    client.force_login(user)
+    board = reverse("tasks:board", kwargs={"project_pk": project.pk})
+
+    # Unticked: a checkbox that submits ?mine=1 to the board, and the
+    # Filter menu's links carry nothing extra.
+    content = client.get(board).content.decode()
+    form = content[content.index(f'<form method="get" action="{board}"'):]
+    form = form[: form.index("</form>")]
+    assert 'type="checkbox" name="mine" value="1"' in form
+    assert "Show only my tasks" in form
+    assert "checked" not in form
+    assert 'name="filter"' not in form
+    assert f'href="{board}?filter=overdue"' in content
+    assert "evt.detail.parameters.mine" not in content
+
+    # Ticked, with a filter on: the box is checked and keeps the filter;
+    # the Filter menu's links keep the box; each view's requests carry it;
+    # Kanban does not reorder.
+    content = client.get(board, {"mine": "1", "filter": "overdue"}).content.decode()
+    form = content[content.index(f'<form method="get" action="{board}"'):]
+    form = form[: form.index("</form>")]
+    assert "checked" in form
+    assert '<input type="hidden" name="filter" value="overdue">' in form
+    assert f'href="{board}?filter=completed&amp;mine=1"' in content
+    assert f'href="{board}?mine=1"' in content  # All keeps the box ticked
+    assert "evt.detail.parameters.mine = '1'" in content
+    assert "evt.detail.parameters.filter = 'overdue'" in content
+    assert "nor one showing\n      // only the viewer's tasks" in content
+
+
 @pytest.mark.django_db
 def test_overdue_is_an_icon_beside_the_flags_on_every_view(client, user):
     """Not a pill: an icon, named for screen readers, among the task's state

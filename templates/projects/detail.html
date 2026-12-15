@@ -68,7 +68,7 @@
 <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
   <div class="flex items-center gap-2">
     <h2 class="text-lg font-semibold text-brand-navy">Project Overview</h2>
-    {% include "_components/info_popover.html" with label="Project Overview" body="Where this project stands: what the project is about, its key wiki pages and what changed lately. Each number opens its tab." %}
+    {% include "_components/info_popover.html" with label="Project Overview" body="Where this project stands: what in it is waiting on you, what the project is about, its key wiki pages and what changed lately. Each number opens its tab." %}
   </div>
 </div>
 
@@ -95,6 +95,13 @@
     {% include "projects/partials/stat_card.html" with href=members_url label="Contributors" value=contributor_count %}
     {% url 'wiki:list' project_pk=project.pk as wiki_url %}
     {% include "projects/partials/stat_card.html" with href=wiki_url label="Wiki" value=wiki_page_count %}
+  </div>
+
+  {# ── What in this project waits on the viewer: the Dashboard's list, ── #}
+  {# ── scoped to this project (apps/projects/open_work.py), in a card ── #}
+  {# ── like the Overview's other sections. ── #}
+  <div class="brand-card p-5 mb-4">
+    {% include "projects/partials/open_work_section.html" %}
   </div>
 
   {# ── About, the full width ── #}
@@ -268,6 +275,49 @@
     document.body.addEventListener('task-created', handleTaskChange);
     document.body.addEventListener('task-updated', handleTaskChange);
     document.addEventListener('task-deleted', function () { window.location.reload(); });
+  })();
+
+  // "Your active tasks": fetched again as soon as the task pane or the task
+  // dialog changes a task -- a part ticked Done, Reviewed or Verified, a
+  // tick taken back, the task closed or reopened -- so each row's status
+  // follows at once, the pane still open. A task that no longer waits on
+  // the viewer drops off the list. Marked as the request leaves (the swap
+  // may replace the button that sent it) and fetched once it has succeeded.
+  (function () {
+    var url = '{% url "projects:open_work" pk=project.pk %}';
+    var timer = null;
+
+    function refreshOpenWork() {
+      clearTimeout(timer);
+      // A short wait folds several quick ticks into one fetch.
+      timer = setTimeout(function () {
+        if (!document.getElementById('dashboard-open-work')) return;
+        htmx.ajax('GET', url + window.location.search, {
+          target: '#dashboard-open-work', swap: 'outerHTML'
+        });
+      }, 150);
+    }
+
+    document.addEventListener('htmx:beforeRequest', function (evt) {
+      var d = evt.detail;
+      var verb = d && d.requestConfig && d.requestConfig.verb;
+      if (!verb || verb.toLowerCase() === 'get' || !d.xhr) return;
+      var pane = document.getElementById('task-pane-body');
+      var dialog = document.getElementById('task-modal');
+      if ((pane && pane.contains(d.elt)) || (dialog && dialog.contains(d.elt))) {
+        d.xhr.changesTask = true;
+      }
+    });
+    document.addEventListener('htmx:afterRequest', function (evt) {
+      var d = evt.detail;
+      if (d && d.successful && d.xhr && d.xhr.changesTask) refreshOpenWork();
+    });
+
+    // Back from the full task page: the browser may show the Overview as
+    // it was left, from its cache.
+    window.addEventListener('pageshow', function (evt) {
+      if (evt.persisted) refreshOpenWork();
+    });
   })();
 </script>
 

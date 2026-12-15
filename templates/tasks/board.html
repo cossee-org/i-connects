@@ -46,12 +46,14 @@
   [x-cloak] { display: none !important; }
 </style>
 <script>
-  {% if board_filter %}
+  {% if board_filter or board_mine %}
   // While filtered, each view's HTMX requests (switching views, the
-  // calendar's navigation, the table's sort headers) keep the filter.
+  // calendar's navigation, the table's sort headers) keep the filter and
+  // "Show only my tasks".
   document.addEventListener('htmx:configRequest', function (evt) {
     if (evt.detail.verb === 'get' && evt.detail.path.indexOf('{% url "tasks:board" project_pk=project.pk %}') === 0) {
-      evt.detail.parameters.filter = '{{ board_filter }}';
+      {% if board_filter %}evt.detail.parameters.filter = '{{ board_filter }}';{% endif %}
+      {% if board_mine %}evt.detail.parameters.mine = '1';{% endif %}
     }
   });
   {% endif %}
@@ -211,13 +213,30 @@
     {% endif %}
     {% comment %}
       Filter: All, Overdue, Extended, High Priority, Open or Closed, in
-      every view. Drawn
+      every view, keeping "Show only my tasks" as it is. Drawn
       like the dropdowns on the Tasks page in the sidebar: a white button
       that always reads "Filter", and a menu with the current choice in bold.
       Each choice is a link, so a filtered board has its own address (the
       Project Overview's Overdue number opens ?filter=overdue).
     {% endcomment %}
     {% url 'tasks:board' project_pk=project.pk as board_url %}
+    {% comment %}
+      Show only my tasks: the tasks the viewer is assigned to or reviews, in
+      every view, with the Filter menu's choice on top. Like the Filter, it
+      lives in the address (?mine=1), so ticking it reloads the board with
+      it and a link keeps it; the Filter menu's links carry it too.
+    {% endcomment %}
+    <form method="get" action="{{ board_url }}" class="inline-flex items-center">
+      {% if board_filter %}<input type="hidden" name="filter" value="{{ board_filter }}">{% endif %}
+      <label class="inline-flex items-center gap-2 text-sm text-gray-600 cursor-pointer select-none px-1">
+        <input type="checkbox" name="mine" value="1" id="board-mine"
+               class="checkbox checkbox-sm checkbox-primary"
+               {% if board_mine %}checked{% endif %}
+               onchange="this.form.submit()">
+        Show only my tasks
+      </label>
+      <noscript><button type="submit" class="btn btn-xs ml-2">Apply</button></noscript>
+    </form>
     <div x-data="{ open: false }" class="relative w-fit"
          @keydown.escape="open = false" @click.outside="open = false">
       <button type="button" @click="open = !open" :aria-expanded="open.toString()"
@@ -233,7 +252,7 @@
            x-transition:leave="transition ease-in duration-75" x-transition:leave-start="opacity-100 scale-100" x-transition:leave-end="opacity-0 scale-95"
            class="absolute right-0 mt-1 w-40 bg-white rounded-xl shadow-lg border border-gray-100 py-1 z-30">
         {% for value, label in board_filters %}
-          <a href="{{ board_url }}{% if value %}?filter={{ value }}{% endif %}"
+          <a href="{{ board_url }}{% if value and board_mine %}?filter={{ value }}&amp;mine=1{% elif value %}?filter={{ value }}{% elif board_mine %}?mine=1{% endif %}"
              class="block w-full text-left px-4 py-2 text-sm text-gray-900 hover:bg-gray-50 transition-colors whitespace-nowrap {% if value == board_filter %}font-semibold bg-gray-50{% else %}font-normal{% endif %}"
              {% if value == board_filter %}aria-current="true"{% endif %}>{{ label }}</a>
         {% endfor %}
@@ -508,9 +527,10 @@
     }
 
     function initKanbanSortable() {
-      {% if board_filter %}
+      {% if board_filter or board_mine %}
       // A drop position among the filtered cards alone is not a position in
-      // the column, so a filtered board does not reorder.
+      // the column, so a filtered board does not reorder -- nor one showing
+      // only the viewer's tasks.
       return;
       {% endif %}
       document.querySelectorAll('.kanban-column-list').forEach(function (el) {
