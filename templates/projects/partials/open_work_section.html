@@ -20,21 +20,14 @@ JavaScript every row shows and the toggle is hidden.
 {% endcomment %}
 <section id="dashboard-open-work" aria-labelledby="dashboard-open-work-heading" class="flex flex-col gap-3">
   <div class="flex items-center gap-3 flex-wrap">
-    {% if open_work_in_project %}
-      {# Headed like the Overview's other sections (About, Recent activity). #}
-      <h2 id="dashboard-open-work-heading" tabindex="-1"
-          class="text-lg font-semibold text-brand-navy focus:outline-none">
-        {{ open_work_heading }}
-      </h2>
-    {% else %}
-      {# Small-uppercase grey, the app's label treatment for a heading over a #}
-      {# list (the Kanban column heads, the task pane's section heads). Still an #}
-      {# <h2>: this labels a real section, only its type has changed. #}
-      <h2 id="dashboard-open-work-heading" tabindex="-1"
-          class="text-sm font-semibold uppercase tracking-wide text-brand-text/70 focus:outline-none">
-        {{ open_work_heading }}
-      </h2>
-    {% endif %}
+    {# Small-uppercase grey, the app's label treatment for a heading over a #}
+    {# list (the Kanban column heads, the task pane's section heads), on the #}
+    {# Overview as on the Dashboard. Still an <h2>: this labels a real #}
+    {# section, only its type has changed. #}
+    <h2 id="dashboard-open-work-heading" tabindex="-1"
+        class="text-sm font-semibold uppercase tracking-wide text-brand-text/70 focus:outline-none">
+      {{ open_work_heading }}
+    </h2>
     <form method="get" id="filter-form-open-work" class="ml-auto flex items-center gap-2 flex-wrap justify-end">
       {% if project_options %}
         <input type="hidden" name="project" id="project-input-open-work" value="{{ current_project }}">
