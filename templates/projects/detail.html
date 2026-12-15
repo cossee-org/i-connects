@@ -276,6 +276,49 @@
     document.body.addEventListener('task-updated', handleTaskChange);
     document.addEventListener('task-deleted', function () { window.location.reload(); });
   })();
+
+  // "Your active tasks": fetched again as soon as the task pane or the task
+  // dialog changes a task -- a part ticked Done, Reviewed or Verified, a
+  // tick taken back, the task closed or reopened -- so each row's status
+  // follows at once, the pane still open. A task that no longer waits on
+  // the viewer drops off the list. Marked as the request leaves (the swap
+  // may replace the button that sent it) and fetched once it has succeeded.
+  (function () {
+    var url = '{% url "projects:open_work" pk=project.pk %}';
+    var timer = null;
+
+    function refreshOpenWork() {
+      clearTimeout(timer);
+      // A short wait folds several quick ticks into one fetch.
+      timer = setTimeout(function () {
+        if (!document.getElementById('dashboard-open-work')) return;
+        htmx.ajax('GET', url + window.location.search, {
+          target: '#dashboard-open-work', swap: 'outerHTML'
+        });
+      }, 150);
+    }
+
+    document.addEventListener('htmx:beforeRequest', function (evt) {
+      var d = evt.detail;
+      var verb = d && d.requestConfig && d.requestConfig.verb;
+      if (!verb || verb.toLowerCase() === 'get' || !d.xhr) return;
+      var pane = document.getElementById('task-pane-body');
+      var dialog = document.getElementById('task-modal');
+      if ((pane && pane.contains(d.elt)) || (dialog && dialog.contains(d.elt))) {
+        d.xhr.changesTask = true;
+      }
+    });
+    document.addEventListener('htmx:afterRequest', function (evt) {
+      var d = evt.detail;
+      if (d && d.successful && d.xhr && d.xhr.changesTask) refreshOpenWork();
+    });
+
+    // Back from the full task page: the browser may show the Overview as
+    // it was left, from its cache.
+    window.addEventListener('pageshow', function (evt) {
+      if (evt.persisted) refreshOpenWork();
+    });
+  })();
 </script>
 
 {% else %}

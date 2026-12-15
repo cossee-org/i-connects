@@ -3860,3 +3860,64 @@ def test_project_overview_hides_the_list_from_non_members(client, user, other_us
     assert response.status_code == 200
     assert 'id="dashboard-open-work"' not in content
     assert "open_work" not in response.context
+
+
+@pytest.mark.django_db
+def test_project_open_work_partial_follows_a_marked_part(client, user):
+    """The list the Overview fetches again after a tick: a part marked done
+    turns the row from To Do to To Verify for a Lead, at once."""
+    from apps.tasks.models import TaskLog
+
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Live", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    member = ProjectMember.objects.filter(project=project, users=user).first()
+    task = _task(project, member, "Ticked task")
+    task.assigned_members.add(member)
+
+    client.force_login(user)
+    url = reverse("projects:open_work", kwargs={"pk": project.pk})
+
+    before = client.get(url)
+    assert before.status_code == 200
+    content = before.content.decode()
+    # The section alone, ready to swap in for the page's own.
+    assert '<section id="dashboard-open-work"' in content
+    assert "<html" not in content
+    assert ">To Do</span>" in content and ">To Verify</span>" not in content
+    assert "no-cache" in before.headers.get("Cache-Control", "")
+
+    TaskLog.objects.create(task=task, assigned_to=member, status=TaskStatus.COMPLETED)
+    after = client.get(url).content.decode()
+    assert ">To Verify</span>" in after and ">To Do</span>" not in after
+
+    # The page's Type and Sort come along.
+    narrowed = client.get(url, {"type": "todo"})
+    assert narrowed.context["current_type"] == "todo"
+    assert "No tasks to do for you in this project right now." in narrowed.content.decode()
+
+
+@pytest.mark.django_db
+def test_project_open_work_partial_is_for_members_only(client, user, other_user):
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Closed door", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    url = reverse("projects:open_work", kwargs={"pk": project.pk})
+    assert client.get(url).status_code == 302  # to sign in
+    client.force_login(other_user)
+    assert client.get(url).status_code == 403
+
+
+@pytest.mark.django_db
+def test_project_overview_fetches_its_list_again_after_a_change(client, user):
+    """The Overview's script points at the list's own address."""
+    project = create_project_with_owner(
+        user=user,
+        form_data={"name": "Wired", "status": ProjectStatus.ACTIVE, "is_public": True},
+    )
+    client.force_login(user)
+    content = client.get(reverse("projects:detail", kwargs={"pk": project.pk})).content.decode()
+    assert reverse("projects:open_work", kwargs={"pk": project.pk}) in content
+    assert "changesTask" in content

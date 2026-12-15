@@ -744,6 +744,27 @@ class ProjectDetailView(DetailView):
         return context
 
 
+@method_decorator(never_cache, name="dispatch")
+class ProjectOpenWorkPartialView(ProjectMemberRequiredMixin, ProjectContextMixin, TemplateView):
+    """HTMX partial: the Overview's "Your active tasks" list, counted afresh.
+
+    The Overview fetches it again whenever the task pane or the task dialog
+    changes a task -- a part marked done, reviewed or verified, the task
+    closed or reopened -- so each row's status pills follow at once, with
+    the pane still open, and again when the page comes back from the
+    browser's cache. ``?type=`` and ``?sort=`` are the page's own.
+    """
+
+    template_name = "projects/partials/open_work_section.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(
+            OpenWork(self.request.user, self.request.GET, project=self.project).context()
+        )
+        return context
+
+
 class ProjectCreateView(LoginRequiredMixin, CreateView):
     model = Project
     form_class = ProjectForm
