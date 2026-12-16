@@ -147,7 +147,7 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
     The description is paragraphs separated by a blank line:
     'Schedule for task "<name>" in project "<project>"', then "Starts on
     <date> <zone>" (when set), "Ends on <date> <zone>" (when set) and
-    "Access the task on i-CONNECTS <link>" (when given). The event's UID is
+    "Access on i-CONNECTS <link>" (when given). The event's UID is
     the same
     across downloads, whichever shape it takes, so importing the file again
     replaces the event rather than adding a copy.
@@ -162,7 +162,7 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
     if due is not None:
         details.append(f"Ends on {format_when(due, due_zone)} ({due_zone})")
     if url:
-        details.append(f"Access the task on i-CONNECTS {url}")
+        details.append(f"Access on i-CONNECTS {url}")
 
     if start is not None and due is not None and start < due:
         begin, end = start, due

@@ -172,7 +172,7 @@ def test_task_with_both_dates_is_one_event_spanning_them(pm_user, user):
         'Schedule for task "Write chapter" in project "Deadlines"',
         "Starts on Jan 4\\, 2027 9:00 AM MST (America/Denver)",
         "Ends on Jan 15\\, 2027 5:00 PM MST (America/Denver)",
-        "Access the task on i-CONNECTS https://example.org/t/1",
+        "Access on i-CONNECTS https://example.org/t/1",
     ])
     assert event["URL"] == "https://example.org/t/1"
 
@@ -189,7 +189,7 @@ def test_task_with_one_date_is_a_short_event_at_it(pm_user, user):
     assert due["SUMMARY"] == "i-CONNECTS: Write chapter"
     assert (due["DTSTART"], due["DTEND"]) == ("20270116T000000Z", "20270116T003000Z")
     assert "Starts on" not in due["DESCRIPTION"]
-    assert "Access the task" not in due["DESCRIPTION"]
+    assert "Access on" not in due["DESCRIPTION"]
 
     task.deadline = None
     task.start_date = datetime(2027, 1, 4, 9, 0, tzinfo=DENVER)
