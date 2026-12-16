@@ -169,10 +169,10 @@ def test_task_with_both_dates_is_one_event_spanning_them(pm_user, user):
     assert event["DTEND"] == "20270116T000000Z"
     # Paragraphs separated by a blank line, each date in the task's own zone.
     assert event["DESCRIPTION"] == "\\n\\n".join([
-        'Schedule for task "Write chapter" in project "Deadlines".',
+        'Schedule for task "Write chapter" in project "Deadlines"',
         "Starts on Jan 4\\, 2027 9:00 AM MST (America/Denver)",
         "Ends on Jan 15\\, 2027 5:00 PM MST (America/Denver)",
-        "Access the task in i-CONNECTS https://example.org/t/1",
+        "Access the task on i-CONNECTS https://example.org/t/1",
     ])
     assert event["URL"] == "https://example.org/t/1"
 
