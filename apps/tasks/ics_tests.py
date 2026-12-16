@@ -266,14 +266,21 @@ def test_task_calendar_file_is_refused_to_non_members(client, pm_user, user, oth
 
 
 @pytest.mark.django_db
-def test_task_page_links_to_the_calendar_file_only_when_dated(client, pm_user, user):
+@pytest.mark.parametrize("view", ["tasks:detail", "tasks:detail_pane"])
+def test_more_actions_menu_offers_the_calendar_file_only_when_dated(
+    client, pm_user, user, view
+):
     project, task, _lead, _ = _setup(pm_user, user)
     client.force_login(user)
-    detail = reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk})
+    page = reverse(view, kwargs={"project_pk": project.pk, "pk": task.pk})
 
-    assert _file_url(project, task) in client.get(detail).content.decode()
+    html = client.get(page).content.decode()
+    menu = html[html.index('aria-label="More actions"'):]
+    menu = menu[: menu.index("</details>")]
+    assert _file_url(project, task) in menu
+    assert "Download .ics file" in menu
 
     task.deadline = None
     task.save()
 
-    assert _file_url(project, task) not in client.get(detail).content.decode()
+    assert _file_url(project, task) not in client.get(page).content.decode()
