@@ -273,7 +273,7 @@ def test_task_calendar_file_downloads_for_a_member(client, pm_user, user):
     assert response.status_code == 200
     assert response["Content-Type"].startswith("text/calendar")
     assert response["Content-Disposition"] == (
-        f'attachment; filename="write-chapter-{task.pk}.ics"'
+        f'attachment; filename="i-CONNECTS-write-chapter-{task.pk}.ics"'
     )
     [due] = _events(response.content.decode())
     assert due["URL"].endswith(

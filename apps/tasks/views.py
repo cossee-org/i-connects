@@ -4310,7 +4310,7 @@ class TaskCalendarFileView(LoginRequiredMixin, ProjectContextMixin, View):
         )
         ics_text = build_task_ics(task, self.project_member, url=url)
         response = HttpResponse(ics_text, content_type="text/calendar; charset=utf-8")
-        filename = f"{slugify(task.name) or 'task'}-{task.pk}.ics"
+        filename = f"i-CONNECTS-{slugify(task.name) or 'task'}-{task.pk}.ics"
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response
 
