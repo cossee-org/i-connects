@@ -163,7 +163,7 @@ def test_task_with_both_dates_is_one_event_spanning_them(pm_user, user):
 
     [event] = _events(build_task_ics(task, url="https://example.org/t/1"))
 
-    assert event["SUMMARY"] == "i-CONNECTS Task – Write chapter"
+    assert event["SUMMARY"] == "i-CONNECTS Task: Write chapter"
     assert event["UID"] == f"task-{task.pk}@iconnects"
     assert event["DTSTART"] == "20270104T160000Z"
     assert event["DTEND"] == "20270116T000000Z"
@@ -187,7 +187,7 @@ def test_task_with_one_date_is_a_short_event_at_it(pm_user, user):
 
     [due] = _events(build_task_ics(task))
 
-    assert due["SUMMARY"] == "i-CONNECTS Task – Due: Write chapter"
+    assert due["SUMMARY"] == "i-CONNECTS Task: Due: Write chapter"
     assert (due["DTSTART"], due["DTEND"]) == ("20270116T000000Z", "20270116T003000Z")
     assert "Starts:" not in due["DESCRIPTION"]
     assert "Link:" not in due["DESCRIPTION"]
@@ -197,7 +197,7 @@ def test_task_with_one_date_is_a_short_event_at_it(pm_user, user):
     task.save()
 
     [start] = _events(build_task_ics(task))
-    assert start["SUMMARY"] == "i-CONNECTS Task – Starts: Write chapter"
+    assert start["SUMMARY"] == "i-CONNECTS Task: Starts: Write chapter"
     assert (start["DTSTART"], start["DTEND"]) == ("20270104T160000Z", "20270104T163000Z")
     assert start["UID"] == due["UID"]
     assert "Due:" not in start["DESCRIPTION"]
@@ -212,7 +212,7 @@ def test_start_not_before_deadline_falls_back_to_the_deadline(pm_user, user):
 
     [event] = _events(build_task_ics(task))
 
-    assert event["SUMMARY"] == "i-CONNECTS Task – Due: Write chapter"
+    assert event["SUMMARY"] == "i-CONNECTS Task: Due: Write chapter"
     assert event["DTSTART"] == "20270116T000000Z"
 
 

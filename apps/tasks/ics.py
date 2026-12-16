@@ -122,9 +122,9 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
     """Build an RFC 5545 VCALENDAR string for one task, as one event.
 
     - Start date and deadline: one event spanning them, titled
-      "i-CONNECTS Task – <name>".
-    - Only a deadline: a short "i-CONNECTS Task – Due: <name>" at it.
-    - Only a start date: a short "i-CONNECTS Task – Starts: <name>" at it.
+      "i-CONNECTS Task: <name>".
+    - Only a deadline: a short "i-CONNECTS Task: Due: <name>" at it.
+    - Only a start date: a short "i-CONNECTS Task: Starts: <name>" at it.
     - Neither: no event.
 
     A start date that is not before the deadline cannot make a range, so the
@@ -172,7 +172,7 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
             f"DTSTAMP:{_format_utc(timezone.now())}",
             f"DTSTART:{_format_utc(begin)}",
             f"DTEND:{_format_utc(end)}",
-            f"SUMMARY:{_escape(f'{TASK_EVENT_PREFIX} – {title}')}",
+            f"SUMMARY:{_escape(f'{TASK_EVENT_PREFIX}: {title}')}",
             f"DESCRIPTION:{_escape_multiline(chr(10).join(details))}",
         ]
         if url:
