@@ -65,8 +65,8 @@ statement for your manuscript.
 - **Bulk CSV import** for seeding a board with dozens of tasks at once.
 - **Calendar feed** (iCalendar) of project milestones for Google Calendar,
   Apple Calendar or Outlook.
-- **Add a task to your calendar**: download any dated task as an .ics file,
-  with a "Starts" event at its start date and a "Due" event at its deadline
+- **Add a task to your calendar**: download any dated task as an .ics file
+  from its ⋯ menu: one event running from its start date to its deadline
   (your own dates, if a lead gave you some).
 - **GitHub links**: a task can point at a GitHub issue or pull request.
 

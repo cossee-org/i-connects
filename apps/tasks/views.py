@@ -4294,8 +4294,8 @@ class MilestoneCalendarView(LoginRequiredMixin, ProjectContextMixin, View):
 
 
 class TaskCalendarFileView(LoginRequiredMixin, ProjectContextMixin, View):
-    """Download one task as an .ics file: a "Starts" event at its start
-    date and a "Due" event at its deadline. The dates are the viewer's own
+    """Download one task as an .ics file: one event spanning its start
+    date and deadline, or a short one at whichever it has. The dates are the viewer's own
     where a Lead gave them some, else the task's (see ``build_task_ics``).
     Open to the project's members, like the task page."""
 

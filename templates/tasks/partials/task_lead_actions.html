@@ -58,7 +58,7 @@
         </button>
       </li>
       {% if task.start_date or task.deadline %}
-        {# A "Starts" and a "Due" event, in the viewer's own dates where a Lead gave them some. #}
+        {# One event from start to deadline, in the viewer's own dates where a Lead gave them some. #}
         <li>
           <a href="{% url 'tasks:calendar_file' project_pk=project.pk pk=task.pk %}"
              download data-task-ics class="text-brand-text hover:text-brand-text"

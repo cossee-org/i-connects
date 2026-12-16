@@ -154,44 +154,43 @@ def _file_url(project, task):
 
 
 @pytest.mark.django_db
-def test_task_with_both_dates_gives_a_start_and_a_due_event(pm_user, user):
+def test_task_with_both_dates_is_one_event_spanning_them(pm_user, user):
     _project, task, _lead, _ = _setup(pm_user, user)
     task.timezone = "America/Denver"
     task.start_date = datetime(2027, 1, 4, 9, 0, tzinfo=DENVER)
     task.deadline = datetime(2027, 1, 15, 17, 0, tzinfo=DENVER)
     task.save()
 
-    start, due = _events(build_task_ics(task, url="https://example.org/t/1"))
+    [event] = _events(build_task_ics(task, url="https://example.org/t/1"))
 
-    assert start["SUMMARY"] == "i-CONNECTS Task – Starts: Write chapter"
-    assert start["UID"] == f"task-{task.pk}-start@iconnects"
-    assert start["DTSTART"] == "20270104T160000Z"
-    assert start["DTEND"] == "20270104T163000Z"
-    assert due["SUMMARY"] == "i-CONNECTS Task – Due: Write chapter"
-    assert due["UID"] == f"task-{task.pk}-due@iconnects"
-    assert due["DTSTART"] == "20270116T000000Z"
-    # Both events carry the same labelled description, with the task's own zone.
-    assert due["DESCRIPTION"] == start["DESCRIPTION"] == "\\n".join([
+    assert event["SUMMARY"] == "i-CONNECTS Task – Write chapter"
+    assert event["UID"] == f"task-{task.pk}@iconnects"
+    assert event["DTSTART"] == "20270104T160000Z"
+    assert event["DTEND"] == "20270116T000000Z"
+    # Labelled details, each date in the task's own zone.
+    assert event["DESCRIPTION"] == "\\n".join([
         "Task: Write chapter",
         "Project: Deadlines",
         "Starts: Jan 4\\, 2027 9:00 AM MST (America/Denver)",
         "Due: Jan 15\\, 2027 5:00 PM MST (America/Denver)",
         "Link: https://example.org/t/1",
     ])
-    assert due["URL"] == "https://example.org/t/1"
+    assert event["URL"] == "https://example.org/t/1"
 
 
 @pytest.mark.django_db
-def test_task_with_one_date_gives_one_event(pm_user, user):
+def test_task_with_one_date_is_a_short_event_at_it(pm_user, user):
     _project, task, _lead, _ = _setup(pm_user, user)
     task.start_date = None
+    task.deadline = datetime(2027, 1, 15, 17, 0, tzinfo=DENVER)
     task.save()
 
-    events = _events(build_task_ics(task))
+    [due] = _events(build_task_ics(task))
 
-    assert [e["SUMMARY"] for e in events] == ["i-CONNECTS Task – Due: Write chapter"]
-    assert "Starts:" not in events[0]["DESCRIPTION"]
-    assert "Link:" not in events[0]["DESCRIPTION"]
+    assert due["SUMMARY"] == "i-CONNECTS Task – Due: Write chapter"
+    assert (due["DTSTART"], due["DTEND"]) == ("20270116T000000Z", "20270116T003000Z")
+    assert "Starts:" not in due["DESCRIPTION"]
+    assert "Link:" not in due["DESCRIPTION"]
 
     task.deadline = None
     task.start_date = datetime(2027, 1, 4, 9, 0, tzinfo=DENVER)
@@ -199,22 +198,37 @@ def test_task_with_one_date_gives_one_event(pm_user, user):
 
     [start] = _events(build_task_ics(task))
     assert start["SUMMARY"] == "i-CONNECTS Task – Starts: Write chapter"
+    assert (start["DTSTART"], start["DTEND"]) == ("20270104T160000Z", "20270104T163000Z")
+    assert start["UID"] == due["UID"]
     assert "Due:" not in start["DESCRIPTION"]
 
 
 @pytest.mark.django_db
-def test_task_events_follow_daylight_saving(pm_user, user):
+def test_start_not_before_deadline_falls_back_to_the_deadline(pm_user, user):
+    _project, task, _lead, _ = _setup(pm_user, user)
+    task.deadline = datetime(2027, 1, 15, 17, 0, tzinfo=DENVER)
+    task.start_date = task.deadline
+    task.save()
+
+    [event] = _events(build_task_ics(task))
+
+    assert event["SUMMARY"] == "i-CONNECTS Task – Due: Write chapter"
+    assert event["DTSTART"] == "20270116T000000Z"
+
+
+@pytest.mark.django_db
+def test_task_range_follows_daylight_saving(pm_user, user):
     _project, task, _lead, _ = _setup(pm_user, user)
     task.timezone = "America/Denver"
     task.start_date = datetime(2027, 3, 1, 9, 0, tzinfo=DENVER)  # MST, UTC-7
     task.deadline = datetime(2027, 3, 22, 9, 0, tzinfo=DENVER)  # MDT, UTC-6
     task.save()
 
-    start, due = _events(build_task_ics(task))
+    [event] = _events(build_task_ics(task))
 
-    assert start["DTSTART"] == "20270301T160000Z"
-    assert due["DTSTART"] == "20270322T150000Z"
-    assert "MDT" in due["DESCRIPTION"]
+    assert event["DTSTART"] == "20270301T160000Z"
+    assert event["DTEND"] == "20270322T150000Z"
+    assert "MDT" in event["DESCRIPTION"]
 
 
 @pytest.mark.django_db
