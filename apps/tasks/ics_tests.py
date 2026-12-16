@@ -127,7 +127,7 @@ from datetime import timezone as dt_timezone  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402
 
 from apps.tasks.deadline_tests import _setup  # noqa: E402
-from apps.tasks.ics import _fold, build_task_ics  # noqa: E402
+from apps.tasks.ics import _fold, build_task_ics, task_event_title  # noqa: E402
 from apps.tasks.models import AssigneeDeadline  # noqa: E402
 
 DENVER = ZoneInfo("America/Denver")
@@ -163,7 +163,7 @@ def test_task_with_both_dates_is_one_event_spanning_them(pm_user, user):
 
     [event] = _events(build_task_ics(task, url="https://example.org/t/1"))
 
-    assert event["SUMMARY"] == "i-CONNECTS Task: Write chapter"
+    assert event["SUMMARY"] == "i-CONNECTS: Write chapter"
     assert event["UID"] == f"task-{task.pk}@iconnects"
     assert event["DTSTART"] == "20270104T160000Z"
     assert event["DTEND"] == "20270116T000000Z"
@@ -186,7 +186,7 @@ def test_task_with_one_date_is_a_short_event_at_it(pm_user, user):
 
     [due] = _events(build_task_ics(task))
 
-    assert due["SUMMARY"] == "i-CONNECTS Task: Due: Write chapter"
+    assert due["SUMMARY"] == "i-CONNECTS: Write chapter"
     assert (due["DTSTART"], due["DTEND"]) == ("20270116T000000Z", "20270116T003000Z")
     assert "Starts on" not in due["DESCRIPTION"]
     assert "Access the task" not in due["DESCRIPTION"]
@@ -196,7 +196,7 @@ def test_task_with_one_date_is_a_short_event_at_it(pm_user, user):
     task.save()
 
     [start] = _events(build_task_ics(task))
-    assert start["SUMMARY"] == "i-CONNECTS Task: Starts: Write chapter"
+    assert start["SUMMARY"] == "i-CONNECTS: Write chapter"
     assert (start["DTSTART"], start["DTEND"]) == ("20270104T160000Z", "20270104T163000Z")
     assert start["UID"] == due["UID"]
     assert "Ends on" not in start["DESCRIPTION"]
@@ -211,7 +211,7 @@ def test_start_not_before_deadline_falls_back_to_the_deadline(pm_user, user):
 
     [event] = _events(build_task_ics(task))
 
-    assert event["SUMMARY"] == "i-CONNECTS Task: Due: Write chapter"
+    assert event["SUMMARY"] == "i-CONNECTS: Write chapter"
     assert event["DTSTART"] == "20270116T000000Z"
 
 
@@ -249,6 +249,17 @@ def test_member_gets_their_own_dates(pm_user, user, other_user):
     assert ari_due["DTSTART"] == "20270120T120000Z"
     assert "(Asia/Tokyo)" in ari_due["DESCRIPTION"]
     assert bo_due["DTSTART"] == "20270116T000000Z"
+
+
+def test_long_task_names_are_cut_short_in_the_title():
+    assert task_event_title("Write chapter") == "i-CONNECTS: Write chapter"
+    exact = "x" * 48
+    assert task_event_title(exact) == "i-CONNECTS: " + exact
+
+    title = task_event_title("Screen every abstract from the 2024 database search " * 2)
+
+    assert len(title) <= 60
+    assert title == "i-CONNECTS: Screen every abstract from the 2024 database..."
 
 
 def test_long_lines_are_folded_at_75_octets():

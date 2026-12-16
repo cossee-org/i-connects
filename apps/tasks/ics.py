@@ -25,8 +25,20 @@ _LINE_ENDING = "\r\n"
 _FOLD_OCTETS = 75
 # How long a task's event lasts when it has only one of its two dates.
 TASK_EVENT_LENGTH = timedelta(minutes=30)
-# What a task's event titles start with, so they stand out in a calendar.
-TASK_EVENT_PREFIX = "i-CONNECTS Task"
+# What a task's event title starts with, so it stands out in a calendar.
+TASK_EVENT_PREFIX = "i-CONNECTS: "
+# The longest a task's event title gets; a longer task name is cut short
+# and ends in "...".
+TASK_EVENT_TITLE_MAX = 60
+
+
+def task_event_title(name: str) -> str:
+    """ "i-CONNECTS: <name>", the name cut short with "..." when the whole
+    would run past ``TASK_EVENT_TITLE_MAX`` characters."""
+    room = TASK_EVENT_TITLE_MAX - len(TASK_EVENT_PREFIX)
+    if len(name) > room:
+        name = name[: room - 3].rstrip() + "..."
+    return TASK_EVENT_PREFIX + name
 
 
 def _escape(value: str) -> str:
@@ -121,11 +133,11 @@ def build_ics(milestones: Iterable[Milestone], *, calendar_name: str) -> str:
 def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
     """Build an RFC 5545 VCALENDAR string for one task, as one event.
 
-    - Start date and deadline: one event spanning them, titled
-      "i-CONNECTS Task: <name>".
-    - Only a deadline: a short "i-CONNECTS Task: Due: <name>" at it.
-    - Only a start date: a short "i-CONNECTS Task: Starts: <name>" at it.
+    - Start date and deadline: one event spanning them.
+    - Only one of the two: a short event at it.
     - Neither: no event.
+
+    The event is titled "i-CONNECTS: <name>" (see :func:`task_event_title`).
 
     A start date that is not before the deadline cannot make a range, so the
     task is shown at its deadline alone. The dates are ``member``'s own where
@@ -153,13 +165,13 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
         details.append(f"Access the task in i-CONNECTS {url}")
 
     if start is not None and due is not None and start < due:
-        title, begin, end = task.name, start, due
+        begin, end = start, due
     elif due is not None:
-        title, begin, end = f"Due: {task.name}", due, due + TASK_EVENT_LENGTH
+        begin, end = due, due + TASK_EVENT_LENGTH
     elif start is not None:
-        title, begin, end = f"Starts: {task.name}", start, start + TASK_EVENT_LENGTH
+        begin, end = start, start + TASK_EVENT_LENGTH
     else:
-        title = None
+        begin = None
 
     lines: list[str] = [
         "BEGIN:VCALENDAR",
@@ -168,14 +180,14 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
     ]
-    if title is not None:
+    if begin is not None:
         lines += [
             "BEGIN:VEVENT",
             f"UID:task-{task.pk}@iconnects",
             f"DTSTAMP:{_format_utc(timezone.now())}",
             f"DTSTART:{_format_utc(begin)}",
             f"DTEND:{_format_utc(end)}",
-            f"SUMMARY:{_escape(f'{TASK_EVENT_PREFIX}: {title}')}",
+            f"SUMMARY:{_escape(task_event_title(task.name))}",
             f"DESCRIPTION:{_escape_multiline((chr(10) * 2).join(details))}",
         ]
         if url:
