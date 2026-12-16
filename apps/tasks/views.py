@@ -80,7 +80,7 @@ from apps.tasks.forms import (
     TaskForm,
     TaskMilestoneForm,
 )
-from apps.tasks.ics import build_ics
+from apps.tasks.ics import build_ics, build_task_ics
 from apps.tasks.timezones import (
     DEFAULT_DUE_TIME,
     DEFAULT_START_TIME,
@@ -4289,6 +4289,28 @@ class MilestoneCalendarView(LoginRequiredMixin, ProjectContextMixin, View):
             ics_text, content_type="text/calendar; charset=utf-8"
         )
         filename = f"milestones-{slugify(self.project.name) or self.project.pk}.ics"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
+
+
+class TaskCalendarFileView(LoginRequiredMixin, ProjectContextMixin, View):
+    """Download one task as an .ics file: a "Starts" event at its start
+    date and a "Due" event at its deadline. The dates are the viewer's own
+    where a Lead gave them some, else the task's (see ``build_task_ics``).
+    Open to the project's members, like the task page."""
+
+    def get(self, request, *args, **kwargs):
+        task = get_object_or_404(
+            Task.objects.select_related("project").prefetch_related("assignee_deadlines"),
+            project=self.project,
+            pk=kwargs["pk"],
+        )
+        url = request.build_absolute_uri(
+            reverse("tasks:detail", kwargs={"project_pk": self.project.pk, "pk": task.pk})
+        )
+        ics_text = build_task_ics(task, self.project_member, url=url)
+        response = HttpResponse(ics_text, content_type="text/calendar; charset=utf-8")
+        filename = f"{slugify(task.name) or 'task'}-{task.pk}.ics"
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response
 

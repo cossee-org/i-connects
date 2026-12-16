@@ -60,6 +60,11 @@ urlpatterns = [
         name="detail",
     ),
     path(
+        "projects/<int:project_pk>/tasks/<int:pk>/event.ics",
+        views.TaskCalendarFileView.as_view(),
+        name="calendar_file",
+    ),
+    path(
         "projects/<int:project_pk>/tasks/<int:pk>/pane/",
         views.TaskDetailPaneView.as_view(),
         name="detail_pane",

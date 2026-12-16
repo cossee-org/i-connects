@@ -1,25 +1,30 @@
-"""ICS (iCalendar, RFC 5545) export for project milestones.
+"""ICS (iCalendar, RFC 5545) export for project milestones and single tasks.
 
 Hand-rolled because the output is simple enough not to warrant a new
 dependency. Produces a ``text/calendar`` payload that researchers can
-subscribe to from Google Calendar, Apple Calendar, or Outlook.
+import into Google Calendar, Apple Calendar, or Outlook.
 
-Note: RFC 5545 line folding at 75 octets is not implemented here — most
-modern calendar clients accept un-folded lines. Revisit if a client
-rejects the feed.
+Times are written in UTC, so each event lands on the right instant and the
+calendar app shows it in the reader's own zone. A task's own zone does not
+travel with the event; :func:`build_task_ics` names it in the description.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Iterable
 
 from django.utils import timezone
 
-from apps.tasks.models import Milestone
+from apps.tasks.models import Milestone, Task
+from apps.tasks.timezones import format_when
 
 
 _LINE_ENDING = "\r\n"
+# RFC 5545 §3.1: content lines longer than this many octets are folded.
+_FOLD_OCTETS = 75
+# How long a task's "Starts" and "Due" events last.
+TASK_EVENT_LENGTH = timedelta(minutes=30)
 
 
 def _escape(value: str) -> str:
@@ -41,6 +46,32 @@ def _format_utc(dt: datetime) -> str:
     if timezone.is_naive(dt):
         dt = timezone.make_aware(dt, timezone.get_current_timezone())
     return dt.astimezone(dt_timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _fold(line: str) -> str:
+    """Fold a content line at 75 octets (RFC 5545 §3.1): each continuation
+    starts with a space. Never splits a multi-byte UTF-8 character."""
+    if len(line.encode("utf-8")) <= _FOLD_OCTETS:
+        return line
+    pieces: list[str] = []
+    current = ""
+    size = 0
+    limit = _FOLD_OCTETS
+    for char in line:
+        width = len(char.encode("utf-8"))
+        if size + width > limit:
+            pieces.append(current)
+            # Continuation lines spend one octet on the leading space.
+            current, size, limit = char, width, _FOLD_OCTETS - 1
+        else:
+            current += char
+            size += width
+    pieces.append(current)
+    return (_LINE_ENDING + " ").join(pieces)
+
+
+def _serialize(lines: list[str]) -> str:
+    return _LINE_ENDING.join(_fold(line) for line in lines) + _LINE_ENDING
 
 
 def build_ics(milestones: Iterable[Milestone], *, calendar_name: str) -> str:
@@ -82,4 +113,57 @@ def build_ics(milestones: Iterable[Milestone], *, calendar_name: str) -> str:
         lines.append("END:VEVENT")
 
     lines.append("END:VCALENDAR")
-    return _LINE_ENDING.join(lines) + _LINE_ENDING
+    return _serialize(lines)
+
+
+def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
+    """Build an RFC 5545 VCALENDAR string for one task.
+
+    The task becomes up to two short events: "Starts: <name>" at its start
+    date and "Due: <name>" at its deadline, each left out when that date is
+    not set. The dates are ``member``'s own where a Lead gave them some
+    (their original part, see :meth:`Task.part_date`), else the task's;
+    pass ``member=None`` for the task's own.
+
+    Each event keeps the same UID across downloads, so importing the file
+    again updates the events rather than adding copies.
+    """
+    entries = task.date_entries()
+    lines: list[str] = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//i-CONNECTS//Tasks//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+    ]
+    dtstamp = _format_utc(timezone.now())
+
+    for field, kind, label in (
+        ("start_date", "start", "Starts"),
+        ("deadline", "due", "Due"),
+    ):
+        value, zone, _source = task.part_date(member, field, entries=entries)
+        if value is None:
+            continue
+
+        details = [
+            f"{label} {format_when(value, zone)} ({zone})",
+            f"Project: {task.project.name}",
+        ]
+        if url:
+            details.append(url)
+
+        lines.append("BEGIN:VEVENT")
+        lines.append(f"UID:task-{task.pk}-{kind}@iconnects")
+        lines.append(f"DTSTAMP:{dtstamp}")
+        lines.append(f"DTSTART:{_format_utc(value)}")
+        lines.append(f"DTEND:{_format_utc(value + TASK_EVENT_LENGTH)}")
+        lines.append(f"SUMMARY:{_escape(f'{label}: {task.name}')}")
+        lines.append(f"DESCRIPTION:{_escape_multiline(chr(10).join(details))}")
+        if url:
+            lines.append(f"URL:{url}")
+        lines.append("TRANSP:TRANSPARENT")
+        lines.append("END:VEVENT")
+
+    lines.append("END:VCALENDAR")
+    return _serialize(lines)

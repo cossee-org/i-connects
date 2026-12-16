@@ -117,3 +117,163 @@ def test_milestone_calendar_requires_project_membership(client, user, other_user
     )
 
     assert response.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# One task as an .ics file
+# ---------------------------------------------------------------------------
+
+from datetime import timezone as dt_timezone  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+from apps.tasks.deadline_tests import _setup  # noqa: E402
+from apps.tasks.ics import _fold, build_task_ics  # noqa: E402
+from apps.tasks.models import AssigneeDeadline  # noqa: E402
+
+DENVER = ZoneInfo("America/Denver")
+
+
+def _events(ics_text: str) -> list[dict]:
+    """Each VEVENT as a dict of its properties, unfolded first."""
+    lines = ics_text.replace("\r\n ", "").split("\r\n")
+    events, current = [], None
+    for line in lines:
+        if line == "BEGIN:VEVENT":
+            current = {}
+        elif line == "END:VEVENT":
+            events.append(current)
+            current = None
+        elif current is not None and ":" in line:
+            key, value = line.split(":", 1)
+            current[key] = value
+    return events
+
+
+def _file_url(project, task):
+    return reverse("tasks:calendar_file", kwargs={"project_pk": project.pk, "pk": task.pk})
+
+
+@pytest.mark.django_db
+def test_task_with_both_dates_gives_a_start_and_a_due_event(pm_user, user):
+    _project, task, _lead, _ = _setup(pm_user, user)
+    task.timezone = "America/Denver"
+    task.start_date = datetime(2027, 1, 4, 9, 0, tzinfo=DENVER)
+    task.deadline = datetime(2027, 1, 15, 17, 0, tzinfo=DENVER)
+    task.save()
+
+    start, due = _events(build_task_ics(task, url="https://example.org/t/1"))
+
+    assert start["SUMMARY"] == "Starts: Write chapter"
+    assert start["UID"] == f"task-{task.pk}-start@iconnects"
+    assert start["DTSTART"] == "20270104T160000Z"
+    assert start["DTEND"] == "20270104T163000Z"
+    assert due["SUMMARY"] == "Due: Write chapter"
+    assert due["UID"] == f"task-{task.pk}-due@iconnects"
+    assert due["DTSTART"] == "20270116T000000Z"
+    # The task's own zone is named in the description.
+    assert "Jan 15\\, 2027 5:00 PM MST (America/Denver)" in due["DESCRIPTION"]
+    assert due["URL"] == "https://example.org/t/1"
+
+
+@pytest.mark.django_db
+def test_task_with_one_date_gives_one_event(pm_user, user):
+    _project, task, _lead, _ = _setup(pm_user, user)
+    task.start_date = None
+    task.save()
+
+    events = _events(build_task_ics(task))
+
+    assert [e["SUMMARY"] for e in events] == ["Due: Write chapter"]
+
+    task.deadline = None
+    task.start_date = datetime(2027, 1, 4, 9, 0, tzinfo=DENVER)
+    task.save()
+
+    assert [e["SUMMARY"] for e in _events(build_task_ics(task))] == ["Starts: Write chapter"]
+
+
+@pytest.mark.django_db
+def test_task_events_follow_daylight_saving(pm_user, user):
+    _project, task, _lead, _ = _setup(pm_user, user)
+    task.timezone = "America/Denver"
+    task.start_date = datetime(2027, 3, 1, 9, 0, tzinfo=DENVER)  # MST, UTC-7
+    task.deadline = datetime(2027, 3, 22, 9, 0, tzinfo=DENVER)  # MDT, UTC-6
+    task.save()
+
+    start, due = _events(build_task_ics(task))
+
+    assert start["DTSTART"] == "20270301T160000Z"
+    assert due["DTSTART"] == "20270322T150000Z"
+    assert "MDT" in due["DESCRIPTION"]
+
+
+@pytest.mark.django_db
+def test_member_gets_their_own_dates(pm_user, user, other_user):
+    _project, task, _lead, [ari, bo] = _setup(pm_user, user, other_user)
+    task.timezone = "America/Denver"
+    task.deadline = datetime(2027, 1, 15, 17, 0, tzinfo=DENVER)
+    task.save()
+    AssigneeDeadline.objects.create(
+        task=task,
+        member=ari,
+        deadline=datetime(2027, 1, 20, 12, 0, tzinfo=dt_timezone.utc),
+        deadline_timezone="Asia/Tokyo",
+    )
+
+    [ari_due] = _events(build_task_ics(task, ari))
+    [bo_due] = _events(build_task_ics(task, bo))
+
+    assert ari_due["DTSTART"] == "20270120T120000Z"
+    assert "(Asia/Tokyo)" in ari_due["DESCRIPTION"]
+    assert bo_due["DTSTART"] == "20270116T000000Z"
+
+
+def test_long_lines_are_folded_at_75_octets():
+    line = "SUMMARY:" + "é" * 100
+
+    folded = _fold(line)
+
+    parts = folded.split("\r\n")
+    assert all(len(p.encode("utf-8")) <= 75 for p in parts)
+    assert all(p.startswith(" ") for p in parts[1:])
+    assert folded.replace("\r\n ", "") == line
+
+
+@pytest.mark.django_db
+def test_task_calendar_file_downloads_for_a_member(client, pm_user, user):
+    project, task, _lead, _ = _setup(pm_user, user)
+    client.force_login(user)
+
+    response = client.get(_file_url(project, task))
+
+    assert response.status_code == 200
+    assert response["Content-Type"].startswith("text/calendar")
+    assert response["Content-Disposition"] == (
+        f'attachment; filename="write-chapter-{task.pk}.ics"'
+    )
+    [due] = _events(response.content.decode())
+    assert due["URL"].endswith(
+        reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk})
+    )
+
+
+@pytest.mark.django_db
+def test_task_calendar_file_is_refused_to_non_members(client, pm_user, user, other_user):
+    project, task, _lead, _ = _setup(pm_user, user)
+    client.force_login(other_user)
+
+    assert client.get(_file_url(project, task)).status_code == 403
+
+
+@pytest.mark.django_db
+def test_task_page_links_to_the_calendar_file_only_when_dated(client, pm_user, user):
+    project, task, _lead, _ = _setup(pm_user, user)
+    client.force_login(user)
+    detail = reverse("tasks:detail", kwargs={"project_pk": project.pk, "pk": task.pk})
+
+    assert _file_url(project, task) in client.get(detail).content.decode()
+
+    task.deadline = None
+    task.save()
+
+    assert _file_url(project, task) not in client.get(detail).content.decode()
