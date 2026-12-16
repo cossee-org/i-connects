@@ -167,13 +167,12 @@ def test_task_with_both_dates_is_one_event_spanning_them(pm_user, user):
     assert event["UID"] == f"task-{task.pk}@iconnects"
     assert event["DTSTART"] == "20270104T160000Z"
     assert event["DTEND"] == "20270116T000000Z"
-    # Labelled details, each date in the task's own zone.
-    assert event["DESCRIPTION"] == "\\n".join([
-        "Task: Write chapter",
-        "Project: Deadlines",
-        "Starts: Jan 4\\, 2027 9:00 AM MST (America/Denver)",
-        "Due: Jan 15\\, 2027 5:00 PM MST (America/Denver)",
-        "Link: https://example.org/t/1",
+    # Paragraphs separated by a blank line, each date in the task's own zone.
+    assert event["DESCRIPTION"] == "\\n\\n".join([
+        'Schedule for task "Write chapter" in project "Deadlines".',
+        "Starts on Jan 4\\, 2027 9:00 AM MST (America/Denver)",
+        "Ends on Jan 15\\, 2027 5:00 PM MST (America/Denver)",
+        "Access the task in i-CONNECTS https://example.org/t/1",
     ])
     assert event["URL"] == "https://example.org/t/1"
 
@@ -189,8 +188,8 @@ def test_task_with_one_date_is_a_short_event_at_it(pm_user, user):
 
     assert due["SUMMARY"] == "i-CONNECTS Task: Due: Write chapter"
     assert (due["DTSTART"], due["DTEND"]) == ("20270116T000000Z", "20270116T003000Z")
-    assert "Starts:" not in due["DESCRIPTION"]
-    assert "Link:" not in due["DESCRIPTION"]
+    assert "Starts on" not in due["DESCRIPTION"]
+    assert "Access the task" not in due["DESCRIPTION"]
 
     task.deadline = None
     task.start_date = datetime(2027, 1, 4, 9, 0, tzinfo=DENVER)
@@ -200,7 +199,7 @@ def test_task_with_one_date_is_a_short_event_at_it(pm_user, user):
     assert start["SUMMARY"] == "i-CONNECTS Task: Starts: Write chapter"
     assert (start["DTSTART"], start["DTEND"]) == ("20270104T160000Z", "20270104T163000Z")
     assert start["UID"] == due["UID"]
-    assert "Due:" not in start["DESCRIPTION"]
+    assert "Ends on" not in start["DESCRIPTION"]
 
 
 @pytest.mark.django_db

@@ -132,8 +132,11 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
     a Lead gave them some (their original part, see :meth:`Task.part_date`),
     else the task's; pass ``member=None`` for the task's own.
 
-    The description has one labelled line each: Task, Project, Starts (when
-    set), Due (when set) and Link (when given). The event's UID is the same
+    The description is paragraphs separated by a blank line:
+    'Schedule for task "<name>" in project "<project>".', then "Starts on
+    <date> <zone>" (when set), "Ends on <date> <zone>" (when set) and
+    "Access the task in i-CONNECTS <link>" (when given). The event's UID is
+    the same
     across downloads, whichever shape it takes, so importing the file again
     replaces the event rather than adding a copy.
     """
@@ -141,13 +144,13 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
     start, start_zone, _ = task.part_date(member, "start_date", entries=entries)
     due, due_zone, _ = task.part_date(member, "deadline", entries=entries)
 
-    details = [f"Task: {task.name}", f"Project: {task.project.name}"]
+    details = [f'Schedule for task "{task.name}" in project "{task.project.name}".']
     if start is not None:
-        details.append(f"Starts: {format_when(start, start_zone)} ({start_zone})")
+        details.append(f"Starts on {format_when(start, start_zone)} ({start_zone})")
     if due is not None:
-        details.append(f"Due: {format_when(due, due_zone)} ({due_zone})")
+        details.append(f"Ends on {format_when(due, due_zone)} ({due_zone})")
     if url:
-        details.append(f"Link: {url}")
+        details.append(f"Access the task in i-CONNECTS {url}")
 
     if start is not None and due is not None and start < due:
         title, begin, end = task.name, start, due
@@ -173,7 +176,7 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
             f"DTSTART:{_format_utc(begin)}",
             f"DTEND:{_format_utc(end)}",
             f"SUMMARY:{_escape(f'{TASK_EVENT_PREFIX}: {title}')}",
-            f"DESCRIPTION:{_escape_multiline(chr(10).join(details))}",
+            f"DESCRIPTION:{_escape_multiline((chr(10) * 2).join(details))}",
         ]
         if url:
             lines.append(f"URL:{url}")
