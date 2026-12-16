@@ -163,15 +163,21 @@ def test_task_with_both_dates_gives_a_start_and_a_due_event(pm_user, user):
 
     start, due = _events(build_task_ics(task, url="https://example.org/t/1"))
 
-    assert start["SUMMARY"] == "Starts: Write chapter"
+    assert start["SUMMARY"] == "i-CONNECTS Task – Starts: Write chapter"
     assert start["UID"] == f"task-{task.pk}-start@iconnects"
     assert start["DTSTART"] == "20270104T160000Z"
     assert start["DTEND"] == "20270104T163000Z"
-    assert due["SUMMARY"] == "Due: Write chapter"
+    assert due["SUMMARY"] == "i-CONNECTS Task – Due: Write chapter"
     assert due["UID"] == f"task-{task.pk}-due@iconnects"
     assert due["DTSTART"] == "20270116T000000Z"
-    # The task's own zone is named in the description.
-    assert "Jan 15\\, 2027 5:00 PM MST (America/Denver)" in due["DESCRIPTION"]
+    # Both events carry the same labelled description, with the task's own zone.
+    assert due["DESCRIPTION"] == start["DESCRIPTION"] == "\\n".join([
+        "Task: Write chapter",
+        "Project: Deadlines",
+        "Starts: Jan 4\\, 2027 9:00 AM MST (America/Denver)",
+        "Due: Jan 15\\, 2027 5:00 PM MST (America/Denver)",
+        "Link: https://example.org/t/1",
+    ])
     assert due["URL"] == "https://example.org/t/1"
 
 
@@ -183,13 +189,17 @@ def test_task_with_one_date_gives_one_event(pm_user, user):
 
     events = _events(build_task_ics(task))
 
-    assert [e["SUMMARY"] for e in events] == ["Due: Write chapter"]
+    assert [e["SUMMARY"] for e in events] == ["i-CONNECTS Task – Due: Write chapter"]
+    assert "Starts:" not in events[0]["DESCRIPTION"]
+    assert "Link:" not in events[0]["DESCRIPTION"]
 
     task.deadline = None
     task.start_date = datetime(2027, 1, 4, 9, 0, tzinfo=DENVER)
     task.save()
 
-    assert [e["SUMMARY"] for e in _events(build_task_ics(task))] == ["Starts: Write chapter"]
+    [start] = _events(build_task_ics(task))
+    assert start["SUMMARY"] == "i-CONNECTS Task – Starts: Write chapter"
+    assert "Due:" not in start["DESCRIPTION"]
 
 
 @pytest.mark.django_db

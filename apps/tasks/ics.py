@@ -25,6 +25,8 @@ _LINE_ENDING = "\r\n"
 _FOLD_OCTETS = 75
 # How long a task's "Starts" and "Due" events last.
 TASK_EVENT_LENGTH = timedelta(minutes=30)
+# What a task's event titles start with, so they stand out in a calendar.
+TASK_EVENT_PREFIX = "i-CONNECTS Task"
 
 
 def _escape(value: str) -> str:
@@ -119,16 +121,35 @@ def build_ics(milestones: Iterable[Milestone], *, calendar_name: str) -> str:
 def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
     """Build an RFC 5545 VCALENDAR string for one task.
 
-    The task becomes up to two short events: "Starts: <name>" at its start
-    date and "Due: <name>" at its deadline, each left out when that date is
-    not set. The dates are ``member``'s own where a Lead gave them some
-    (their original part, see :meth:`Task.part_date`), else the task's;
-    pass ``member=None`` for the task's own.
+    The task becomes up to two short events, titled "i-CONNECTS Task –
+    Starts: <name>" at its start date and "i-CONNECTS Task – Due: <name>" at
+    its deadline, each left out when that date is not set. The dates are
+    ``member``'s own where a Lead gave them some (their original part, see
+    :meth:`Task.part_date`), else the task's; pass ``member=None`` for the
+    task's own.
+
+    Both events carry the same labelled description, one line each:
+    Task, Project, Starts (when set), Due (when set) and Link (when given).
 
     Each event keeps the same UID across downloads, so importing the file
     again updates the events rather than adding copies.
     """
     entries = task.date_entries()
+    dates = []
+    for field, kind, label in (
+        ("start_date", "start", "Starts"),
+        ("deadline", "due", "Due"),
+    ):
+        value, zone, _source = task.part_date(member, field, entries=entries)
+        if value is not None:
+            dates.append((kind, label, value, zone))
+
+    details = [f"Task: {task.name}", f"Project: {task.project.name}"]
+    details += [f"{label}: {format_when(value, zone)} ({zone})" for _k, label, value, zone in dates]
+    if url:
+        details.append(f"Link: {url}")
+    description = _escape_multiline("\n".join(details))
+
     lines: list[str] = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -138,28 +159,14 @@ def build_task_ics(task: Task, member=None, *, url: str = "") -> str:
     ]
     dtstamp = _format_utc(timezone.now())
 
-    for field, kind, label in (
-        ("start_date", "start", "Starts"),
-        ("deadline", "due", "Due"),
-    ):
-        value, zone, _source = task.part_date(member, field, entries=entries)
-        if value is None:
-            continue
-
-        details = [
-            f"{label} {format_when(value, zone)} ({zone})",
-            f"Project: {task.project.name}",
-        ]
-        if url:
-            details.append(url)
-
+    for kind, label, value, _zone in dates:
         lines.append("BEGIN:VEVENT")
         lines.append(f"UID:task-{task.pk}-{kind}@iconnects")
         lines.append(f"DTSTAMP:{dtstamp}")
         lines.append(f"DTSTART:{_format_utc(value)}")
         lines.append(f"DTEND:{_format_utc(value + TASK_EVENT_LENGTH)}")
-        lines.append(f"SUMMARY:{_escape(f'{label}: {task.name}')}")
-        lines.append(f"DESCRIPTION:{_escape_multiline(chr(10).join(details))}")
+        lines.append(f"SUMMARY:{_escape(f'{TASK_EVENT_PREFIX} – {label}: {task.name}')}")
+        lines.append(f"DESCRIPTION:{description}")
         if url:
             lines.append(f"URL:{url}")
         lines.append("TRANSP:TRANSPARENT")
